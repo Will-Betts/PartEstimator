@@ -47,6 +47,8 @@ from .classify import MACHINED, SHEET, Classification, classify_to_dict, from_di
 from .settings import MAX_PAD_IN, SETTINGS_PATH, Settings
 
 PAGE_SHEET, PAGE_MACHINED = 0, 1
+#: The system specification, shipped beside the launcher (tools/system_spec).
+SPEC_FILE = "PartEstimator_System_Spec.pdf"
 MESH_UNIT_LABELS = (("ask", "Ask each time"), ("mm", "Millimetres"), ("in", "Inches"),
                     ("cm", "Centimetres"), ("m", "Metres"))
 TAB_INDEX = {0: "sheet_metal", 1: "machined"}
@@ -412,6 +414,10 @@ class UnifiedWindow(QMainWindow):
         q.triggered.connect(self.close)
         m.addAction(q)
         h = self.menuBar().addMenu("&Help")
+        spec = QAction("&System specification (PDF)", self)
+        spec.setToolTip("How the tool works and how the cycle time is calculated.")
+        spec.triggered.connect(self.open_spec)
+        h.addAction(spec)
         about = QAction("&About", self)
         about.triggered.connect(self._about)
         h.addAction(about)
@@ -707,6 +713,19 @@ class UnifiedWindow(QMainWindow):
                 # The same file and body: not asked again which body.
                 self._busy(True)
                 self._classify(self.path)
+
+    def open_spec(self) -> None:
+        """Open the system specification that ships beside the launcher."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        from .settings import tool_dir
+
+        pdf = tool_dir() / SPEC_FILE
+        if not pdf.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(pdf))):
+            QMessageBox.information(
+                self, "System specification",
+                f"{SPEC_FILE} should be in the tool's folder:\n{tool_dir()}")
 
     def _about(self) -> None:
         QMessageBox.information(
