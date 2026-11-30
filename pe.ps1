@@ -69,7 +69,7 @@ APP
   sheet <step> [options]      Sheet metal flat pattern, DXF, STEP and report.
                               `.\pe.ps1 sheet --help` lists every option.
   convert <file...> [-o out]  Save any 3D file the tool opens (IGES, STL, OBJ,
-                              native CAD, ...) as STEP. --units for meshes.
+                              ...) as STEP. --units for meshes.
   calibrate <csv>            Fit machining calibration factors to measured times.
   tune [--add step...] [--save]
                               Shop tuning: fit the estimate to your measured parts.

@@ -30,7 +30,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -43,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __appname__, __version__
+from .cadio.bodies import extract_body, list_bodies_to_dicts
 from .classify import MACHINED, SHEET, Classification, classify_to_dict, from_dict
 from .settings import MAX_PAD_IN, SETTINGS_PATH, Settings
 
@@ -133,8 +133,8 @@ class SettingsDialog(QDialog):
         self.mesh_units.setCurrentIndex(max(0, self.mesh_units.findData(settings.mesh_units)))
         form.addRow("Units of STL, OBJ, PLY, OFF:", self.mesh_units)
         form.addRow(_note(
-            "These files carry no units. 3MF, glTF and every exact format (STEP, IGES, "
-            "native CAD) say their own and are not asked about."))
+            "These files carry no units. 3MF, glTF and the exact formats (STEP, IGES) "
+            "say their own and are not asked about."))
 
         # -- tabbed fixturing ------------------------------------------------
         page = QWidget()
@@ -194,42 +194,6 @@ class SettingsDialog(QDialog):
             tip="A blank sticking out further than this lies flat instead: tall, thin "
                 "plate chatters on edge.")
 
-        # -- native CAD -----------------------------------------------------
-        from .cadio import native
-
-        page = QWidget()
-        form = QFormLayout(page)
-        tabs.addTab(page, "Native CAD")
-        form.addRow(_note(
-            "SolidWorks, CATIA, NX, Creo, Inventor, Solid Edge, Parasolid, ACIS and JT "
-            "files are translated to STEP, then opened like any STEP file. The "
-            "translation is kept, so a file is translated once."))
-        found = native.installed_systems()
-        self.cad_found = QLabel(
-            "Installed here, used for their own files: " + ", ".join(s.name for s in found)
-            if found else "No supported CAD system (SolidWorks, CATIA V5, Inventor, Solid "
-                          "Edge) is installed on this PC.")
-        self.cad_found.setWordWrap(True)
-        form.addRow(self.cad_found)
-        form.addRow(QLabel("<b>Converter command</b> (tried first)"))
-        self.converter = QLineEdit(settings.converter_command)
-        self.converter.setPlaceholderText('"C:\\Tools\\converter.exe" "{input}" "{output}"')
-        self.converter.setToolTip("A program that writes STEP from a native file. {input} "
-                                  "and {output} are replaced by the two paths.")
-        form.addRow("Command:", self.converter)
-        self.converter_exts = QLineEdit(settings.converter_extensions)
-        self.converter_exts.setPlaceholderText(".prt .jt   (empty: every native type)")
-        form.addRow("For extensions:", self.converter_exts)
-        self.translate_timeout = QSpinBox()
-        self.translate_timeout.setRange(10, 3600)
-        self.translate_timeout.setSuffix(" s")
-        self.translate_timeout.setValue(int(settings.translate_timeout_s))
-        form.addRow("Give up after:", self.translate_timeout)
-        form.addRow(_note(
-            "Any command-line translator works: a commercial one (CAD Exchanger, "
-            "Datakit and the like) or a CAD system's batch exporter. It is the way "
-            "for NX, Creo and JT, which have no automation here."))
-
         outer.addWidget(_note(f"All saved to {SETTINGS_PATH.name} beside the launcher."))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -244,11 +208,53 @@ class SettingsDialog(QDialog):
         settings.min_tabs = int(self.min_tabs.value())
         settings.fixture_enabled = self.fixture_enabled.isChecked()
         settings.mesh_units = str(self.mesh_units.currentData())
-        settings.converter_command = self.converter.text().strip()
-        settings.converter_extensions = self.converter_exts.text().strip()
-        settings.translate_timeout_s = float(self.translate_timeout.value())
         if settings.channel_depth_2_in <= settings.channel_depth_1_in:
             settings.channel_depth_2_in = settings.channel_depth_1_in + 0.125
+
+
+class BodyDialog(QDialog):
+    """Which body of a multi-body file to analyse: one part on its own, or
+    the whole file."""
+
+    def __init__(self, file_name: str, bodies: list[dict], parent=None):
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+
+        super().__init__(parent)
+        self.setWindowTitle("Choose a body")
+        self.resize(520, 360)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(f"<b>{file_name}</b> holds {len(bodies)} bodies. Which one should "
+                             f"be estimated? A single part is classified (sheet metal or "
+                             f"machined) and analysed on its own."))
+        self.list = QListWidget()
+        self.list.addItem(QListWidgetItem(f"All {len(bodies)} bodies (the whole file)"))
+        for b in bodies:
+            ext = " x ".join(f"{e / 25.4:.3f}" for e in b["extents_mm"])
+            self.list.addItem(QListWidgetItem(
+                f"{b['name']}  --  {ext} in, {b['volume_mm3'] / 25.4 ** 3:.3f} in³"))
+        # The biggest body is the likeliest part.
+        biggest = max(range(len(bodies)), key=lambda i: bodies[i]["volume_mm3"]) if bodies else -1
+        self.list.setCurrentRow(biggest + 1)
+        self.list.itemDoubleClicked.connect(lambda _item: self.accept())
+        lay.addWidget(self.list, 1)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def chosen(self) -> int | None:
+        """The body index chosen, or None for the whole file."""
+        row = self.list.currentRow()
+        return None if row <= 0 else row - 1
+
+    @classmethod
+    def choose(cls, parent, file_name: str, bodies: list[dict]):
+        """Ask. None when cancelled, else (index,) -- index None for the
+        whole file (in a tuple, so it is not mistaken for cancelling)."""
+        dlg = cls(file_name, bodies, parent)
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        return (dlg.chosen(),)
 
 
 class UnifiedWindow(QMainWindow):
@@ -269,6 +275,12 @@ class UnifiedWindow(QMainWindow):
         self._pool: cf.ProcessPoolExecutor | None = None
         self._last_dir = ""
         self._export_runner = None
+        # The file opened, its bodies, and the one analysed (None: all of them).
+        self.source_path: Path | None = None
+        self._bodies: list[dict] = []
+        self._body: int | None = None
+        self._units = None
+        self._stage = "classify"        # what the pending future is doing
 
         self._poll = QTimer(self)
         self._poll.setInterval(80)
@@ -311,7 +323,16 @@ class UnifiedWindow(QMainWindow):
         self.lbl_file.setStyleSheet("font-weight:600; padding:0 8px;")
         top.addWidget(self.lbl_file)
 
-        self.banner = QLabel("Open a 3D file (STEP, IGES, STL, OBJ, native CAD, ...). It is "
+        # Shown for a file of several bodies: which one is analysed.
+        self.body_combo = QComboBox()
+        self.body_combo.setToolTip("This file holds several bodies: the one analysed.\n"
+                                   "Pick a single part to estimate it on its own.")
+        self.body_combo.setMinimumWidth(180)
+        self.body_combo.activated.connect(self._body_picked)
+        self.body_combo.hide()
+        top.addWidget(self.body_combo)
+
+        self.banner = QLabel("Open a 3D file (STEP, IGES, STL, OBJ, ...). It is "
                              "checked automatically and opened on the right tab.")
         self.banner.setStyleSheet(BANNER_STYLE[None])
         self.banner.setWordWrap(True)
@@ -426,40 +447,48 @@ class UnifiedWindow(QMainWindow):
         ok, units = ask_mesh_units(self, path, self.settings)
         if not ok:
             return
-        self.mach.set_mesh_units(units)
         self._last_dir = str(path.parent)
+        self.source_path = path
+        self._units = units
+        self._bodies = []
+        self._body = None
+        self.body_combo.hide()
         self.path = path
-        self.detected = None
-        self._loaded_into = {SHEET: None, MACHINED: None}
-        self.lbl_file.setText(path.name)
-        self.setWindowTitle(f"{__appname__} -- {path.name}")
-        from . import cadio
+        self._show_file()
+        self._busy(True)
+        # First: how many bodies? Several, and you pick the one to analyse.
+        self._show_banner(None, f"Reading {path.name}...")
+        self._submit("bodies", list_bodies_to_dicts, str(path), units)
 
-        if cadio.kind_of(path) == cadio.NATIVE:
-            from .cadio import native
+    # -- the steps of opening, each in the worker process -------------------
 
-            self._show_banner(None, f"Translating {path.name} to STEP "
-                                    f"({native.describe(path).rstrip('.')}), then checking it...")
+    def _busy(self, busy: bool) -> None:
+        self.mode_tabs.setEnabled(not busy)
+        self.btn_open.setEnabled(not busy)
+        self.body_combo.setEnabled(not busy)
+        if busy:
+            QApplication.setOverrideCursor(Qt.BusyCursor)
         else:
-            self._show_banner(None, f"Checking whether {path.name} is sheet metal...")
-        self.mode_tabs.setEnabled(False)
-        self.btn_open.setEnabled(False)
-        QApplication.setOverrideCursor(Qt.BusyCursor)
+            QApplication.restoreOverrideCursor()
 
-        cutoff = self.settings.sheet_cutoff_in
+    def _submit(self, stage: str, fn, *args) -> None:
+        """Run fn(*args) in the worker process (here, if there is none) and
+        hand the result to _step_done."""
         if self._pool is not None:
             try:
-                self._future = self._pool.submit(classify_to_dict, str(path), cutoff)
-                self._pending_path = path
+                self._future = self._pool.submit(fn, *args)
+                self._stage = stage
+                self._pending_path = self.path
                 self._poll.start()
                 return
             except Exception:  # noqa: BLE001 -- pool broke; do it here
                 self._pool = None
         try:
-            result = classify_to_dict(str(path), cutoff)
-            self._classified(path, from_dict(result), None)
+            result = fn(*args)
         except Exception as exc:  # noqa: BLE001
-            self._classified(path, None, exc)
+            self._step_done(stage, None, exc)
+        else:
+            self._step_done(stage, result, None)
 
     def _check_classification(self) -> None:
         fut = self._future
@@ -467,20 +496,117 @@ class UnifiedWindow(QMainWindow):
             return
         self._poll.stop()
         self._future = None
-        path = self._pending_path
+        stage, self._stage = self._stage, "classify"
         try:
-            c = from_dict(fut.result())
-            self._classified(path, c, None)
+            result = fut.result()
         except Exception as exc:  # noqa: BLE001
             # A dead pool (e.g. the kernel crashed on this file) is replaced.
             if isinstance(exc, cf.process.BrokenProcessPool):
                 self._warm_pool()
-            self._classified(path, None, exc)
+            self._step_done(stage, None, exc)
+        else:
+            self._step_done(stage, result, None)
+
+    def _step_done(self, stage: str, result, exc) -> None:
+        if stage == "bodies":
+            # Unreadable: classification says why. One body: nothing to pick.
+            self._bodies = list(result or []) if exc is None else []
+            if len(self._bodies) <= 1:
+                self._classify(self.source_path)
+                return
+            self._fill_body_combo()
+            QApplication.restoreOverrideCursor()
+            choice = BodyDialog.choose(self, self.source_path.name, self._bodies)
+            QApplication.setOverrideCursor(Qt.BusyCursor)
+            if choice is None:                          # cancelled: open nothing
+                self._busy(False)
+                self.path = self.source_path = None
+                self.body_combo.hide()
+                self.lbl_file.setText("No file open")
+                self.setWindowTitle(__appname__)
+                self._show_banner(None, "Opening cancelled.")
+                return
+            self._use_body(choice[0])
+        elif stage == "extract":
+            if exc is not None:
+                self._body = None
+                self.body_combo.setCurrentIndex(0)
+                self._classify(self.source_path, note=f"The body could not be taken out "
+                                                      f"({exc}); the whole file is used.")
+                return
+            self._classify(Path(result))
+        else:
+            path = self._pending_path
+            try:
+                c = from_dict(result) if exc is None else None
+            except Exception as exc2:  # noqa: BLE001
+                c, exc = None, exc2
+            self._classified(path, c, exc)
+
+    def _use_body(self, index: int | None) -> None:
+        """Analyse body `index` of the open file (None: the whole file)."""
+        self._body = index
+        self.body_combo.setCurrentIndex(0 if index is None else index + 1)
+        if index is None:
+            self.mach.set_mesh_units(self._units)
+            self._classify(self.source_path)
+            return
+        self._show_banner(None, f"Taking {self._bodies[index]['name']} out of "
+                                f"{self.source_path.name}...")
+        self._submit("extract", extract_body, str(self.source_path), index, self._units)
+
+    def _classify(self, path: Path, note: str = "") -> None:
+        """Classify `path` (the file, or one body of it) and open it."""
+        from . import cadio
+
+        path = Path(path)
+        # A body taken out of a mesh is written in millimetres.
+        same = self.source_path is None or path == self.source_path
+        self.mach.set_mesh_units(self._units if same else
+                                 ("mm" if cadio.kind_of(path) == cadio.MESH else None))
+        self.path = path
+        self.detected = None
+        self._loaded_into = {SHEET: None, MACHINED: None}
+        self._note = note
+        self._show_file()
+        self._show_banner(None, f"Checking whether {self._display_name()} is sheet metal...")
+        self._submit("classify", classify_to_dict, str(path), self.settings.sheet_cutoff_in)
+
+    def _display_name(self) -> str:
+        src = self.source_path or self.path
+        if src is None:
+            return ""
+        if self._body is not None and self._body < len(self._bodies):
+            return f"{src.name} : {self._bodies[self._body]['name']}"
+        return src.name
+
+    def _show_file(self) -> None:
+        name = self._display_name()
+        self.lbl_file.setText(name)
+        self.setWindowTitle(f"{__appname__} -- {name}")
+
+    def _fill_body_combo(self) -> None:
+        c = self.body_combo
+        c.blockSignals(True)
+        c.clear()
+        c.addItem(f"All {len(self._bodies)} bodies")
+        for b in self._bodies:
+            c.addItem(b["name"])
+        c.blockSignals(False)
+        c.show()
+
+    def _body_picked(self, row: int) -> None:
+        """Another body chosen in the top bar."""
+        index = None if row <= 0 else row - 1
+        if self._future is not None or index == self._body or self.source_path is None:
+            return
+        self._busy(True)
+        self._use_body(index)
 
     def _classified(self, path, c: Classification | None, exc) -> None:
-        QApplication.restoreOverrideCursor()
-        self.btn_open.setEnabled(True)
-        self.mode_tabs.setEnabled(True)
+        self._busy(False)
+        note = getattr(self, "_note", "")
+        self._note = ""
         if c is None:
             # Could not classify: the machining side reads almost anything,
             # so default there and say why.
@@ -489,9 +615,11 @@ class UnifiedWindow(QMainWindow):
                                         f"Opened on the Machining tab -- click Sheet Metal "
                                         f"to try it there.")
             self.set_mode(MACHINED, user=False)
-            return
-        self.detected = c
-        self.set_mode(c.kind, user=False)
+        else:
+            self.detected = c
+            self.set_mode(c.kind, user=False)
+        if note:
+            self.banner.setText(f"{self.banner.text()} {note}")
 
     def set_mode(self, kind: str, user: bool) -> None:
         if self.path is None:
@@ -529,7 +657,9 @@ class UnifiedWindow(QMainWindow):
     def _opened_from_library(self, path: str) -> None:
         """The tuning library opened a part straight into the Machining tab."""
         p = Path(path)
-        self.path = p
+        self.path = self.source_path = p
+        self._bodies, self._body = [], None
+        self.body_combo.hide()
         self.detected = None
         self._loaded_into = {SHEET: None, MACHINED: p}
         self.lbl_file.setText(p.name)
@@ -574,7 +704,9 @@ class UnifiedWindow(QMainWindow):
             if QMessageBox.question(
                     self, "Settings", "Re-check the open part with the new cutoff?"
             ) == QMessageBox.Yes:
-                self.open_path(self.path)
+                # The same file and body: not asked again which body.
+                self._busy(True)
+                self._classify(self.path)
 
     def _about(self) -> None:
         QMessageBox.information(
@@ -586,7 +718,7 @@ class UnifiedWindow(QMainWindow):
 
     def export_step(self) -> None:
         """Save the open part as STEP, whatever it was opened from. Runs in
-        a worker process (a native file or a big mesh takes a while)."""
+        a worker process (a big mesh takes a while)."""
         from .machining.ui.proc_workers import AnalysisRunner
 
         if self.path is None:

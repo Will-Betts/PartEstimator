@@ -190,23 +190,20 @@ class TestFormats(unittest.TestCase):
         self.assertEqual(cadio.kind_of("a.igs"), cadio.EXACT)
         self.assertEqual(cadio.kind_of("x/a.Stl"), cadio.MESH)
         self.assertEqual(cadio.kind_of("a.glb"), cadio.MESH)
-        self.assertEqual(cadio.kind_of("a.SLDPRT"), cadio.NATIVE)
-        self.assertEqual(cadio.kind_of("a.CATPart"), cadio.NATIVE)
-        self.assertEqual(cadio.kind_of("a.model"), cadio.NATIVE)
-        self.assertEqual(cadio.kind_of("a.prt.12"), cadio.NATIVE)      # Creo versions
         self.assertIsNone(cadio.kind_of("a.txt"))
+        self.assertIsNone(cadio.kind_of("a.SLDPRT"))       # native CAD: save it as STEP
         self.assertFalse(cadio.is_supported("a.docx"))
-        self.assertIn(".x_t", cadio.all_extensions((cadio.NATIVE,)))
+        self.assertIn(".brep", cadio.all_extensions((cadio.EXACT,)))
 
     def test_dialog_filter(self):
         f = cadio.dialog_filter()
         self.assertTrue(f.startswith("3D models ("))
         self.assertIn("*.stl", f)
-        self.assertIn("*.SLDPRT", f)
+        self.assertIn("*.STEP", f)
         self.assertTrue(f.endswith("All files (*)"))
-        exact = cadio.dialog_filter((cadio.EXACT, cadio.NATIVE))
+        exact = cadio.dialog_filter((cadio.EXACT,))
         self.assertNotIn("*.stl", exact)
-        self.assertIn("Native CAD", exact)
+        self.assertNotIn("Meshes", exact)
 
 
 class TestMeshReaders(Tmp):
@@ -546,7 +543,7 @@ class TestExactAndStep(Tmp):
             with self.subTest(name=name), self.assertRaises(cadio.CadLoadError):
                 cadio.load(self.tmp / name)
         (self.tmp / "p.sldprt").write_bytes(b"\0")
-        with self.assertRaisesRegex(cadio.CadLoadError, "SolidWorks"):
+        with self.assertRaisesRegex(cadio.CadLoadError, "not a file type"):
             cadio.load(self.tmp / "p.sldprt")
         (self.tmp / "e.stl").write_bytes(b"junk")
         with self.assertRaises(cadio.CadLoadError):
@@ -658,7 +655,7 @@ class TestMeshAnalysis(Tmp):
         with self.assertRaisesRegex(smt_load.LoadError, "not a CAD file"):
             smt_load.load_step(self.tmp / "a.txt")
         (self.tmp / "a.sldprt").write_bytes(b"\0")
-        with self.assertRaisesRegex(smt_load.LoadError, "no translator"):
+        with self.assertRaisesRegex(smt_load.LoadError, "not a CAD file"):
             smt_load.load_step(self.tmp / "a.sldprt")
 
     def test_exact_formats_through_every_loader(self):

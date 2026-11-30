@@ -141,7 +141,7 @@ def classify_file(path, cutoff_in: float = DEFAULT_CUTOFF_IN) -> Classification:
         # estimated on the Machining side.
         return Classification(
             MACHINED, f"{name} mesh: opened on the Machining tab. Sheet metal and hole "
-                      f"recognition need exact faces (STEP, IGES or native CAD), so holes "
+                      f"recognition need exact faces (STEP or IGES), so holes "
                       f"and flat faces are approximate.", cutoff_in, notes=["mesh"])
 
     if fmt is not None and fmt.kind == cadio.MESH:

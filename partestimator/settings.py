@@ -7,9 +7,7 @@
 - the tabbed-fixturing standard for milled plate parts: tab size and
   spacing, the channel-width table, the minimum frame, the vise's grip and
   clearance, and when a blank may stand on edge (machining/geometry/fixture.py);
-- how to read a mesh file that carries no units;
-- the converter command that translates native CAD files to STEP
-  (cadio/native.py).
+- how to read a mesh file that carries no units.
 
 Edit them from Settings... in the window, or in the file itself. A value
 missing from the file, or out of range, falls back to the shipped default.
@@ -73,7 +71,6 @@ RANGES = {
     "channel_depth_2_in": (0.0, 12.0, False),
     "channel_width_2_in": (0.0, 2.0, False),
     "channel_width_3_in": (0.0, 2.0, False),
-    "translate_timeout_s": (10.0, 3600.0, True),
 }
 
 
@@ -109,12 +106,6 @@ class Settings:
     # How to read a mesh file that carries no units (STL, OBJ, PLY, OFF):
     # "ask" each time, or always one of the units in MESH_UNITS.
     mesh_units: str = "ask"
-    # Native CAD files (cadio/native.py): a command that translates one to
-    # STEP, with {input} and {output} in it; the extensions it is for
-    # (empty: every native type); and how long a translation may take.
-    converter_command: str = ""
-    converter_extensions: str = ""
-    translate_timeout_s: float = 300.0
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":

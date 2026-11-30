@@ -106,7 +106,7 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
 
     with stage("Read file", f"Reading {Path(path).name}…"):
         # Any file type the tool opens (cadio): STEP, IGES and BREP as they
-        # are, a native CAD file translated to STEP, a mesh as triangles.
+        # are, a mesh as triangles.
         try:
             model = cadio.load(path, opt.get("mesh_units"))
         except cadio.CadLoadError as exc:

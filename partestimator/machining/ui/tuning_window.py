@@ -182,7 +182,7 @@ class TuningWindow(QDialog):
 
         row = QHBoxLayout()
         self.btn_add = QPushButton("Add CAD files…")
-        self.btn_add.setToolTip("Analyse CAD files (STEP, IGES, BREP or native CAD; not\n"
+        self.btn_add.setToolTip("Analyse CAD files (STEP, IGES or BREP; not\n"
                                 "meshes) and keep what the estimate needs from\n"
                                 "them (the files themselves are not copied). They start with\n"
                                 "the material, finish and operations now set in the Machining\n"
@@ -539,7 +539,7 @@ class TuningWindow(QDialog):
         # which a mesh gives only approximately.
         paths, _f = QFileDialog.getOpenFileNames(
             self, "Add parts to the tuning library", "",
-            cadio.dialog_filter((cadio.EXACT, cadio.NATIVE)))
+            cadio.dialog_filter((cadio.EXACT,)))
         if paths:
             self.add_paths([Path(p) for p in paths])
 

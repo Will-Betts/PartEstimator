@@ -1,12 +1,11 @@
 """Opening 3D files of any supported type, and writing STEP.
 
     model = cadio.load(path, units=None)    # a Model: exact shape or mesh
-    shape = cadio.load_shape(path)          # exact (or native, translated) only
+    shape = cadio.load_shape(path)          # exact geometry only
     cadio.export_step(path, out)            # anything we open, to STEP
 
 The kinds are in `formats`: EXACT files become a TopoDS_Shape (mm); MESH
-files become a Mesh (mm); NATIVE files are translated to STEP first
-(`native`), then are EXACT. A STEP file holding only triangles (AP242
+files become a Mesh (mm). A STEP file holding only triangles (AP242
 tessellated) is opened as the mesh it is.
 
 STEP is the only format written. `load` and `export_step` run the CAD
@@ -17,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .formats import (EXACT, MESH, NATIVE, FORMATS, Format, all_extensions,  # noqa: F401
+from .formats import (EXACT, MESH, FORMATS, Format, all_extensions,  # noqa: F401
                       dialog_filter, format_of, is_supported, kind_of)
 from .meshfiles import (DEFAULT_UNITS, UNIT_NAMES, UNITS, Mesh, MeshReadError,  # noqa: F401
                         guess_units, read_mesh)
@@ -33,30 +32,16 @@ class NotExactError(CadLoadError):
 
 @dataclass
 class Model:
-    kind: str                       # EXACT or MESH (a NATIVE file arrives as EXACT)
+    kind: str                       # EXACT or MESH
     path: str                       # the file opened
-    format: str                     # e.g. "STEP", "STL", "SolidWorks"
+    format: str                     # e.g. "STEP", "STL"
     shape: object = None            # TopoDS_Shape, for EXACT
     mesh: Mesh | None = None        # for MESH
-    step_path: str | None = None    # for NATIVE: the translated STEP read
     notes: list = field(default_factory=list)
 
     @property
     def is_mesh(self) -> bool:
         return self.kind == MESH
-
-
-def _exact_path(path: Path) -> tuple[Path, str | None]:
-    """The file to read exact geometry from: itself, or for a native file
-    the STEP it was translated to."""
-    if kind_of(path) == NATIVE:
-        from . import native
-
-        try:
-            return Path(native.to_step(path)), "translated"
-        except native.NativeError as exc:
-            raise CadLoadError(str(exc)) from exc
-    return path, None
 
 
 def load(path, units: str | None = None) -> Model:
@@ -74,14 +59,13 @@ def load(path, units: str | None = None) -> Model:
             return Model(MESH, str(path), fmt.name, mesh=read_mesh(path, units))
         except MeshReadError as exc:
             raise CadLoadError(str(exc)) from exc
-    src, how = _exact_path(path)
     from . import exact
 
     try:
-        shape = exact.read_shape(src)
+        shape = exact.read_shape(path)
     except exact.ExactReadError as exc:
         raise CadLoadError(str(exc)) from exc
-    notes = [f"Translated from {fmt.name} to STEP."] if how else []
+    notes = []
     if exact.mesh_only(shape):
         pts, tris = exact.triangles_of(shape)
         from .meshfiles import weld
@@ -91,10 +75,9 @@ def load(path, units: str | None = None) -> Model:
             raise CadLoadError(f"{path.name} has no surfaces and no triangles.")
         notes.append(f"{path.name} holds only triangles (tessellated {fmt.name}): "
                      f"opened as a mesh.")
-        return Model(MESH, str(path), fmt.name, step_path=str(src) if how else None,
+        return Model(MESH, str(path), fmt.name,
                      mesh=Mesh(pts, tris, units="mm", units_declared=True), notes=notes)
-    return Model(EXACT, str(path), fmt.name, shape=shape,
-                 step_path=str(src) if how else None, notes=notes)
+    return Model(EXACT, str(path), fmt.name, shape=shape, notes=notes)
 
 
 def load_shape(path):
@@ -102,7 +85,7 @@ def load_shape(path):
     path = Path(path)
     if kind_of(path) == MESH:
         raise NotExactError(f"{path.name} is a mesh ({format_of(path).name}): this needs "
-                            f"exact geometry (STEP, IGES, BREP or a native CAD file).")
+                            f"exact geometry (STEP, IGES or BREP).")
     m = load(path)
     if m.is_mesh:
         raise NotExactError(m.notes[-1] + " This needs exact geometry.")

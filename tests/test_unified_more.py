@@ -116,9 +116,10 @@ class TestUnifiedLogic(unittest.TestCase):
         w.path = self.tmp / "part.step"
         with self.accept_with(cutoff=w.settings.sheet_cutoff_in + 0.01), \
                 mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
-                mock.patch.object(w, "open_path") as reopen:
+                mock.patch.object(w, "_classify") as reclassify:
             w.edit_settings()
-        reopen.assert_called_once_with(w.path)
+        reclassify.assert_called_once_with(w.path)       # the same body: not asked again
+        w._busy(False)
 
     def test_a_failed_save_is_reported(self):
         w = self.w

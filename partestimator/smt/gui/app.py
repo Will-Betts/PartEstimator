@@ -325,7 +325,7 @@ class MainWindow(QMainWindow):
 
         # Exact geometry only: a mesh has no faces to unfold.
         path, _f = QFileDialog.getOpenFileName(
-            self, "Open CAD file", start, cadio.dialog_filter((cadio.EXACT, cadio.NATIVE)),
+            self, "Open CAD file", start, cadio.dialog_filter((cadio.EXACT,)),
         )
         if not path:
             return
