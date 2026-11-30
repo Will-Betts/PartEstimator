@@ -16,6 +16,12 @@ results on the left, model on the right). Every feature of both tools is still
 there. Clicking the other tab while a part is open overrides the detection and
 opens the same file there.
 
+**System specification:** [PartEstimator_System_Spec.pdf](PartEstimator_System_Spec.pdf),
+in this folder and under *Help* in the window, is the executive summary: what the tool does, how each stage works, and how the
+cycle time is calculated, with worked examples, all with the as-shipped parameters. Its numbers are computed from
+the code and data when it is built, so rebuild it after changing either:
+`.\pe.ps1 py tools\system_spec\build.py`.
+
 ## What's new in 1.1
 
 - **Material library: 59 materials**, one list shared by both tabs: aerospace
@@ -832,8 +838,10 @@ turned up bugs in the originals. These fixes are included.
 
 ## Reference
 
-- `partestimator/machining/step_estimator_system_spec.pdf`: the machining
-  estimator spec (Rev 2.5).
+- `PartEstimator_System_Spec.pdf`: the current system specification for the
+  whole tool (built by `tools/system_spec/build.py`).
+- `partestimator/machining/step_estimator_system_spec.pdf`: the original
+  machining estimator spec (Rev 2.5), kept for history; superseded by the above.
 - `partestimator/smt/SYSTEM_SPECS_SMTv13.md`: the sheet metal tool spec.
 - `partestimator/data/materials.csv`: the shared material library.
 - `partestimator/machining/data/machining_rates.csv`: every speed and feed,
