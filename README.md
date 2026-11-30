@@ -1,7 +1,7 @@
 # Part Estimator
 
-One window for both kinds of part. Open a 3D file (STEP, IGES, STL, OBJ, a
-SolidWorks or CATIA part, ...; see *Opening other 3D files*) and it is
+One window for both kinds of part. Open a 3D file (STEP, IGES, STL, OBJ, ...;
+see *Opening other 3D files*) and it is
 classified automatically:
 
 - **Sheet metal** opens in the sheet metal tool (formerly **SMTv13**), which
@@ -132,7 +132,7 @@ override it, set `$env:PE_PYTHON` or put the full path to `python.exe` in
 |---|---|
 | `pe.ps1` | The entry point (see above). The `PIP_*` settings it applies last only while it runs; your shell is left as it was. |
 | `installed-lock.txt` | Written by the first `setup`: the exact package set that resolved. Later setups install from it. It is discarded when `requirements.txt` changes. |
-| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances, the tabbed-fixturing standard, the units for mesh files and the native CAD converter. |
+| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances, the tabbed-fixturing standard and the units for mesh files. |
 | `part_estimator.log` | Log of the last run (operations and counts only, no file paths). |
 | `last_error.log` | Written only if the app fails to start. |
 
@@ -148,7 +148,7 @@ To uninstall, delete this folder.
 | **Flat**, with uniform thickness **at or under 0.190"** | **Sheet metal** (a laser or punch blank) |
 | Flat and uniform but **thicker than 0.190"** | **Machined** (plate) |
 | **Not uniform thickness** (pockets, steps, spot faces, blocks) | **Machined** |
-| Several bodies in one file | **Machined** |
+| Several bodies in one file | You choose the body (below); the whole file is judged by its largest body |
 
 0.190" matches the machining tool's own rule ("sheet bought to gauge, never
 faced"). To change the cutoff, use **Settings…**.
@@ -167,6 +167,17 @@ Cut edges and hole walls (faces only one thickness tall) are set aside.
 "Bent" means the sheet metal tool's own bend detector found a brake bend, so
 detection and unfolding can't disagree.
 
+**Files of several bodies.** An assembly exported to STEP, or a multi-body
+part, holds the part you want and the bolts, fixtures and other parts round
+it. Opening one lists its bodies by name (from the STEP assembly tree, so
+"Bracket" and "Bolt (2)", or "Body 3" where it has none), size and volume.
+Pick one to classify and estimate it on its own, as sheet metal or machined;
+the biggest is preselected. Or pick *All bodies* for the whole file. A
+selector beside the file name switches to another body later without
+reopening. The body chosen is written to a STEP file of its own (kept in
+`%LOCALAPPDATA%\PartEstimator\bodies`), so everything else (the flat
+pattern, the machining analysis and Export as STEP) works on that body alone.
+A mesh's separate pieces are its bodies.
 Classification runs in a background process and usually takes well under a
 second. The banner states the reason in plain words, for example *"Thickness is
 not uniform: 28% of the surface is thinner than the main 0.500" wall"*.
@@ -175,13 +186,16 @@ not uniform: 28% of the surface is thinner than the main 0.500" wall"*.
 
 ## Opening other 3D files
 
-**Open...** (or drag a file onto the window) takes three kinds of file:
+**Open...** (or drag a file onto the window) takes two kinds of file:
 
 | Kind | Formats | What you get |
 |---|---|---|
 | **Exact CAD** | STEP (`.step` `.stp`), IGES (`.iges` `.igs`), OpenCascade BREP (`.brep`) | Everything, as for STEP. An IGES of loose surfaces is stitched into a solid. |
-| **Native CAD** | SolidWorks (`.sldprt` `.sldasm`), CATIA V5 (`.CATPart` `.CATProduct`), CATIA V4 (`.model`), NX and Creo (`.prt`), Inventor (`.ipt` `.iam`), Solid Edge (`.par` `.psm` `.asm`), Parasolid (`.x_t` `.x_b`), ACIS (`.sat`), JT | Translated to STEP first (below), then everything, as for STEP. |
 | **Mesh** | STL, OBJ, PLY, OFF, 3MF, glTF / GLB | Viewed and estimated on the Machining tab, with faces and holes recovered approximately (below). |
+
+A CAD system's own files (SolidWorks `.sldprt`, CATIA `.CATPart`, NX, Creo, ...)
+are closed formats that nothing free can read: save them as STEP from the CAD
+system first.
 
 **Exporting.** *File > Export as STEP...* saves the open part as STEP,
 whatever it was opened from. STEP is the only format written. Exact geometry
@@ -198,29 +212,6 @@ triangles.
 .\pe.ps1 convert parts\*.igs -o step\      # a folder of IGES to STEP
 .\pe.ps1 convert old.stl --units in --faceted
 ```
-
-### Native CAD files
-
-These formats are closed: nothing free reads them, so they are translated to
-STEP first. The first of these that can do it is used:
-
-1. **A converter command**, set in *Settings > Native CAD*. Any program that
-   writes STEP from a native file on the command line works: a commercial
-   translator (CAD Exchanger, Datakit and the like) or a CAD system's batch
-   exporter. Give it as a template with `{input}` and `{output}`, for example
-   `"C:\Tools\conv.exe" -i "{input}" -e "{output}"`, and optionally the
-   extensions it is for. This is the way for NX, Creo and JT.
-2. **The CAD system itself, when it is installed on this PC.** SolidWorks
-   (its parts and assemblies, Parasolid and ACIS), CATIA V5 (V5 files, and
-   V4 `.model` where V4 support is licensed), Inventor and Solid Edge. The
-   program is started out of sight, opens the file and saves it as STEP.
-   This needs a licensed seat. The Settings tab shows which are installed.
-
-The translation is kept (in `%LOCALAPPDATA%\PartEstimator\translated`), so a
-file is translated once. Opening it again is as fast as a STEP file, and a
-file that has changed since is translated afresh. *Give up after* (default 5
-minutes) stops a translation that hangs. With no translator for a file, the
-banner says so and how to set one up.
 
 ### Mesh files
 

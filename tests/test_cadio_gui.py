@@ -92,32 +92,18 @@ class TestAskMeshUnits(unittest.TestCase):
 
 @unittest.skipUnless(HAVE, "needs OCP and PySide6")
 class TestSettingsTabs(unittest.TestCase):
-    def test_mesh_units_and_native_cad(self):
+    def test_mesh_units(self):
         from partestimator.app import SettingsDialog
-        from partestimator.cadio import native
         from partestimator.settings import Settings
 
         QApplication.instance() or QApplication([])
         s = Settings()
         s.mesh_units = "in"
-        s.converter_command = "conv {input} {output}"
-        with mock.patch.object(native, "installed_systems", return_value=[native.SOLIDWORKS]):
-            dlg = SettingsDialog(s)
-        self.assertIn("SolidWorks", dlg.cad_found.text())
+        dlg = SettingsDialog(s)
         self.assertEqual(dlg.mesh_units.currentData(), "in")
-        self.assertEqual(dlg.converter.text(), "conv {input} {output}")
         dlg.mesh_units.setCurrentIndex(dlg.mesh_units.findData("ask"))
-        dlg.converter.setText('  "x.exe" "{input}" "{output}"  ')
-        dlg.converter_exts.setText(".prt .jt")
-        dlg.translate_timeout.setValue(90)
         dlg.apply_to(s)
-        self.assertEqual((s.mesh_units, s.converter_command, s.converter_extensions,
-                          s.translate_timeout_s),
-                         ("ask", '"x.exe" "{input}" "{output}"', ".prt .jt", 90.0))
-        with mock.patch.object(native, "installed_systems", return_value=[]):
-            dlg = SettingsDialog(Settings())
-        self.assertIn("No supported CAD system", dlg.cad_found.text())
-
+        self.assertEqual(s.mesh_units, "ask")
 
 @unittest.skipUnless(HAVE, "needs OCP and PySide6")
 @unittest.skipIf(HEADLESS, "machining viewer (VTK) needs a real display")
@@ -139,17 +125,12 @@ class TestMeshInTheWindow(unittest.TestCase):
         cls.stl = cls.tmp / "plate.stl"
         write_stl_binary(cls.stl, np.asarray(p), np.asarray(t).reshape(-1, 3))
         cls.step = step
-        # No CAD system is driven, even on a PC that has one: the worker
-        # processes the window starts inherit this.
-        cls._env = mock.patch.dict(os.environ, {"PE_NO_CAD_AUTOMATION": "1"})
-        cls._env.start()
         cls.w = UnifiedWindow()
 
     @classmethod
     def tearDownClass(cls):
         cls.w.close()
         cls.pump(0.3)
-        cls._env.stop()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     @classmethod
@@ -252,21 +233,6 @@ class TestMeshInTheWindow(unittest.TestCase):
             self.wait(lambda: not w.act_export_step.isEnabled())
         warn.assert_called_once()
         w.path = self.stl
-
-    def test_6_a_native_file_without_a_translator(self):
-        from PySide6.QtWidgets import QMessageBox
-
-        w = self.w
-        part = self.tmp / "bracket.sldprt"
-        part.write_bytes(b"native")
-        with mock.patch("partestimator.cadio.native.installed_systems", return_value=[]), \
-                mock.patch.object(QMessageBox, "critical") as crit:
-            w.open_path(part)
-            self.assertIn("Translating bracket.sldprt to STEP", w.banner.text())
-            self.assertIn("No translator", w.banner.text())
-            self.wait(self.window_busy)
-        self.assertIn("no translator", w.banner.text())
-        crit.assert_called()                        # the machining side says so too
 
     def test_5_open_dialogs_and_drops(self):
         from PySide6.QtCore import QMimeData, QUrl

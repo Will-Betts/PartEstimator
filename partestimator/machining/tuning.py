@@ -746,7 +746,7 @@ def capture_files(paths, material: str = "", workers: int | None = None,
 def add_files(library: Library, paths, material: str = "", finish_uin: float = 63.0,
               operations: int = 1, profile=None, workers=None, progress=None,
               cancelled=None) -> tuple[list[Entry], list[str], dict]:
-    """Analyse, capture and add CAD files (STEP, IGES, BREP, native CAD).
+    """Analyse, capture and add CAD files (STEP, IGES, BREP).
     Returns (added, already in the library, {path: error}). The files
     themselves are not kept. Meshes are refused: the estimate is fitted on
     holes and faces, which a mesh gives only approximately."""
@@ -759,7 +759,7 @@ def add_files(library: Library, paths, material: str = "", finish_uin: float = 6
             continue
         if cadio.kind_of(p) == cadio.MESH:
             refused[str(p)] = (f"{cadio.format_of(p).name} is a mesh: the tuning library "
-                               f"takes exact CAD files (STEP, IGES, native).")
+                               f"takes exact CAD files (STEP, IGES, BREP).")
             continue
         pid = file_id(p)
         hit = library.find(pid)

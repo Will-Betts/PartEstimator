@@ -43,7 +43,7 @@ def load_step(path: str | Path) -> TopoDS_Shape:
     if path.suffix.lower() in (".step", ".stp"):
         shape = _read_step(path)
     else:
-        # IGES, BREP, or a native CAD file translated to STEP. A mesh has
+        # IGES or BREP. A mesh has
         # no faces to unfold.
         from ... import cadio
 

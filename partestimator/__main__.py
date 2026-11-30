@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
         description="Sheet metal flat patterns and machining cycle-time estimates "
-                    "from 3D files (STEP, IGES, STL, native CAD, ...). Runs offline.",
+                    "from 3D files (STEP, IGES, STL, OBJ, ...). Runs offline.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser(
         "convert", help="save 3D files as STEP",
         description="Save any file the tool opens (IGES, BREP, STL, OBJ, PLY, OFF, 3MF, "
-                    "glTF, native CAD with a translator set up) as STEP. Exact geometry "
+                    "glTF) as STEP. Exact geometry "
                     "is written as it is; a mesh as AP242 tessellated geometry, or with "
                     "--faceted as a solid of planar faces. Exit code 1 if any file "
                     "failed.")

@@ -28,8 +28,8 @@ class StepLoadError(RuntimeError):
 def load_step_file(path: str | Path) -> TopoDS_Shape:
     """Read a STEP file and return a single merged TopoDS_Shape, in mm.
 
-    Any other exact file the tool opens (IGES, BREP, a native CAD file
-    translated to STEP: see partestimator.cadio) is read the same way; a
+    Any other exact file the tool opens (IGES, BREP: see
+    partestimator.cadio) is read the same way; a
     mesh is refused, since whatever asked needs exact faces.
 
     Raises StepLoadError on any failure (missing file, bad extension,
