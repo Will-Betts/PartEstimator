@@ -70,6 +70,9 @@ class MainWindow(QMainWindow):
         self.display_unit = "IN"
         self.current_shape = None      # the loaded file's path (no C++ object crosses processes)
         self._current_path = None
+        # How to read the numbers in a mesh file with no units (None: the
+        # file's own, else mm). Set by whoever opens the file.
+        self._mesh_units = None
         self.results: dict = {}
         # Live runners; must stay referenced while their process runs.
         self._runner = None
@@ -215,7 +218,17 @@ class MainWindow(QMainWindow):
     def _analysis_options(self) -> dict:
         # The worker process starts on the shipped stock allowances: hand it
         # the ones in use here (Settings...).
-        return {**self.ANALYSIS_OPTIONS, "stock_allowances": stock_mod.allowances()}
+        return {**self.ANALYSIS_OPTIONS, "stock_allowances": stock_mod.allowances(),
+                "mesh_units": self._mesh_units}
+
+    def set_mesh_units(self, units: str | None) -> None:
+        """How the next mesh opened reads its numbers ("mm", "in", ...)."""
+        self._mesh_units = units
+
+    def is_mesh(self) -> bool:
+        """Whether the open part came from a mesh (STL, OBJ, ...): what
+        needs exact faces is not available for it."""
+        return bool(self.results) and self.results.get("model_kind") == "mesh"
 
     def refresh_stock_allowances(self) -> None:
         """The stock allowances or the fixturing standard changed
@@ -277,6 +290,10 @@ class MainWindow(QMainWindow):
         self.fixture_title.setVisible(not why)
         self.fixture_controls.setVisible(not why)
         self.fixture_controls.show_plan(plan, why)
+        if self.is_mesh():
+            self.fixture_controls.btn_export.setEnabled(False)
+            self.fixture_controls.btn_export.setToolTip(
+                "Not for a mesh: the fixture bodies are cut from the part's exact solid.")
         # The procedure suggests the setups -- one standing in the vise, two
         # flat -- when the part becomes tabbed or its procedure changes. The
         # count stays editable, and what is typed stands until then.
@@ -344,7 +361,7 @@ class MainWindow(QMainWindow):
         if self._fixture_runner is runner:
             self._fixture_runner = None
         self.fixture_controls.btn_export.setEnabled(
-            (self.results or {}).get("fixture") is not None)
+            (self.results or {}).get("fixture") is not None and not self.is_mesh())
 
     def fixture_busy(self) -> bool:
         return self._fixture_runner is not None
@@ -948,6 +965,10 @@ class MainWindow(QMainWindow):
         n_tri = len(self.results.get("render_triangles", []))
         n_edges = len(self.results.get("edge_polylines", []))
         defl = self.results.get("deflection_mm", 0.0)
+        if self.is_mesh():
+            self.lbl_mesh_stats.setText(
+                f"{n_tri:,} triangles from a mesh file · {n_edges:,} sharp edges found.")
+            return
         self.lbl_mesh_stats.setText(
             f"{n_tri:,} triangles at {defl:.3g} mm deflection · {n_edges:,} model edges. "
             f"If tessellation dominates, raise DEFAULT_RELATIVE_DEFLECTION in geometry/mesh_utils.py."
@@ -955,9 +976,16 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------- actions
     def _on_open_clicked(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open STEP File", "", "STEP files (*.step *.stp)")
+        from ... import cadio
+        from ...ui_common import ask_mesh_units
+
+        path, _ = QFileDialog.getOpenFileName(self, "Open 3D File", "", cadio.dialog_filter())
         if not path:
             return
+        ok, units = ask_mesh_units(self, path)
+        if not ok:
+            return
+        self.set_mesh_units(units)
         self._load_and_process(path)
 
     def _on_cancel_clicked(self):
@@ -1004,7 +1032,8 @@ class MainWindow(QMainWindow):
         the work is on a worker thread -- no processEvents() pumping needed."""
         self.open_button.setEnabled(not busy)
         self.cancel_button.setEnabled(busy)
-        self.thin_wall_button.setEnabled(not busy and self.current_shape is not None)
+        self.thin_wall_button.setEnabled(not busy and self.current_shape is not None
+                                         and not self.is_mesh())
         if busy:
             QApplication.setOverrideCursor(Qt.WaitCursor)
         else:
@@ -1082,10 +1111,18 @@ class MainWindow(QMainWindow):
         total = sum(timings.values())
         slowest = max(timings.items(), key=lambda kv: kv[1])[0] if timings else "—"
         n_tri = len(results["render_triangles"])
+        mesh = self.is_mesh()
+        self.thin_wall_button.setToolTip(
+            "Not for a mesh: the scan casts rays from the part's exact faces." if mesh else
+            "Optional: adds the minimum wall thickness to the features.\n"
+            "Slow on complex parts, so it is not run when a part opens.")
+        detail = ("mesh file: holes and flat faces are approximate" if mesh else
+                  f"at {results['deflection_mm']:.3g} mm deflection")
+        notes = " ".join(results.get("model_notes") or [])
         self.statusBar().showMessage(
             f"Loaded {Path(results['path']).name} in {total:.1f}s "
-            f"(slowest stage: {slowest}) — {n_tri:,} triangles "
-            f"at {results['deflection_mm']:.3g} mm deflection"
+            f"(slowest stage: {slowest}) — {n_tri:,} triangles, {detail}"
+            + (f". {notes}" if notes else "")
         )
         pending, self._pending_entry = self._pending_entry, None
         if pending is not None and self._current_path and \
@@ -1406,6 +1443,20 @@ class MainWindow(QMainWindow):
             self.results["turning"] = self._auto_turning
             return
         if not self._current_path:
+            return
+        if self.is_mesh():
+            # A mesh's faces were recovered with the analysis: measured here,
+            # at once (no shape to load in another process).
+            from ..geometry import turning
+
+            try:
+                tg = turning.analyze_turning(
+                    None, cyl, self.results["render_points"], self.results["render_triangles"],
+                    self.results.get("holes"), surfaces=self.results.get("mesh_surfaces"))
+            except Exception as exc:  # noqa: BLE001 -- the estimate goes on without it
+                self.statusBar().showMessage(f"Turned profile not re-measured: {exc}", 8000)
+                return
+            self._on_turning_measured(cyl, tg)
             return
         runner = AnalysisRunner(self)
         runner.progress.connect(self.statusBar().showMessage)

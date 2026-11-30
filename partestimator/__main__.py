@@ -7,6 +7,7 @@ an editable install into .venv), so with the venv active:
     part-estimator gui part.step            open the window on a file
     part-estimator classify a.step b.step   sheet metal or machined? (--json)
     part-estimator sheet part.step -o out   sheet metal flat pattern (all SMTv13 options)
+    part-estimator convert part.stl         save any 3D file the tool opens as STEP
     part-estimator calibrate times.csv      fit calibration factors to measured times
     part-estimator tune [--save]            fit the shop tuning library (see `tune --help`)
     part-estimator selftest                 full kernel + GUI check suite
@@ -26,7 +27,7 @@ from pathlib import Path
 from . import __version__
 
 PROG = "part-estimator"
-COMMANDS = ("gui", "classify", "sheet", "calibrate", "tune", "selftest")
+COMMANDS = ("gui", "classify", "sheet", "convert", "calibrate", "tune", "selftest")
 LEGACY_FLAGS = {"--classify": "classify", "--sheet-cli": "sheet"}
 
 EPILOG = """\
@@ -35,6 +36,7 @@ examples:
   part-estimator gui --gl software        (force the software 3D renderer)
   part-estimator classify parts\\*.step --json
   part-estimator sheet bracket.step --material AL5052 -o out
+  part-estimator convert scan.stl --units in -o out\\
   part-estimator calibrate training_table.csv
   part-estimator tune --add jobs\\*.step --material "Aluminum 6061-T6"
   part-estimator tune --save
@@ -56,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG,
         description="Sheet metal flat patterns and machining cycle-time estimates "
-                    "from STEP files. Runs offline.",
+                    "from 3D files (STEP, IGES, STL, native CAD, ...). Runs offline.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -65,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = sub.add_parser("gui", help="open the window (the default with no command)",
                        description="Open the Part Estimator window.")
-    g.add_argument("step", nargs="?", type=Path, help="STEP file to open")
+    g.add_argument("step", nargs="?", type=Path, help="3D file to open")
     g.add_argument("--gl", choices=("auto", "hardware", "software"), default="auto",
                    help="3D viewer OpenGL: auto (default) uses the graphics driver if "
                         "it offers 3.2+, else the software renderer bundled with "
@@ -120,6 +122,23 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--dir", type=Path, default=None,
                    help="library folder (default: $PE_TUNING_DIR, else the tuning folder "
                         "beside the launcher)")
+
+    v = sub.add_parser(
+        "convert", help="save 3D files as STEP",
+        description="Save any file the tool opens (IGES, BREP, STL, OBJ, PLY, OFF, 3MF, "
+                    "glTF, native CAD with a translator set up) as STEP. Exact geometry "
+                    "is written as it is; a mesh as AP242 tessellated geometry, or with "
+                    "--faceted as a solid of planar faces. Exit code 1 if any file "
+                    "failed.")
+    v.add_argument("files", nargs="+", type=Path, metavar="FILE", help="file(s) to convert")
+    v.add_argument("-o", "--out", type=Path, default=None,
+                   help="output STEP file (one input) or folder (default: beside each input)")
+    v.add_argument("--units", choices=("mm", "in", "cm", "m"), default=None,
+                   help="units of a mesh without its own (STL, OBJ, PLY, OFF); "
+                        "default: settings.json, else mm")
+    v.add_argument("--faceted", action="store_true",
+                   help="write a mesh as a solid of planar faces (opens as a solid in any "
+                        "CAD system; large, limited to 50,000 triangles)")
 
     sub.add_parser("selftest", help="run every check (needs the CAD kernel and Qt)",
                    description="Run the machining self-test and the full unit-test suite.")
@@ -183,6 +202,47 @@ def cmd_classify(args: argparse.Namespace) -> int:
             print(f"{p.name}: {c.kind}  -- {c.reason}")
     if args.json:
         print(json.dumps(results, indent=2))
+    return rc
+
+
+def convert_target(src: Path, out: Path | None, many: bool) -> Path:
+    """Where `convert` writes `src`: beside it, into the folder `out`, or
+    to the file `out` (one input only). Never over the input itself."""
+    name = src.stem + ("_converted" if src.suffix.lower() in (".step", ".stp") else "")
+    if out is None:
+        return src.with_name(name + ".step")
+    if many or out.is_dir() or not out.suffix:
+        return out / (name + ".step")
+    return out
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    from . import cadio
+
+    units = args.units
+    if units is None:
+        from .settings import Settings
+
+        s = Settings.load().mesh_units
+        units = None if s == "ask" else s
+    files = _expand(args.files)
+    rc = 0
+    for src in files:
+        if not src.is_file():
+            print(f"error: {src}: no such file", file=sys.stderr)
+            rc = 1
+            continue
+        dst = convert_target(src, args.out, len(files) > 1)
+        try:
+            info = cadio.export_step(src, dst, units, faceted=args.faceted)
+        except Exception as exc:  # noqa: BLE001 -- CLI boundary
+            print(f"error: {src.name}: {exc}", file=sys.stderr)
+            rc = 1
+            continue
+        extra = (f" ({info['triangles']:,} triangles)" if info["kind"] == cadio.MESH else "")
+        print(f"{src.name} -> {dst}{extra}")
+        for n in info["notes"]:
+            print(f"  {n}")
     return rc
 
 
@@ -267,6 +327,7 @@ def _report_startup_failure(exc: BaseException) -> None:
 HANDLERS = {
     "gui": cmd_gui,
     "classify": cmd_classify,
+    "convert": cmd_convert,
     "calibrate": cmd_calibrate,
     "tune": cmd_tune,
     "selftest": cmd_selftest,

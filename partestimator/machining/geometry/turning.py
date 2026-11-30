@@ -76,8 +76,15 @@ class TurningGeometry:
         return self.turned_area_mm2 / self.total_area_mm2
 
 
-def analyze_turning(shape, cylinder, points_mm, triangles, holes=None) -> TurningGeometry | None:
-    """Turning view of the part, or None when no enclosing cylinder exists."""
+def analyze_turning(shape, cylinder, points_mm, triangles, holes=None,
+                    surfaces=None) -> TurningGeometry | None:
+    """Turning view of the part, or None when no enclosing cylinder exists.
+
+    `surfaces` stands in for `shape` when there is none (a mesh file): the
+    faces mesh_features recovered, as dicts {"kind": "plane" | "round" |
+    "other", "axis", "point", "area", "outward"} (a plane's axis is its
+    normal; "outward" is whether a round faces away from its axis).
+    """
     if cylinder is None or cylinder.axis_direction is None:
         return None
     axis = np.asarray(cylinder.axis_direction, float)
@@ -86,7 +93,10 @@ def analyze_turning(shape, cylinder, points_mm, triangles, holes=None) -> Turnin
     # The enclosing-cylinder fit is a numerical search and lands a fraction
     # of a degree off. Snap to the real turning axis: the axis line carrying
     # the most surface-of-revolution area, among those near the fit.
-    snapped = _dominant_axis(shape, origin, axis, float(cylinder.radius_mm))
+    if shape is None:
+        snapped = _dominant_axis_of(surfaces or [], origin, axis, float(cylinder.radius_mm))
+    else:
+        snapped = _dominant_axis(shape, origin, axis, float(cylinder.radius_mm))
     if snapped is not None:
         origin, axis = snapped
 
@@ -116,9 +126,61 @@ def analyze_turning(shape, cylinder, points_mm, triangles, holes=None) -> Turnin
         mean_od_removal_diameter_mm=mean_d,
         profile_z_mm=(edges[:-1] + edges[1:]) / 2.0, profile_r_mm=r_max,
     )
-    _classify_faces(shape, origin, axis, r_stock, geo)
+    if shape is None:
+        _classify_surfaces(surfaces or [], origin, axis, r_stock, geo)
+    else:
+        _classify_faces(shape, origin, axis, r_stock, geo)
     _split_holes(holes or [], origin, axis, r_stock, geo)
     return geo
+
+
+def _dominant_axis_of(surfaces, origin, axis, radius_mm):
+    """_dominant_axis for recovered surfaces (a mesh)."""
+    lines = []   # [direction, point, area]
+    for s in surfaces:
+        if s["kind"] != "round":
+            continue
+        d = np.asarray(s["axis"], float)
+        if abs(float(d @ axis)) < math.cos(math.radians(10.0)):
+            continue
+        if d @ axis < 0:
+            d = -d
+        p = np.asarray(s["point"], float)
+        rel = p - origin
+        if np.linalg.norm(rel - (rel @ axis) * axis) > 0.2 * max(radius_mm, 1.0):
+            continue
+        for entry in lines:
+            if _coaxial(d, p, entry[1], entry[0], 0.05 + 1e-3 * radius_mm):
+                entry[2] += s["area"]
+                break
+        else:
+            lines.append([d, p, float(s["area"])])
+    if not lines:
+        return None
+    best = max(lines, key=lambda e: e[2])
+    return best[1], best[0] / np.linalg.norm(best[0])
+
+
+def _classify_surfaces(surfaces, origin, axis, r_stock, geo: TurningGeometry) -> None:
+    """_classify_faces for recovered surfaces (a mesh). A mesh's axes are
+    fitted, not exact, so the coaxial tolerance is a little looser."""
+    tol = 0.1 + 5e-3 * r_stock
+    for s in surfaces:
+        area = float(s["area"])
+        geo.total_area_mm2 += area
+        if s["kind"] == "plane":
+            if np.linalg.norm(np.cross(np.asarray(s["axis"], float), axis)) \
+                    <= math.sin(AXIS_ANGLE_TOL_RAD):
+                geo.turned_face_area_mm2 += area
+            else:
+                geo.other_area_mm2 += area
+        elif s["kind"] == "round" and _coaxial(s["axis"], s["point"], origin, axis, tol):
+            if s["outward"]:
+                geo.turned_od_area_mm2 += area
+            else:
+                geo.turned_id_area_mm2 += area
+        else:
+            geo.other_area_mm2 += area
 
 
 # ---------------------------------------------------------------------------

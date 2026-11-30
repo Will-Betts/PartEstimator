@@ -1,6 +1,6 @@
 """The one window: two tabs, Sheet Metal and Machining.
 
-    [Sheet Metal | Machining]  [Open STEP...]  part.step  <why it opened here>  Settings...
+    [Sheet Metal | Machining]  [Open...]  part.step  <why it opened here>  Settings...
     +-----------------------------------------------------------------------------+
     |  panels                         |  3D view (same VTK viewer on both tabs)   |
     +-----------------------------------------------------------------------------+
@@ -22,6 +22,7 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -45,6 +47,8 @@ from .classify import MACHINED, SHEET, Classification, classify_to_dict, from_di
 from .settings import MAX_PAD_IN, SETTINGS_PATH, Settings
 
 PAGE_SHEET, PAGE_MACHINED = 0, 1
+MESH_UNIT_LABELS = (("ask", "Ask each time"), ("mm", "Millimetres"), ("in", "Inches"),
+                    ("cm", "Centimetres"), ("m", "Metres"))
 TAB_INDEX = {0: "sheet_metal", 1: "machined"}
 
 BANNER_STYLE = {
@@ -122,6 +126,16 @@ class SettingsDialog(QDialog):
             "The recommended stock is the part plus these, rounded up to the "
             "next 1/4 in. Sheet (0.190 in thick or under) is used as-is."))
 
+        form.addRow(QLabel("<b>Mesh files</b>"))
+        self.mesh_units = QComboBox()
+        for value, label in MESH_UNIT_LABELS:
+            self.mesh_units.addItem(label, value)
+        self.mesh_units.setCurrentIndex(max(0, self.mesh_units.findData(settings.mesh_units)))
+        form.addRow("Units of STL, OBJ, PLY, OFF:", self.mesh_units)
+        form.addRow(_note(
+            "These files carry no units. 3MF, glTF and every exact format (STEP, IGES, "
+            "native CAD) say their own and are not asked about."))
+
         # -- tabbed fixturing ------------------------------------------------
         page = QWidget()
         form = QFormLayout(page)
@@ -180,6 +194,42 @@ class SettingsDialog(QDialog):
             tip="A blank sticking out further than this lies flat instead: tall, thin "
                 "plate chatters on edge.")
 
+        # -- native CAD -----------------------------------------------------
+        from .cadio import native
+
+        page = QWidget()
+        form = QFormLayout(page)
+        tabs.addTab(page, "Native CAD")
+        form.addRow(_note(
+            "SolidWorks, CATIA, NX, Creo, Inventor, Solid Edge, Parasolid, ACIS and JT "
+            "files are translated to STEP, then opened like any STEP file. The "
+            "translation is kept, so a file is translated once."))
+        found = native.installed_systems()
+        self.cad_found = QLabel(
+            "Installed here, used for their own files: " + ", ".join(s.name for s in found)
+            if found else "No supported CAD system (SolidWorks, CATIA V5, Inventor, Solid "
+                          "Edge) is installed on this PC.")
+        self.cad_found.setWordWrap(True)
+        form.addRow(self.cad_found)
+        form.addRow(QLabel("<b>Converter command</b> (tried first)"))
+        self.converter = QLineEdit(settings.converter_command)
+        self.converter.setPlaceholderText('"C:\\Tools\\converter.exe" "{input}" "{output}"')
+        self.converter.setToolTip("A program that writes STEP from a native file. {input} "
+                                  "and {output} are replaced by the two paths.")
+        form.addRow("Command:", self.converter)
+        self.converter_exts = QLineEdit(settings.converter_extensions)
+        self.converter_exts.setPlaceholderText(".prt .jt   (empty: every native type)")
+        form.addRow("For extensions:", self.converter_exts)
+        self.translate_timeout = QSpinBox()
+        self.translate_timeout.setRange(10, 3600)
+        self.translate_timeout.setSuffix(" s")
+        self.translate_timeout.setValue(int(settings.translate_timeout_s))
+        form.addRow("Give up after:", self.translate_timeout)
+        form.addRow(_note(
+            "Any command-line translator works: a commercial one (CAD Exchanger, "
+            "Datakit and the like) or a CAD system's batch exporter. It is the way "
+            "for NX, Creo and JT, which have no automation here."))
+
         outer.addWidget(_note(f"All saved to {SETTINGS_PATH.name} beside the launcher."))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -193,6 +243,10 @@ class SettingsDialog(QDialog):
             setattr(settings, key, float(spin.value()))
         settings.min_tabs = int(self.min_tabs.value())
         settings.fixture_enabled = self.fixture_enabled.isChecked()
+        settings.mesh_units = str(self.mesh_units.currentData())
+        settings.converter_command = self.converter.text().strip()
+        settings.converter_extensions = self.converter_exts.text().strip()
+        settings.translate_timeout_s = float(self.translate_timeout.value())
         if settings.channel_depth_2_in <= settings.channel_depth_1_in:
             settings.channel_depth_2_in = settings.channel_depth_1_in + 0.125
 
@@ -214,6 +268,7 @@ class UnifiedWindow(QMainWindow):
         self._pending_path: Path | None = None
         self._pool: cf.ProcessPoolExecutor | None = None
         self._last_dir = ""
+        self._export_runner = None
 
         self._poll = QTimer(self)
         self._poll.setInterval(80)
@@ -246,7 +301,7 @@ class UnifiedWindow(QMainWindow):
         top.addWidget(self.mode_tabs)
         top.addSpacing(10)
 
-        self.btn_open = QPushButton("Open STEP...")
+        self.btn_open = QPushButton("Open...")
         self.btn_open.setObjectName("primary")
         self.btn_open.setMinimumHeight(30)
         self.btn_open.clicked.connect(self.open_dialog)
@@ -256,8 +311,8 @@ class UnifiedWindow(QMainWindow):
         self.lbl_file.setStyleSheet("font-weight:600; padding:0 8px;")
         top.addWidget(self.lbl_file)
 
-        self.banner = QLabel("Open a STEP file. It is checked automatically and opened "
-                             "on the right tab.")
+        self.banner = QLabel("Open a 3D file (STEP, IGES, STL, OBJ, native CAD, ...). It is "
+                             "checked automatically and opened on the right tab.")
         self.banner.setStyleSheet(BANNER_STYLE[None])
         self.banner.setWordWrap(True)
         top.addWidget(self.banner, 1)
@@ -308,10 +363,16 @@ class UnifiedWindow(QMainWindow):
 
     def _menu(self) -> None:
         m = self.menuBar().addMenu("&File")
-        a = QAction("&Open STEP...", self)
+        a = QAction("&Open...", self)
         a.setShortcut(QKeySequence.Open)
         a.triggered.connect(self.open_dialog)
         m.addAction(a)
+        x = QAction("Export as &STEP...", self)
+        x.setToolTip("Save the open part as a STEP file (a mesh is written as "
+                     "tessellated STEP).")
+        x.triggered.connect(self.export_step)
+        m.addAction(x)
+        self.act_export_step = x
         e = QAction("&Export flat pattern (sheet metal)...", self)
         e.setShortcut("Ctrl+E")
         e.triggered.connect(self._export_sheet)
@@ -348,23 +409,39 @@ class UnifiedWindow(QMainWindow):
     # -- opening -------------------------------------------------------------
 
     def open_dialog(self) -> None:
+        from . import cadio
+
         path, _f = QFileDialog.getOpenFileName(
-            self, "Open STEP file", self._last_dir,
-            "STEP files (*.step *.stp *.STEP *.STP);;All files (*)")
+            self, "Open 3D file", self._last_dir, cadio.dialog_filter())
         if path:
             self.open_path(Path(path))
 
     def open_path(self, path: Path) -> None:
+        from .ui_common import ask_mesh_units
+
         path = Path(path)
         if self._future is not None:
             return  # one at a time; the button is disabled while classifying
+        # A mesh with no units is asked about now, before anything is read.
+        ok, units = ask_mesh_units(self, path, self.settings)
+        if not ok:
+            return
+        self.mach.set_mesh_units(units)
         self._last_dir = str(path.parent)
         self.path = path
         self.detected = None
         self._loaded_into = {SHEET: None, MACHINED: None}
         self.lbl_file.setText(path.name)
         self.setWindowTitle(f"{__appname__} -- {path.name}")
-        self._show_banner(None, f"Checking whether {path.name} is sheet metal...")
+        from . import cadio
+
+        if cadio.kind_of(path) == cadio.NATIVE:
+            from .cadio import native
+
+            self._show_banner(None, f"Translating {path.name} to STEP "
+                                    f"({native.describe(path).rstrip('.')}), then checking it...")
+        else:
+            self._show_banner(None, f"Checking whether {path.name} is sheet metal...")
         self.mode_tabs.setEnabled(False)
         self.btn_open.setEnabled(False)
         QApplication.setOverrideCursor(Qt.BusyCursor)
@@ -507,20 +584,56 @@ class UnifiedWindow(QMainWindow):
             "(from STEP Estimator v2.5) in one window.\n\n"
             "Runs entirely on this computer. No network connection is made at runtime.")
 
+    def export_step(self) -> None:
+        """Save the open part as STEP, whatever it was opened from. Runs in
+        a worker process (a native file or a big mesh takes a while)."""
+        from .machining.ui.proc_workers import AnalysisRunner
+
+        if self.path is None:
+            QMessageBox.information(self, "Export as STEP", "Open a part first.")
+            return
+        src = self.path
+        same = src.suffix.lower() in (".step", ".stp")
+        default = src.with_name(f"{src.stem}{'_export' if same else ''}.step")
+        out, _f = QFileDialog.getSaveFileName(self, "Export as STEP", str(default),
+                                              "STEP files (*.step *.stp)")
+        if not out:
+            return
+        runner = AnalysisRunner(self)
+        runner.progress.connect(self.statusBar().showMessage)
+        runner.finished.connect(self._step_exported)
+        runner.failed.connect(lambda title, msg: QMessageBox.warning(
+            self, "Export as STEP", f"{title}\n\n{msg.splitlines()[0] if msg else ''}"))
+        runner.done.connect(lambda: self.act_export_step.setEnabled(True))
+        self._export_runner = runner
+        self.act_export_step.setEnabled(False)
+        runner.start_step_export(str(src), out, self.mach._mesh_units)
+
+    def _step_exported(self, info: dict) -> None:
+        text = f"Wrote {Path(info['path']).name}."
+        notes = [n for n in info.get("notes") or [] if "carry no units" not in n]
+        self.statusBar().showMessage(" ".join([text, *notes]), 12000)
+
     def dragEnterEvent(self, event):  # noqa: N802
+        from . import cadio
+
         urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
-        if any(u.toLocalFile().lower().endswith((".step", ".stp")) for u in urls):
+        if any(cadio.is_supported(u.toLocalFile()) for u in urls):
             event.acceptProposedAction()
 
     def dropEvent(self, event):  # noqa: N802
+        from . import cadio
+
         for u in event.mimeData().urls():
             p = u.toLocalFile()
-            if p.lower().endswith((".step", ".stp")):
+            if cadio.is_supported(p):
                 self.open_path(Path(p))
                 break
 
     def closeEvent(self, event):  # noqa: N802
         self._poll.stop()
+        if self._export_runner is not None:
+            self._export_runner.cancel()
         for w in (self.sheet, self.mach):
             try:
                 w.close()

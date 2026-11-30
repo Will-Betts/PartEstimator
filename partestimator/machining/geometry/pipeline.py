@@ -15,6 +15,7 @@ from contextlib import contextmanager
 import numpy as np
 from pathlib import Path
 
+from ... import cadio
 from . import (
     bounding_box,
     derived,
@@ -103,8 +104,20 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         yield
         timings[label] = time.perf_counter() - t0
 
-    with stage("STEP parse", f"Reading {Path(path).name}…"):
-        shape = step_io.load_step_file(path)
+    with stage("Read file", f"Reading {Path(path).name}…"):
+        # Any file type the tool opens (cadio): STEP, IGES and BREP as they
+        # are, a native CAD file translated to STEP, a mesh as triangles.
+        try:
+            model = cadio.load(path, opt.get("mesh_units"))
+        except cadio.CadLoadError as exc:
+            raise step_io.StepLoadError(str(exc)) from exc
+
+    if model.is_mesh:
+        from . import mesh_analysis
+
+        return mesh_analysis.compute_mesh_analysis(
+            path, model.mesh, opt, progress=progress, notes=model.notes, timings=timings)
+    shape = model.shape
 
     with stage("Tessellate", "Tessellating…"):
         deflection = mesh_utils.tessellate(shape)
@@ -218,6 +231,8 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
 
     result = {
         "path": path,
+        "model_kind": "exact",
+        "model_notes": list(model.notes),
         "deflection_mm": deflection,
         "diagonal_mm": diagonal,
         "timings": timings,

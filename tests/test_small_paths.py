@@ -99,7 +99,7 @@ class TestStepIo(Tmp):
 
         txt = self.tmp / "a.txt"
         txt.write_text("x", encoding="utf-8")
-        with self.assertRaisesRegex(step_io.StepLoadError, "Not a STEP file"):
+        with self.assertRaisesRegex(step_io.StepLoadError, "Not a CAD file"):
             step_io.load_step_file(txt)
         junk = self.tmp / "junk.step"
         junk.write_text("not step at all", encoding="utf-8")

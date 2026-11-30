@@ -321,9 +321,11 @@ class MainWindow(QMainWindow):
 
     def open_file(self) -> None:
         start = str(self.source_dir) if self.source_dir else ""
+        from ... import cadio
+
+        # Exact geometry only: a mesh has no faces to unfold.
         path, _f = QFileDialog.getOpenFileName(
-            self, "Open STEP file", start,
-            "STEP files (*.step *.stp *.STEP *.STP);;All files (*)",
+            self, "Open CAD file", start, cadio.dialog_filter((cadio.EXACT, cadio.NATIVE)),
         )
         if not path:
             return

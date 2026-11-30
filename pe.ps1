@@ -68,7 +68,9 @@ APP
   classify <step...>          Sheet metal or machined? Options: --json, --cutoff IN
   sheet <step> [options]      Sheet metal flat pattern, DXF, STEP and report.
                               `.\pe.ps1 sheet --help` lists every option.
-  calibrate <csv>             Fit machining calibration factors to measured times.
+  convert <file...> [-o out]  Save any 3D file the tool opens (IGES, STL, OBJ,
+                              native CAD, ...) as STEP. --units for meshes.
+  calibrate <csv>            Fit machining calibration factors to measured times.
   tune [--add step...] [--save]
                               Shop tuning: fit the estimate to your measured parts.
                               `.\pe.ps1 tune --help` lists every option.
@@ -379,7 +381,7 @@ function Invoke-Main([string[]]$ArgList) {
         }
         'gui'  { Invoke-Gui $rest; return }
         'test' { Invoke-Test $rest; return }
-        { $_ -in @('classify', 'sheet', 'calibrate', 'tune', 'selftest') } {
+        { $_ -in @('classify', 'sheet', 'convert', 'calibrate', 'tune', 'selftest') } {
             Invoke-Cli $command $rest
             return
         }

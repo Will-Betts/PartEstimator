@@ -28,6 +28,10 @@ class StepLoadError(RuntimeError):
 def load_step_file(path: str | Path) -> TopoDS_Shape:
     """Read a STEP file and return a single merged TopoDS_Shape, in mm.
 
+    Any other exact file the tool opens (IGES, BREP, a native CAD file
+    translated to STEP: see partestimator.cadio) is read the same way; a
+    mesh is refused, since whatever asked needs exact faces.
+
     Raises StepLoadError on any failure (missing file, bad extension,
     unparseable STEP data, or empty geometry).
     """
@@ -35,7 +39,14 @@ def load_step_file(path: str | Path) -> TopoDS_Shape:
     if not path.exists():
         raise StepLoadError(f"File not found: {path}")
     if path.suffix.lower() not in (".step", ".stp"):
-        raise StepLoadError(f"Not a STEP file (expected .step/.stp): {path}")
+        from ... import cadio
+
+        if not cadio.is_supported(path):
+            raise StepLoadError(f"Not a CAD file this tool opens: {path}")
+        try:
+            return cadio.load_shape(path)
+        except cadio.CadLoadError as exc:
+            raise StepLoadError(str(exc)) from exc
 
     # Force the STEP translator's target unit to millimeters regardless of
     # what unit the file itself was authored in. (OCP's binding generator

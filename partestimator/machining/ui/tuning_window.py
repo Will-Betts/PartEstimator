@@ -181,8 +181,9 @@ class TuningWindow(QDialog):
         lay.addWidget(self.lbl_parts)
 
         row = QHBoxLayout()
-        self.btn_add = QPushButton("Add STEP files…")
-        self.btn_add.setToolTip("Analyse STEP files and keep what the estimate needs from\n"
+        self.btn_add = QPushButton("Add CAD files…")
+        self.btn_add.setToolTip("Analyse CAD files (STEP, IGES, BREP or native CAD; not\n"
+                                "meshes) and keep what the estimate needs from\n"
                                 "them (the files themselves are not copied). They start with\n"
                                 "the material, finish and operations now set in the Machining\n"
                                 "tab and the stock it would choose; fill in the measured time\n"
@@ -532,9 +533,13 @@ class TuningWindow(QDialog):
         self._update_parts_summary()
 
     def add_files(self) -> None:
+        from ... import cadio
+
+        # Exact geometry only: the estimate is fitted on holes and faces,
+        # which a mesh gives only approximately.
         paths, _f = QFileDialog.getOpenFileNames(
             self, "Add parts to the tuning library", "",
-            "STEP files (*.step *.stp *.STEP *.STP)")
+            cadio.dialog_filter((cadio.EXACT, cadio.NATIVE)))
         if paths:
             self.add_paths([Path(p) for p in paths])
 

@@ -121,6 +121,19 @@ def _child_fixture(project_root: str, path: str, plan: dict, out_path: str, queu
         queue.put((_ERROR, (type(exc).__name__, str(exc), traceback.format_exc())))
 
 
+def _child_step_export(project_root: str, path: str, out_path: str, units, queue) -> None:
+    try:
+        if project_root not in sys.path:
+            sys.path.insert(0, project_root)
+        from partestimator import cadio
+
+        queue.put((_PROGRESS, f"Writing {os.path.basename(out_path)}…"))
+        result = cadio.export_step(path, out_path, units)
+        queue.put((_RESULT, result))
+    except Exception as exc:  # noqa: BLE001
+        queue.put((_ERROR, (type(exc).__name__, str(exc), traceback.format_exc())))
+
+
 class _QueuePump(QObject):
     """Blocks on the child's queue and re-emits entries as Qt signals."""
 
@@ -198,6 +211,11 @@ class AnalysisRunner(QObject):
         """The tabbed-fixturing bodies for `plan` (a FixturePlan as a dict),
         written to `out_path`: {"path", "problems", "volumes_in3"}."""
         self._start(_child_fixture, (path, plan, out_path))
+
+    def start_step_export(self, path: str, out_path: str, units=None):
+        """Any file the tool opens, written to STEP (cadio.export_step):
+        {"path", "kind", "triangles", "notes"}."""
+        self._start(_child_step_export, (path, out_path, units))
 
     def _start(self, entry, args):
         self._cancelled = False

@@ -25,6 +25,10 @@ class LoadError(Exception):
     pass
 
 
+class MeshOnlyError(LoadError):
+    """The file holds triangles only: no faces to measure or unfold."""
+
+
 def load_step(path: str | Path) -> TopoDS_Shape:
     """Read a STEP file and return a single solid, in millimetres.
 
@@ -36,7 +40,31 @@ def load_step(path: str | Path) -> TopoDS_Shape:
     if not path.exists():
         raise LoadError(f"no such file: {name_only(path)}")
 
+    if path.suffix.lower() in (".step", ".stp"):
+        shape = _read_step(path)
+    else:
+        # IGES, BREP, or a native CAD file translated to STEP. A mesh has
+        # no faces to unfold.
+        from ... import cadio
 
+        if not cadio.is_supported(path):
+            raise LoadError(f"not a CAD file this tool opens: {name_only(path)}")
+        try:
+            shape = cadio.load_shape(path)
+        except cadio.NotExactError as exc:
+            raise MeshOnlyError(f"{exc} Sheet metal recognition needs exact faces.") from exc
+        except cadio.CadLoadError as exc:
+            raise LoadError(str(exc)) from exc
+
+    from ...cadio import exact
+
+    if exact.mesh_only(shape):
+        raise MeshOnlyError(f"{path.name} holds only triangles (a mesh): sheet metal "
+                        f"recognition needs exact faces.")
+    return _one_solid(path, shape)
+
+
+def _read_step(path: Path) -> TopoDS_Shape:
     from ..units import sniff_step_units
 
     declared = sniff_step_units(path)
@@ -55,7 +83,11 @@ def load_step(path: str | Path) -> TopoDS_Shape:
     n = reader.NbShapes()
     if n < 1:
         raise LoadError(f"STEP file contains no shapes: {name_only(path)}")
-    shape = reader.OneShape()
+    return reader.OneShape()
+
+
+def _one_solid(path: Path, shape: TopoDS_Shape) -> TopoDS_Shape:
+    """The one solid to unfold from what the file held."""
 
     solids = TopTools_IndexedMapOfShape()
     TopExp.MapShapes_s(shape, TopAbs_SOLID, solids)
