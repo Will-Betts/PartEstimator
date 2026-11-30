@@ -320,3 +320,84 @@ def guard_wheel(root: QWidget) -> int:
             w.setFocusPolicy(Qt.StrongFocus)
             n += 1
     return n
+
+
+# ---------------------------------------------------------------------------
+# mesh units
+# ---------------------------------------------------------------------------
+
+def mesh_units_needed(path) -> tuple[bool, object]:
+    """(True, extents in file units) when `path` is a mesh that carries no
+    units, (False, None) otherwise (exact files, 3MF and glTF say their own;
+    an unreadable file is left for the analysis to report)."""
+    import numpy as np
+
+    from . import cadio
+    from .cadio import meshfiles
+
+    if cadio.kind_of(path) != cadio.MESH:
+        return False, None
+    try:
+        pts, _t, declared = meshfiles.read_raw(path)
+    except Exception:  # noqa: BLE001
+        return False, None
+    if declared is not None or not len(pts):
+        return False, None
+    finite = pts[np.isfinite(pts).all(axis=1)]
+    return True, (np.ptp(finite, axis=0) if len(finite) else np.zeros(3))
+
+
+def ask_mesh_units(parent, path, settings=None) -> tuple[bool, str | None]:
+    """How to read the numbers in `path`: (go ahead, units or None for the
+    file's own). Asks only for a mesh with no units, and only when Settings
+    says to ask; "Always" saves the answer to Settings."""
+    from pathlib import Path
+
+    from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox,
+                                   QLabel, QRadioButton, QVBoxLayout)
+
+    from .cadio import UNIT_NAMES, UNITS, guess_units
+    from .settings import Settings
+
+    needed, ext = mesh_units_needed(path)
+    if not needed:
+        return True, None
+    settings = settings or Settings.load()
+    if settings.mesh_units != "ask":
+        return True, settings.mesh_units
+
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Mesh units")
+    lay = QVBoxLayout(dlg)
+    name = Path(path).name
+    lay.addWidget(QLabel(f"<b>{name}</b> carries no units. How should its numbers be read?"))
+    group = QButtonGroup(dlg)
+    guess = guess_units(ext)
+    buttons = {}
+    for u in ("mm", "in", "cm", "m"):
+        mm = [float(v) * UNITS[u] for v in ext]
+        size = " x ".join(f"{v:.4g}" for v in ext)
+        b = QRadioButton(f"{UNIT_NAMES[u].capitalize()}: {size} {u}  "
+                         f"(= {mm[0] / 25.4:.3g} x {mm[1] / 25.4:.3g} x {mm[2] / 25.4:.3g} in)")
+        group.addButton(b)
+        lay.addWidget(b)
+        buttons[u] = b
+    buttons[guess].setChecked(True)
+    always = QCheckBox("Always read these files this way (change in Settings)")
+    lay.addWidget(always)
+    box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    box.accepted.connect(dlg.accept)
+    box.rejected.connect(dlg.reject)
+    lay.addWidget(box)
+    dlg._buttons = buttons                # for tests
+    dlg._always = always
+    if dlg.exec() != QDialog.Accepted:
+        return False, None
+    units = next(u for u, b in buttons.items() if b.isChecked())
+    if always.isChecked():
+        settings.mesh_units = units
+        try:
+            settings.save()
+        except OSError:
+            pass
+    return True, units

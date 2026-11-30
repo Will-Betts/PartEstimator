@@ -1,7 +1,8 @@
 # Part Estimator
 
-One window for both kinds of part. Open a STEP file and it is classified
-automatically:
+One window for both kinds of part. Open a 3D file (STEP, IGES, STL, OBJ, a
+SolidWorks or CATIA part, ...; see *Opening other 3D files*) and it is
+classified automatically:
 
 - **Sheet metal** opens in the sheet metal tool (formerly **SMTv13**), which
   gives you the flat pattern, bend table and DXF/STEP/report export.
@@ -68,6 +69,7 @@ Windows PowerShell 5.1 and in PowerShell 7.
 .\pe.ps1 gui [file.step] [-Wait]   open the window (detached; -Wait streams the log here; --gl)
 .\pe.ps1 classify <step...>        sheet metal or machined?   --json  --cutoff IN
 .\pe.ps1 sheet <step> [options]    flat pattern: DXF, STEP, report   (sheet --help)
+.\pe.ps1 convert <file...> [-o out] save any 3D file the tool opens as STEP   --units  --faceted
 .\pe.ps1 calibrate <csv>           fit calibration factors to measured times
 .\pe.ps1 tune [--add ...] [--save]  shop tuning: fit the estimate to your measured parts
 .\pe.ps1 test [pytest args]        fast tests: timing model and CLI (seconds)
@@ -130,7 +132,7 @@ override it, set `$env:PE_PYTHON` or put the full path to `python.exe` in
 |---|---|
 | `pe.ps1` | The entry point (see above). The `PIP_*` settings it applies last only while it runs; your shell is left as it was. |
 | `installed-lock.txt` | Written by the first `setup`: the exact package set that resolved. Later setups install from it. It is discarded when `requirements.txt` changes. |
-| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances and the tabbed-fixturing standard. |
+| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances, the tabbed-fixturing standard, the units for mesh files and the native CAD converter. |
 | `part_estimator.log` | Log of the last run (operations and counts only, no file paths). |
 | `last_error.log` | Written only if the app fails to start. |
 
@@ -168,6 +170,93 @@ detection and unfolding can't disagree.
 Classification runs in a background process and usually takes well under a
 second. The banner states the reason in plain words, for example *"Thickness is
 not uniform: 28% of the surface is thinner than the main 0.500" wall"*.
+
+---
+
+## Opening other 3D files
+
+**Open...** (or drag a file onto the window) takes three kinds of file:
+
+| Kind | Formats | What you get |
+|---|---|---|
+| **Exact CAD** | STEP (`.step` `.stp`), IGES (`.iges` `.igs`), OpenCascade BREP (`.brep`) | Everything, as for STEP. An IGES of loose surfaces is stitched into a solid. |
+| **Native CAD** | SolidWorks (`.sldprt` `.sldasm`), CATIA V5 (`.CATPart` `.CATProduct`), CATIA V4 (`.model`), NX and Creo (`.prt`), Inventor (`.ipt` `.iam`), Solid Edge (`.par` `.psm` `.asm`), Parasolid (`.x_t` `.x_b`), ACIS (`.sat`), JT | Translated to STEP first (below), then everything, as for STEP. |
+| **Mesh** | STL, OBJ, PLY, OFF, 3MF, glTF / GLB | Viewed and estimated on the Machining tab, with faces and holes recovered approximately (below). |
+
+**Exporting.** *File > Export as STEP...* saves the open part as STEP,
+whatever it was opened from. STEP is the only format written. Exact geometry
+is written as it is. A mesh has no exact surfaces to give, so it is written
+as AP242 *tessellated* STEP: compact (about 80 bytes a triangle), and current
+CAD systems open it as a mesh or graphics body. From the command line,
+`convert` does the same for many files at once. Its `--faceted` option writes
+a mesh as a solid of flat faces, one per triangle, which any CAD system opens
+as a solid. That costs about 5 kB a triangle, so it is limited to 50,000
+triangles.
+
+```powershell
+.\pe.ps1 convert scan.stl                  # scan.step beside it
+.\pe.ps1 convert parts\*.igs -o step\      # a folder of IGES to STEP
+.\pe.ps1 convert old.stl --units in --faceted
+```
+
+### Native CAD files
+
+These formats are closed: nothing free reads them, so they are translated to
+STEP first. The first of these that can do it is used:
+
+1. **A converter command**, set in *Settings > Native CAD*. Any program that
+   writes STEP from a native file on the command line works: a commercial
+   translator (CAD Exchanger, Datakit and the like) or a CAD system's batch
+   exporter. Give it as a template with `{input}` and `{output}`, for example
+   `"C:\Tools\conv.exe" -i "{input}" -e "{output}"`, and optionally the
+   extensions it is for. This is the way for NX, Creo and JT.
+2. **The CAD system itself, when it is installed on this PC.** SolidWorks
+   (its parts and assemblies, Parasolid and ACIS), CATIA V5 (V5 files, and
+   V4 `.model` where V4 support is licensed), Inventor and Solid Edge. The
+   program is started out of sight, opens the file and saves it as STEP.
+   This needs a licensed seat. The Settings tab shows which are installed.
+
+The translation is kept (in `%LOCALAPPDATA%\PartEstimator\translated`), so a
+file is translated once. Opening it again is as fast as a STEP file, and a
+file that has changed since is translated afresh. *Give up after* (default 5
+minutes) stops a translation that hangs. With no translator for a file, the
+banner says so and how to set one up.
+
+### Mesh files
+
+A mesh is triangles only. Size, volume, surface area, the bounding boxes,
+stock, extrusion fit and tabbed fixturing are computed exactly as for STEP,
+since they always came from the triangles. What needs faces is **recovered
+from the triangles, approximately**:
+
+- **Faces.** The triangles are split at sharp edges and each piece is fitted
+  as a plane, cylinder, cone or round (a surface of revolution). Radii come
+  from the vertices, which lie on the true surface however coarse the mesh,
+  so a 24-sided hole still measures its real diameter.
+- **Holes.** They go through the same hole builder as STEP: through and
+  blind, flat-bottomed, counterbored, countersunk, grooves and fillets.
+- **Turning.** The turned, faced and bored area for the lathe estimate, also
+  about a bar axis you change.
+- **Edges** for the viewer: the sharp ones.
+
+On the test parts, every hole, its type and its diameter (within 0.02 mm)
+match the STEP analysis, on fine and coarse meshes alike. Where tangent
+curved faces of different axes run together (a round blending into a curved
+end), part of the area is counted as freeform.
+
+**Not available for a mesh**, since they need the exact solid: the hole
+tool-access probe, the thin-wall scan, the edge-convexity measure, the fixture
+STEP export, sheet metal, and the tuning library. The tuning library takes
+exact files only, because it is fitted on holes and faces.
+
+**Units.** STL, OBJ, PLY and OFF carry no units. The first time you open one,
+you are asked how to read it, with the part's size shown both ways. Tick
+*Always* or set *Settings > General > Mesh files* to stop being asked. 3MF and
+glTF declare their own units and are not asked about.
+
+**Size.** A mesh is analysed at full resolution. A 450,000-triangle STL
+(23 MB) takes about 10 seconds, and the window stays usable while it runs.
+Compressed glTF (Draco, meshopt) is not read: export it uncompressed.
 
 ---
 

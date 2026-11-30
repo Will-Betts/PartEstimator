@@ -6,7 +6,10 @@
   the next 1/4 in (machining/geometry/stock.py);
 - the tabbed-fixturing standard for milled plate parts: tab size and
   spacing, the channel-width table, the minimum frame, the vise's grip and
-  clearance, and when a blank may stand on edge (machining/geometry/fixture.py).
+  clearance, and when a blank may stand on edge (machining/geometry/fixture.py);
+- how to read a mesh file that carries no units;
+- the converter command that translates native CAD files to STEP
+  (cadio/native.py).
 
 Edit them from Settings... in the window, or in the file itself. A value
 missing from the file, or out of range, falls back to the shipped default.
@@ -47,6 +50,11 @@ ALLOWANCE_FIELDS = {
 }
 MAX_PAD_IN = 12.0
 
+#: The allowed values of each text setting (the first is the default).
+CHOICES = {
+    "mesh_units": ("ask", "mm", "in", "cm", "m"),
+}
+
 #: Allowed range of each number in the file; anything else falls back.
 RANGES = {
     "sheet_cutoff_in": (0.0, 2.0, False),          # (low, high, low allowed)
@@ -65,6 +73,7 @@ RANGES = {
     "channel_depth_2_in": (0.0, 12.0, False),
     "channel_width_2_in": (0.0, 2.0, False),
     "channel_width_3_in": (0.0, 2.0, False),
+    "translate_timeout_s": (10.0, 3600.0, True),
 }
 
 
@@ -97,6 +106,15 @@ class Settings:
     vise_clearance_in: float = 0.375
     vertical_min_thickness_in: float = 0.250
     max_stickout_ratio: float = 10.0
+    # How to read a mesh file that carries no units (STL, OBJ, PLY, OFF):
+    # "ask" each time, or always one of the units in MESH_UNITS.
+    mesh_units: str = "ask"
+    # Native CAD files (cadio/native.py): a command that translates one to
+    # STEP, with {input} and {output} in it; the extensions it is for
+    # (empty: every native type); and how long a translation may take.
+    converter_command: str = ""
+    converter_extensions: str = ""
+    translate_timeout_s: float = 300.0
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
@@ -114,6 +132,11 @@ class Settings:
             raw = data[f.name]
             if f.type in (bool, "bool"):
                 if isinstance(raw, bool):
+                    setattr(s, f.name, raw)
+                continue
+            if f.type in (str, "str"):
+                # Text: one of its choices, or (with none listed) any text.
+                if isinstance(raw, str) and raw in CHOICES.get(f.name, (raw,)):
                     setattr(s, f.name, raw)
                 continue
             try:

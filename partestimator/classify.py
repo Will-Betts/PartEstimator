@@ -131,9 +131,26 @@ def decide(*, uniform: bool, flat: bool, bend_count: int, thickness_in: float | 
 
 
 def classify_file(path, cutoff_in: float = DEFAULT_CUTOFF_IN) -> Classification:
-    from .smt.occ.load import load_step
+    from . import cadio
+    from .smt.occ.load import MeshOnlyError, load_step
 
-    return classify_shape(load_step(path), cutoff_in)
+    fmt = cadio.format_of(path)
+
+    def as_mesh(name):
+        # A mesh has no faces to measure or unfold: it is viewed and
+        # estimated on the Machining side.
+        return Classification(
+            MACHINED, f"{name} mesh: opened on the Machining tab. Sheet metal and hole "
+                      f"recognition need exact faces (STEP, IGES or native CAD), so holes "
+                      f"and flat faces are approximate.", cutoff_in, notes=["mesh"])
+
+    if fmt is not None and fmt.kind == cadio.MESH:
+        return as_mesh(fmt.name)
+    try:
+        shape = load_step(path)
+    except MeshOnlyError:
+        return as_mesh(f"Tessellated {fmt.name if fmt else 'STEP'}")
+    return classify_shape(shape, cutoff_in)
 
 
 def classify_shape(shape, cutoff_in: float = DEFAULT_CUTOFF_IN) -> Classification:

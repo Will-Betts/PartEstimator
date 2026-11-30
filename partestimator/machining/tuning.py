@@ -746,11 +746,20 @@ def capture_files(paths, material: str = "", workers: int | None = None,
 def add_files(library: Library, paths, material: str = "", finish_uin: float = 63.0,
               operations: int = 1, profile=None, workers=None, progress=None,
               cancelled=None) -> tuple[list[Entry], list[str], dict]:
-    """Analyse, capture and add STEP files. Returns (added, already in the
-    library, {path: error}). The files themselves are not kept."""
+    """Analyse, capture and add CAD files (STEP, IGES, BREP, native CAD).
+    Returns (added, already in the library, {path: error}). The files
+    themselves are not kept. Meshes are refused: the estimate is fitted on
+    holes and faces, which a mesh gives only approximately."""
+    from .. import cadio
+
     already, fresh, ids = [], [], {}
+    refused = {}
     for p in map(Path, paths):
         if not p.is_file():
+            continue
+        if cadio.kind_of(p) == cadio.MESH:
+            refused[str(p)] = (f"{cadio.format_of(p).name} is a mesh: the tuning library "
+                               f"takes exact CAD files (STEP, IGES, native).")
             continue
         pid = file_id(p)
         hit = library.find(pid)
@@ -760,6 +769,7 @@ def add_files(library: Library, paths, material: str = "", finish_uin: float = 6
         ids[p] = pid
         fresh.append(p)
     errors = {str(p): "file not found" for p in map(Path, paths) if not p.is_file()}
+    errors.update(refused)
     added = []
     for p, value in capture_files(fresh, material, workers, progress, cancelled).items():
         if not isinstance(value, dict):
