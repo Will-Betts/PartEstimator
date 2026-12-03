@@ -866,6 +866,11 @@ def problems(e: Entry, table=None) -> list[str]:
 # ---------------------------------------------------------------------------
 
 OVERRIDE_COLUMNS = ["key", "value", "source", "notes"]
+# The first row of shop_tuning.csv: "#format,<n>". A file without it was
+# written before calibrate_freeform existed, when calibrate_finishing also
+# covered ball-nose finishing (see _carry_legacy).
+FORMAT_KEY = "#format"
+OVERRIDES_FORMAT = 2
 
 
 @dataclass
@@ -883,9 +888,13 @@ def read_overrides(folder: Path | None = None) -> tuple[dict[str, Override], lis
     errors: list[str] = []
     if not path.is_file():
         return out, errors
+    current = False
     with path.open("r", newline="", encoding="utf-8-sig") as fh:
         for line, row in enumerate(csv.DictReader(fh), start=2):
             key = (row.get("key") or "").strip()
+            if key == FORMAT_KEY:
+                current = True
+                continue
             if not key or key.startswith("#"):
                 continue
             try:
@@ -895,7 +904,21 @@ def read_overrides(folder: Path | None = None) -> tuple[dict[str, Override], lis
                 continue
             source = (row.get("source") or "").strip().lower() or "manual"
             out[key] = Override(key, value, source, (row.get("notes") or "").strip())
+    if not current:
+        _carry_legacy(out)
     return out, errors
+
+
+def _carry_legacy(out: dict[str, Override]) -> None:
+    """An older file's calibrate_finishing scaled ball-nose finishing too.
+    Keep its estimates where they were by giving calibrate_freeform the same
+    value; the next save writes both rows out."""
+    old = out.get("calibrate_finishing")
+    if old is not None and "calibrate_freeform" not in out:
+        out["calibrate_freeform"] = Override(
+            "calibrate_freeform", old.value, old.source,
+            "carried over from calibrate_finishing, which covered ball-nose "
+            "finishing too before the two were split")
 
 
 def write_overrides(overrides: dict[str, Override], folder: Path | None = None) -> Path:
@@ -907,6 +930,8 @@ def write_overrides(overrides: dict[str, Override], folder: Path | None = None) 
     with tmp.open("w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, fieldnames=OVERRIDE_COLUMNS)
         w.writeheader()
+        w.writerow({"key": FORMAT_KEY, "value": OVERRIDES_FORMAT, "source": "",
+                    "notes": "file layout version; leave this row in"})
         for o in rows:
             w.writerow({"key": o.key, "value": f"{o.value:.6g}", "source": o.source,
                         "notes": o.notes})
@@ -1003,8 +1028,13 @@ KNOBS = (
     Knob("calibrate_roughing", "Roughing time ×",
          "Multiplies every roughing term, milled and turned.\n"
          "Above 1: your roughing takes longer than the published rates allow."),
-    Knob("calibrate_finishing", "Finishing time ×",
-         "Multiplies the finishing terms (semi-finish, finish, spring pass)."),
+    Knob("calibrate_finishing", "Flat-tool finishing ×",
+         "Multiplies finishing with the 0.500\" flat end mill: walls, floors\n"
+         "and bores (analytic surface), the small-cutter area, the spring\n"
+         "pass, and the turned finish pass."),
+    Knob("calibrate_freeform", "Ball-nose finishing ×",
+         "Multiplies ball-nose finishing of freeform (contoured) surface.\n"
+         "Only parts with freeform area can move it."),
     Knob("calibrate_holes", "Hole and tapping time ×",
          "Multiplies drilling and tapping, cycle overheads included."),
     Knob("tool_change_s", "Tool change (s)",

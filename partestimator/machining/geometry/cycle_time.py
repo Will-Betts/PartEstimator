@@ -25,13 +25,15 @@ THE FIVE CUTTING TERMS
      derated hard against open milling.
 
   3. Analytic finishing  area_analytic / (stepover x feed)
-     Planes, bores, chamfers. Finished with a flat tool at a wide
-     stepover, so it is fast per square inch.
+     Planes, bores, chamfers. Finished with the 0.500" flat end mill at
+     a wide stepover, so it is fast per square inch. Calibrated by
+     calibrate_finishing.
 
   4. Freeform finishing  area_freeform / (stepover x feed)
      Contoured surface, ball nose, stepover set by the SCALLOP HEIGHT
      the Ra target allows. This is the term that explodes on a tight
      finish: halving the allowed scallop doubles the pass count.
+     Calibrated on its own, by calibrate_freeform.
 
   5. Hole time           sum over holes of depth / (ipr x rpm)
      Plus a peck penalty past 4x diameter, where the drill has to
@@ -435,7 +437,11 @@ def estimate_cycle_time(features: dict, results: dict, table,
         return est
 
     cal_rough = p("calibrate_roughing", 1.0) or 1.0
+    # Flat-tool finishing (the 0.500" end mill, the small cutter, the spring
+    # pass) and ball-nose finishing are calibrated apart: a shop can be
+    # quick on walls and floors and slow on 3D surfacing, or the reverse.
     cal_finish = p("calibrate_finishing", 1.0) or 1.0
+    cal_freeform = p("calibrate_freeform", 1.0) or 1.0
     cal_holes = p("calibrate_holes", 1.0) or 1.0
 
     part_vol = float(features.get("volume_in3") or 0.0)
@@ -629,7 +635,7 @@ def estimate_cycle_time(features: dict, results: dict, table,
     area_free = float(features.get("area_freeform_in2") or 0.0)
     rate_f, detail_f = _finish_rate_freeform(table, material, removal_type,
                                               finish_uin, profile)
-    rate_f /= cal_finish if cal_finish else 1.0
+    rate_f /= cal_freeform
     rate_f /= thin_multiplier
     detail_f += thin_note
     if rate_f > 0 and area_free > 0:
