@@ -29,16 +29,18 @@ class TempDir(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
 
 
-def parts_for(table, profile, n=20, outlier=None):
+def parts_for(table, profile, n=20, outlier=None, freeform=False):
     """`n` varied milled parts whose measured time is exactly what `profile`
-    estimates (times `outlier`'s factor for the part it names)."""
+    estimates (times `outlier`'s factor for the part it names). With
+    `freeform`, two parts in three carry contoured surface as well."""
     out = []
     for i in range(n):
         vol = 2.0 + 1.5 * i
         feats = prismatic_features(
             volume_in3=vol, stock_volume_in3=vol * (2.0 + (i % 4)),
             solidity=0.5 + 0.04 * (i % 5), area_analytic_in2=10.0 + 7.0 * (i % 6),
-            convex_edge_length_in=20.0 + 3 * i, hole_distinct_diameters=(i * 7) % 5)
+            convex_edge_length_in=20.0 + 3 * i, hole_distinct_diameters=(i * 7) % 5,
+            area_freeform_in2=(3.0 * (i % 3)) if freeform else 0.0)
         e = tuning.Entry(part=f"p{i}", id=f"id{i}", material=MAT,
                          operations=1 + i % 3)
         p = tuning.Prepared(entry=e, features=feats, results={"holes": []}, material=MAT,
@@ -182,6 +184,32 @@ class TestOverrides(TempDir):
         overrides, _ = tuning.read_overrides(self.dir)
         self.assertEqual(set(overrides), {"spindle_hp"})
         self.assertFalse((self.dir / tuning.SUMMARY_FILE).exists())
+
+    def test_an_older_file_keeps_ball_nose_finishing_where_it_was(self):
+        # Before the split, calibrate_finishing scaled ball-nose finishing too.
+        self.write("key,value,source,notes\ncalibrate_finishing,1.3,fit,\n")
+        prof, state = tuning.load_tuned_profile(self.dir)
+        self.assertEqual(prof.get("calibrate_freeform"), 1.3)
+        self.assertEqual(state.fitted, {"calibrate_finishing": 1.3, "calibrate_freeform": 1.3})
+        # Once written in the current layout, a lone flat-tool row is just that.
+        overrides, _ = tuning.read_overrides(self.dir)
+        del overrides["calibrate_freeform"]
+        tuning.write_overrides(overrides, self.dir)
+        self.assertTrue((self.dir / tuning.TUNING_FILE).read_text(encoding="utf-8-sig")
+                        .splitlines()[1].startswith(tuning.FORMAT_KEY))
+        prof, _state = tuning.load_tuned_profile(self.dir)
+        self.assertEqual(prof.get("calibrate_finishing"), 1.3)
+        self.assertEqual(prof.get("calibrate_freeform"), 1.0)
+
+    def test_ball_nose_finishing_fits_on_its_own(self):
+        table, base = make_table(), tuning.fit_baseline(self.dir)
+        truth = tuning._profile_with(base, {"calibrate_freeform": 2.0})
+        parts = parts_for(table, truth, n=10, freeform=True)
+        fit = tuning.fit(parts, table, base, ["calibrate_finishing", "calibrate_freeform"],
+                         cross_check=False)
+        got = fit.values()
+        self.assertLess(abs(got["calibrate_finishing"] - 1.0), 0.15)
+        self.assertGreater(got["calibrate_freeform"], 1.5)
 
     def test_clearing_the_only_rows_removes_the_file(self):
         self.write("key,value,source,notes\ncalibrate_holes,1.3,fit,\n")

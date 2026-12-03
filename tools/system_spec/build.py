@@ -467,11 +467,12 @@ def build_html(L: Live) -> str:
          "The intermediate pass between roughing and finishing."],
         ["Finishing, analytic", "flat and round area / (stepover x feed x finish duty / Ra "
                                 "factor)",
-         "0.5\" flat tool at 65% stepover, 125% of roughing sfm, 60% of its chip load."],
+         "0.5\" flat end mill at 65% stepover, 125% of roughing sfm, 60% of its chip load. "
+         "No face mill or fly cutter is assumed."],
         ["Finishing, small cutter", "area with radius &lt; 1/4\" at a smaller tool's rate",
          "Smaller diameter AND clamped rpm: a 1/8\" cutter is ~4x slower per in², not 2x."],
         ["Finishing, freeform", "freeform area / (scallop stepover x feed)",
-         "Ball nose; the stepover is set by the Ra target (6.4)."],
+         "Ball nose; the stepover is set by the Ra target (6.4). Calibrated on its own."],
         ["Spring pass", "one repeat of analytic finishing at or below "
                         f"{P.get('spring_pass_below_uin'):.0f} µin",
          "Walls and floors re-cut at nominal depth to take out deflection."],
@@ -539,10 +540,14 @@ def build_html(L: Live) -> str:
         "(one standing in the vise, two lying flat), adds the 180° turn between sides, and "
         "removes only the facing and the channel rather than the whole frame of stock.</p>")
     add("<h3>6.7 Calibration</h3>")
-    add("<p>Four multipliers sit on top: <tt>calibrate_roughing</tt>, "
-        "<tt>calibrate_finishing</tt>, <tt>calibrate_holes</tt> and "
-        "<tt>calibrate_overall</tt> (applied last, to door-to-door). They ship at 1.00 and are "
-        "set by the shop tuning fit (section 10).</p>")
+    add("<p>Five multipliers sit on top. <tt>calibrate_roughing</tt> scales every roughing "
+        "term. <tt>calibrate_finishing</tt> scales <b>flat-tool</b> finishing: the analytic "
+        "area, the small-cutter area and the spring pass (and the turned finish pass). "
+        "<tt>calibrate_freeform</tt> scales <b>ball-nose</b> finishing of freeform area "
+        "alone, because 3D surfacing runs at its own pace: a shop can be quick on walls and "
+        "floors and slow on contours, or the reverse. <tt>calibrate_holes</tt> scales "
+        "drilling and tapping, and <tt>calibrate_overall</tt> is applied last, to "
+        "door-to-door. They ship at 1.00 and are set by the shop tuning fit (section 10).</p>")
 
     # -- worked example (mill) ------------------------------------------------------------
     add(page_break())
@@ -655,6 +660,15 @@ def build_html(L: Live) -> str:
         "is analysed once and captured as a few kilobytes; the CAD files are not kept) with "
         "the inputs they were run with and the <b>measured door-to-door minutes</b>. The fit "
         "then adjusts a chosen set of shop settings:</p>")
+    add("<p>The part data is not a set of extra inputs to the fit; it is already inside every "
+        "estimate the fit compares. Each step re-runs the full estimator (section 6) on each "
+        "part's captured geometry: hull and pocket volume, analytic and freeform area, every "
+        "hole's diameter, depth and axis, edge lengths, thin walls, the turning profile and "
+        "the tab layout. The fit also measures how far each setting moves each part's "
+        "estimate, so the parts decide which setting they inform: hole-heavy parts move the "
+        "hole multiplier, deep pockets the roughing multiplier, contoured parts the "
+        "ball-nose multiplier. A setting no part relies on stays at its shipped value, and "
+        "the report says so.</p>")
     add(eq("minimise  Σ parts    ρ( ln(estimate / measured) / 0.25 )²\n"
            "        + Σ settings ( ln(value / shipped) / ln 3 )²"))
     add(bullets([
@@ -666,15 +680,16 @@ def build_html(L: Live) -> str:
         "Solved by Levenberg–Marquardt on the log of each setting. With six or more parts it "
         "also reports a cross-validated error: each part estimated by a fit that never saw it, "
         "the honest figure for a new part.",
-        "Default knobs: roughing, finishing and hole multipliers, tool-change time, mill and "
-        "lathe load/unload. Optional: deburr rate, turret index, 5-axis index, the finish "
-        "factors.",
+        "Default knobs: roughing, flat-tool finishing, ball-nose finishing and hole "
+        "multipliers, tool-change time, mill and lathe load/unload. Optional: deburr rate, "
+        "turret index, 5-axis index, the finish factors.",
         "The result is saved as shop_tuning.csv over the shipped profile; the shop can add its "
         "own manual overrides for any setting. Meshes are not accepted into the library.",
     ]))
-    add("<p>An older route, <tt>calibrate</tt>, fits the four <tt>calibrate_*</tt> factors "
+    add("<p>An older route, <tt>calibrate</tt>, fits roughing, finishing and hole factors "
         "(measured ≈ a·roughing + b·finishing + c·holes + d) from an exported CSV with "
-        "measured times filled in.</p>")
+        "measured times filled in. It fits one finishing factor and prints it for both "
+        "finishing settings; the tuning library fits them apart.</p>")
 
     # -- sheet metal --------------------------------------------------------------------------
     add(page_break())

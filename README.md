@@ -680,8 +680,14 @@ covering every operation, load/unload and deburring at the machine. Leave out
 the batch setup (divide it out, or leave it off).
 
 **Fitting.** The **Tune** tab lists the settings that can be fitted: roughing,
-finishing and hole time multipliers, tool change, load/unload, and more you
-can tick. Press **Fit** to see:
+flat-tool finishing, ball-nose finishing and hole time multipliers, tool
+change, load/unload, and more you can tick. Flat-tool finishing (the 1/2" end
+mill on walls, floors and bores) and ball-nose finishing (freeform surface) are
+separate, so a shop that is slow at 3D surfacing but quick on prismatic work
+gets both right. Each fit step re-runs the full estimate on every part's
+captured geometry, so a setting is set by the parts that use it: contoured
+parts move ball-nose finishing, hole-heavy parts move the hole multiplier.
+Press **Fit** to see:
 
 - the error before (shipped values) and after (tuned);
 - the error **on parts the fit did not see**. Each part is estimated by a fit

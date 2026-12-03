@@ -155,6 +155,8 @@ def report(path: Path) -> int:
     print("\n  Paste into data/shop_profile.csv:")
     print(f"    calibrate_roughing,{a:.2f},multiplier,...")
     print(f"    calibrate_finishing,{b:.2f},multiplier,...")
+    print(f"    calibrate_freeform,{b:.2f},multiplier,...   (one finishing factor here; the")
+    print("      Shop tuning window fits flat-tool and ball-nose finishing apart)")
     print(f"    calibrate_holes,{c:.2f},multiplier,...")
     print("\n  Leave calibrate_overall at 1.00 if you use the per-term factors,")
     print("  otherwise you will apply the correction twice.")
