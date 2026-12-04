@@ -88,7 +88,7 @@ class BaselineArithmetic(unittest.TestCase):
 
     def test_analytic_finishing(self):
         rate, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0)
-        t = term(self.est, "Finishing, analytic")
+        t = term(self.est, "Finishing, planar")
         self.assertAlmostEqual(t.minutes, 40.0 / rate)
 
     def test_no_freeform_or_holes_terms_when_absent(self):
@@ -147,20 +147,46 @@ class ShopProfileTerms(unittest.TestCase):
         off = run(feats, make_profile())
         on = run(feats, make_profile(thin_wall_derate_enabled=1, thin_wall_feed_derate=0.5))
         # (1 - 0.5) + 0.5 / 0.5 = 1.5x on finishing
-        self.assertAlmostEqual(term(on, "Finishing, analytic").minutes,
-                               1.5 * term(off, "Finishing, analytic").minutes)
+        self.assertAlmostEqual(term(on, "Finishing, planar").minutes,
+                               1.5 * term(off, "Finishing, planar").minutes)
         self.assertAlmostEqual(term(on, "Outside roughing").minutes,
                                term(off, "Outside roughing").minutes)
 
-    def test_small_cutter_area_moves_out_of_analytic(self):
-        feats = prismatic_features(area_radius_under_1_4in_in2=10.0,
+    def test_small_cutter_area_moves_out_of_curved(self):
+        feats = prismatic_features(area_planar_in2=30.0, area_radius_under_1_4in_in2=4.0,
                                    min_internal_radius_in=0.0625)
         prof = make_profile(small_cutter_derate_enabled=1, spindle_max_rpm=12_000)
         est = run(feats, prof)
-        small = term(est, "Finishing, small cutter")
-        self.assertAlmostEqual(small.quantity, 10.0)
-        self.assertAlmostEqual(term(est, "Finishing, analytic").quantity, 30.0)
-        self.assertLess(small.rate, term(est, "Finishing, analytic").rate)
+        small = term(est, "Finishing, small ball")
+        self.assertAlmostEqual(small.quantity, 4.0)
+        self.assertAlmostEqual(term(est, "Finishing, curved").quantity, 6.0)
+        self.assertAlmostEqual(term(est, "Finishing, planar").quantity, 30.0)
+        self.assertLess(small.rate, term(est, "Finishing, curved").rate)
+
+    def test_curved_faces_take_the_ball_nose(self):
+        # 40 in2 analytic, 25 of it flat: the other 15 is curved and is
+        # surfaced at the ball-nose rate, like freeform.
+        feats = prismatic_features(area_planar_in2=25.0, area_other_surface_in2=2.0)
+        est = run(feats)
+        ball, _ = ct._finish_rate_freeform(make_table(), MAT, "mill", 125.0, None)
+        flat, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0)
+        self.assertAlmostEqual(term(est, "Finishing, planar").minutes, 25.0 / flat)
+        self.assertAlmostEqual(term(est, "Finishing, curved").minutes, 17.0 / ball)
+        self.assertEqual(est.tool_count, 3)          # rougher, flat finisher, ball
+        self.assertGreater(ct._finish_rate_analytic(make_table(), MAT, "mill")[0], 5 * ball)
+
+    def test_hole_walls_are_left_to_the_hole_term(self):
+        hole = FakeHole.inches(0.5, 1.0)              # wall: pi x 0.5 x 1 = 1.571 in2
+        feats = prismatic_features(area_planar_in2=30.0)
+        est = run(feats, holes=[hole] * 2)
+        self.assertAlmostEqual(term(est, "Finishing, curved").quantity, 10.0 - 2 * 1.5708,
+                               places=3)
+        areas = ct.finishing_areas(feats, {"holes": [hole] * 20})
+        self.assertEqual((areas.curved, areas.hole_walls), (0.0, 10.0))   # never negative
+
+    def test_without_the_per_type_split_all_analytic_area_is_planar(self):
+        areas = ct.finishing_areas({"area_analytic_in2": 12.0, "area_freeform_in2": 3.0})
+        self.assertEqual((areas.planar, areas.curved, areas.freeform), (12.0, 0.0, 3.0))
 
     def test_spring_pass_at_or_below_threshold(self):
         prof = make_profile(spring_pass_below_uin=32, spring_pass_fraction=1.0,
@@ -169,7 +195,7 @@ class ShopProfileTerms(unittest.TestCase):
         at = run(profile=prof, finish=32.0)
         self.assertIsNone(term(above, "Spring pass"))
         sp = term(at, "Spring pass")
-        self.assertAlmostEqual(sp.minutes, term(at, "Finishing, analytic").minutes)
+        self.assertAlmostEqual(sp.minutes, term(at, "Finishing, planar").minutes)
 
     def test_spring_pass_ignores_freeform(self):
         feats = prismatic_features(area_analytic_in2=0.0, area_freeform_in2=40.0)
@@ -249,7 +275,7 @@ class OperationsAndCalibration(unittest.TestCase):
         cal = run(profile=make_profile(calibrate_roughing=2.0, calibrate_finishing=3.0,
                                        calibrate_holes=4.0), holes=holes)
         for name, k in (("Outside roughing", 2.0), ("Pocket roughing", 2.0),
-                        ("Finishing, analytic", 3.0), ("Holes", 4.0)):
+                        ("Finishing, planar", 3.0), ("Holes", 4.0)):
             self.assertAlmostEqual(term(cal, name).minutes, k * term(base, name).minutes,
                                    msg=name)
 
@@ -258,7 +284,7 @@ class OperationsAndCalibration(unittest.TestCase):
         base = run(feats, make_profile())
         flat = run(feats, make_profile(calibrate_finishing=3.0))
         ball = run(feats, make_profile(calibrate_freeform=2.0))
-        a, f = "Finishing, analytic", "Finishing, freeform"
+        a, f = "Finishing, planar", "Finishing, freeform"
         self.assertAlmostEqual(term(flat, a).minutes, 3.0 * term(base, a).minutes)
         self.assertAlmostEqual(term(flat, f).minutes, term(base, f).minutes)
         self.assertAlmostEqual(term(ball, f).minutes, 2.0 * term(base, f).minutes)

@@ -609,6 +609,85 @@ class _FakeRunner:
         self.failed.emit("Kernel", "no")
 
 
+class _AccessRunner(_FakeRunner):
+    """Runs the access simulation right here, or fails when told to."""
+
+    fail = False
+
+    def start_access(self, kwargs):
+        from partestimator.machining.geometry import access
+
+        if _AccessRunner.fail:
+            self.failed.emit("Boom", "no")
+        else:
+            self.finished.emit(access.analyze(**kwargs))
+        self.done.emit()
+
+
+class TestToolAccess(WindowCase):
+    PART = "hole_zoo"
+
+    def test_detailed_run_and_reorientation(self):
+        from partestimator.machining.ui import main_window as mw
+
+        w = self.w
+        self.assertIn("standard simulation", w.lbl_access.text())
+        self.assertTrue(w.btn_detailed.isEnabled())
+        before = w._current_estimate()
+        self.assertIn("Finishing, curved walls", {t.name for t in before.terms})
+        with mock.patch.object(mw, "AnalysisRunner", _AccessRunner):
+            w.btn_detailed.click()
+        self.assertIn("detailed simulation", w.lbl_access.text())
+        self.assertFalse(w.btn_detailed.isEnabled())          # nothing finer to run
+        self.assertEqual(w.results["derived"]["access_detailed"], 1.0)
+        self.assertFalse(w.access_busy())
+
+        # Turned in its stock: simulated again for the new top and bottom,
+        # at the detail level asked for.
+        rect = w.results["rect_box"]
+        turned = SimpleNamespace(**{**rect.__dict__})
+        turned.axes = rect.axes[[1, 2, 0]]
+        turned.extents_mm = rect.extents_mm[[1, 2, 0]]
+        with mock.patch.object(mw, "AnalysisRunner", _AccessRunner),                 mock.patch.object(w.stock_controls, "rect_box", return_value=turned):
+            w._on_stock_changed(w.results["stock"])
+        self.assertIs(w.results["rect_box"], turned)
+        self.assertTrue(w.results["access"].detailed)
+
+        # A result for a box the part has since left is dropped.
+        stale = w.results["access"]
+        w._on_access_done(object(), rect, False)
+        self.assertIs(w.results["access"], stale)
+
+    def test_failure_and_no_inputs(self):
+        from partestimator.machining.ui import main_window as mw
+
+        w = self.w
+        old = mock.Mock()
+        w._access_runner = old
+        _AccessRunner.fail = True
+        try:
+            with mock.patch.object(mw, "AnalysisRunner", _AccessRunner):
+                w.run_access(detailed=True)
+        finally:
+            _AccessRunner.fail = False
+        old.cancel.assert_called_once()
+        self.assertIn("not simulated", w.statusBar().currentMessage())
+        self.assertIn("standard simulation", w.lbl_access.text())
+
+        w.results["access"] = None
+        w._refresh_access_label()
+        self.assertIn("split by surface type", w.lbl_access.text())
+        w.results.pop("access_input")
+        w.run_access()                                       # nothing to run it on
+        self.assertFalse(w.btn_detailed.isEnabled())
+        with mock.patch.object(w, "is_mesh", return_value=True):
+            w._refresh_access_label()
+        self.assertIn("mesh files", w.lbl_access.text())
+        w.results = {}
+        w._refresh_access_label()
+        self.assertEqual(w.lbl_access.text(), "")
+
+
 class TestOddCorners(WindowCase):
     def test_export_with_a_runner_already_going_and_a_failure(self):
         from partestimator.machining.geometry import fixture

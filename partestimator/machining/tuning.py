@@ -1029,12 +1029,12 @@ KNOBS = (
          "Multiplies every roughing term, milled and turned.\n"
          "Above 1: your roughing takes longer than the published rates allow."),
     Knob("calibrate_finishing", "Flat-tool finishing ×",
-         "Multiplies finishing with the 0.500\" flat end mill: walls, floors\n"
-         "and bores (analytic surface), the small-cutter area, the spring\n"
-         "pass, and the turned finish pass."),
+         "Multiplies finishing of flat faces (floors and walls) with the\n"
+         "0.500\" flat end mill, the spring pass, and the turned finish pass."),
     Knob("calibrate_freeform", "Ball-nose finishing ×",
-         "Multiplies ball-nose finishing of freeform (contoured) surface.\n"
-         "Only parts with freeform area can move it."),
+         "Multiplies ball-nose finishing: every curved face (cylinders,\n"
+         "cones, spheres, tori), freeform surface and small radii.\n"
+         "Only parts with curved or freeform area can move it."),
     Knob("calibrate_holes", "Hole and tapping time ×",
          "Multiplies drilling and tapping, cycle overheads included."),
     Knob("tool_change_s", "Tool change (s)",

@@ -42,7 +42,12 @@ from pathlib import Path
 FIT_MIN_ROWS = 8
 
 ROUGH_COLS = ["est_rough_outside_min", "est_rough_pocket_min"]
-FINISH_COLS = ["est_finish_analytic_min", "est_finish_freeform_min"]
+# est_finish_analytic_min is the column older exports had before planar
+# and curved finishing were split; a table has one or the other.
+FINISH_COLS = ["est_finish_planar_min", "est_finish_curved_min",
+               "est_finish_walls_min", "est_finish_small_mill_min",
+               "est_finish_small_ball_min", "est_finish_long_reach_min",
+               "est_finish_freeform_min", "est_finish_analytic_min"]
 HOLE_COLS = ["est_hole_min"]
 
 

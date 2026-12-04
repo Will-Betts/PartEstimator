@@ -492,6 +492,14 @@ def compute_derived_features(results: dict, material: str = "") -> dict:
     # so a column that is empty on most rows and coarse on the rest would
     # be more misleading than useful.
 
+    # ------------------------------------------------------- tool access
+    # The end-mill access simulation (access.py): how the finished area
+    # splits between the standard finisher, smaller end mills, long reach
+    # and the ball nose. Absent for meshes and when it was not run.
+    acc = results.get("access")
+    if acc is not None:
+        out.update(acc.features())
+
     return out
 
 

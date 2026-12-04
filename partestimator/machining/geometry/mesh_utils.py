@@ -136,7 +136,8 @@ def face_map_of(shape: TopoDS_Shape) -> TopTools_IndexedMapOfShape:
     return face_map
 
 
-def extract_mesh(shape: TopoDS_Shape, face_map=None, with_face_stats: bool = False):
+def extract_mesh(shape: TopoDS_Shape, face_map=None, with_face_stats: bool = False,
+                 with_face_ids: bool = False):
     """Single-pass extraction of (points (N,3), triangles (M,3)).
 
     Replaces the old pair of functions that each walked every face and
@@ -154,6 +155,9 @@ def extract_mesh(shape: TopoDS_Shape, face_map=None, with_face_stats: bool = Fal
 
     Triangle winding is corrected for TopAbs_REVERSED faces so surface
     normals (and therefore shading) come out consistent.
+
+    With `with_face_ids=True` the last value returned is each triangle's
+    face, as a 0-based index into `face_map` (tool access reads it).
     """
     if face_map is None:
         face_map = face_map_of(shape)
@@ -161,6 +165,7 @@ def extract_mesh(shape: TopoDS_Shape, face_map=None, with_face_stats: bool = Fal
     point_blocks: list[np.ndarray] = []
     triangle_blocks: list[np.ndarray] = []
     face_stats: list[tuple] = []
+    id_blocks: list[np.ndarray] = []
     offset = 0
 
     for i in range(1, face_map.Extent() + 1):
@@ -201,6 +206,8 @@ def extract_mesh(shape: TopoDS_Shape, face_map=None, with_face_stats: bool = Fal
             if face.Orientation() == TopAbs_REVERSED:
                 tris = tris[:, [0, 2, 1]]
             triangle_blocks.append(tris)
+            if with_face_ids:
+                id_blocks.append(np.full(len(tris), i - 1, dtype=np.int32))
 
         face_stats.append((area, centroid))
         offset += n_nodes
@@ -211,8 +218,13 @@ def extract_mesh(shape: TopoDS_Shape, face_map=None, with_face_stats: bool = Fal
     points = np.vstack(point_blocks)
     triangles = (np.vstack(triangle_blocks) if triangle_blocks
                  else np.zeros((0, 3), dtype=np.int64))
+    out = (points, triangles)
     if with_face_stats:
-        return points, triangles, face_stats
+        out += (face_stats,)
+    if with_face_ids:
+        out += (np.concatenate(id_blocks) if id_blocks else np.zeros(0, dtype=np.int32),)
+    if len(out) > 2:
+        return out
     return points, triangles
 
 

@@ -103,6 +103,18 @@ def _child_turning(project_root: str, path: str, cylinder, holes, queue) -> None
         queue.put((_ERROR, (type(exc).__name__, str(exc), traceback.format_exc())))
 
 
+def _child_access(project_root: str, kwargs: dict, queue) -> None:
+    try:
+        if project_root not in sys.path:
+            sys.path.insert(0, project_root)
+        from partestimator.machining.geometry import access
+
+        queue.put((_PROGRESS, "Simulating tool access…"))
+        queue.put((_RESULT, access.analyze(**kwargs)))
+    except Exception as exc:  # noqa: BLE001
+        queue.put((_ERROR, (type(exc).__name__, str(exc), traceback.format_exc())))
+
+
 def _child_fixture(project_root: str, path: str, plan: dict, out_path: str, queue) -> None:
     try:
         if project_root not in sys.path:
@@ -206,6 +218,11 @@ class AnalysisRunner(QObject):
     def start_turning(self, path: str, cylinder, holes):
         """The turned profile about `cylinder`'s axis (a TurningGeometry)."""
         self._start(_child_turning, (path, cylinder, list(holes or [])))
+
+    def start_access(self, kwargs: dict):
+        """The end-mill access simulation (access.analyze(**kwargs)): an
+        AccessResult. Needs no shape, only the mesh the window holds."""
+        self._start(_child_access, (kwargs,))
 
     def start_fixture_export(self, path: str, plan: dict, out_path: str):
         """The tabbed-fixturing bodies for `plan` (a FixturePlan as a dict),

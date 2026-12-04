@@ -411,15 +411,9 @@ that holds the part with the least material, from both lists (one the part
 reaches across if there is one, by the same rule). Flat and
 square bar are not listed: that is plate stock, so use **Plate / block**.
 
-**Part orientation in stock.** For plate and extrusion stock, the part is
-squared up to its own flat faces, the way it would sit in the vise. The flat
-faces are grouped by the direction they face (top and bottom count
-together), and the direction with the most flat area becomes a pair of
-stock faces. The stock is then turned about it to line up with the biggest
-flat side faces square to that. A part with no such side faces is turned for
-the smallest rectangle around its outline instead, and a part that is mostly
-curved (under 15% flat area) gets the smallest box that fits. When that is
-not how it will be held, press **Change part orientation…**. A small window
+**Part orientation in stock.** For plate and extrusion stock, the part opens
+in the smallest-volume box that fits it. On a prismatic part that box lies
+flat on the part's own faces. When that is not how it will be held, press **Change part orientation…**. A small window
 opens beside the 3D view:
 
 - **Make two faces parallel.** Click a flat face of the part (it turns
@@ -432,7 +426,7 @@ opens beside the 3D view:
 - The stock's faces are named by size, so if the part is longest in the
   direction you picked, the window says the face ended up on the stock's end
   or side rather than its top.
-- **Automatic** goes back to the squared-up box. A new part always opens on it.
+- **Automatic** goes back to the smallest-volume box. A new part always opens on it.
   While the orientation is set by hand, *set by hand* shows beside the
   button; hover over it for what was done.
 - Stock size, bounding box, weight, features and cycle time all follow the
@@ -682,11 +676,27 @@ the batch setup (divide it out, or leave it off).
 **Fitting.** The **Tune** tab lists the settings that can be fitted: roughing,
 flat-tool finishing, ball-nose finishing and hole time multipliers, tool
 change, load/unload, and more you can tick. Flat-tool finishing (the 1/2" end
-mill on walls, floors and bores) and ball-nose finishing (freeform surface) are
-separate, so a shop that is slow at 3D surfacing but quick on prismatic work
-gets both right. Each fit step re-runs the full estimate on every part's
+mill on flat floors and walls) and ball-nose finishing (every curved face --
+cylinders, cones, spheres, tori -- and freeform surface) are separate, so a
+shop that is slow at 3D surfacing but quick on flat work gets both right. Each fit step re-runs the full estimate on every part's
 captured geometry, so a setting is set by the parts that use it: contoured
 parts move ball-nose finishing, hole-heavy parts move the hole multiplier.
+Hole walls are timed by the hole term, not finished as curved surface.
+
+**Tool access.** Every analysis simulates the end mills from the stock's top
+and bottom (and its sides, for what those cannot reach) on a height map of the
+part, about 0.4 mm a cell. It decides which tool finishes each face: the 1/2"
+finisher, a 1/4" or 1/8" end mill where it does not fit (tight corners,
+narrow slots), a long-reach tool deeper than 3 diameters, or the ball nose.
+Curved faces whose axis runs along the spindle (corner radii, round bosses and
+pockets) are profiled with the end mill like straight walls; only the other
+curved faces go to the ball. A sharp inside corner drawn in the model is taken
+as cut at the finisher's own radius, not as small-tool work; a radius the model
+does draw, tighter than the tool, needs the smaller tool. Area reachable only from a side of the stock
+raises a warning (it needs a side setup). **Detailed cycle time**, under the
+breakdown, runs the simulation again on a finer grid (about 0.15 mm); turning
+the part in its stock runs it again too. Mesh files are split by surface type
+only.
 Press **Fit** to see:
 
 - the error before (shipped values) and after (tuned);
