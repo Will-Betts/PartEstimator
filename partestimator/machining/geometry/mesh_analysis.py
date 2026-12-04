@@ -107,7 +107,7 @@ def compute_mesh_analysis(path: str, mesh, options: dict, progress=None,
 
     with stage("Bounding boxes", "Fitting bounding boxes…"):
         rect_box = None
-        if opt.get("oriented_box", True) and opt.get("face_aligned_box", True):
+        if opt.get("oriented_box", True) and opt.get("face_aligned_box", False):
             rect_box = bounding_box.face_aligned_box(
                 pts, feats.planes, shape_props.surface_area_mm2, hull_data)
         if rect_box is None and opt.get("oriented_box", True):

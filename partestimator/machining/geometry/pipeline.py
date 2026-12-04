@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ... import cadio
 from . import (
+    access,
     bounding_box,
     derived,
     edge_convexity,
@@ -36,12 +37,17 @@ from . import (
 
 DEFAULT_OPTIONS = {
     "oriented_box": True,
-    "face_aligned_box": True, # square the stock to the part's main flat faces
+    # Square the stock to the part's main flat faces instead of the
+    # minimum-volume box. Off: on many real parts it came out a few degrees
+    # off square, and the minimum-volume box lies flat on a prismatic part's
+    # faces anyway.
+    "face_aligned_box": False,
     "cylinder": True,
     "undercut": False,
     "edges": True,
     "robust_concavity": False,
     "edge_convexity": True,   # concave-edge metric for the ML feature set
+    "tool_access": True,      # simulate end-mill access for the finishing split
     "extrusion_fit": True,    # open on an extrusion when one beats plate
 }
 
@@ -128,8 +134,8 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         # computed here while the nodes are already loaded -- the scan would
         # otherwise walk every triangulation a second time.
         face_map = mesh_utils.face_map_of(shape)
-        render_points, render_triangles, face_stats = mesh_utils.extract_mesh(
-            shape, face_map=face_map, with_face_stats=True,
+        render_points, render_triangles, face_stats, tri_face = mesh_utils.extract_mesh(
+            shape, face_map=face_map, with_face_stats=True, with_face_ids=True,
         )
         vertices = render_points
 
@@ -194,6 +200,15 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         primary = "rectilinear" if cyl is None else bounding_box.select_primary(rect_box, cyl)
         stock = stock_mod.compute_stock(primary, rect_box, cyl)
 
+    access_input = {"tri_face": tri_face, "faces": scan.face_info}
+    tool_access = None
+    if opt.get("tool_access", True) and rect_box is not None:
+        with stage("Tool access", "Simulating tool access…"):
+            tool_access = access.analyze(
+                render_points, render_triangles, tri_face, scan.face_info,
+                rect_box.axes, rect_box.extents_mm, validated_holes,
+                cancelled=should_cancel)
+
     with stage("Extrusion fit", "Fitting extrusion profiles…"):
         extrusion = None
         if opt["extrusion_fit"]:
@@ -250,6 +265,8 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         "moi_value_mm5": moi_value,
         "gyration_mm": gyration_mm,
         "holes": validated_holes,
+        "access": tool_access,
+        "access_input": access_input,
         "rejected_hole_count": rejected_hole_count,
         "holes_unprobed": probe_stats.holes_unprobed,
         "probe_timed_out": probe_stats.timed_out,

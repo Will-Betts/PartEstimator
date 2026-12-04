@@ -357,13 +357,17 @@ def build_html(L: Live) -> str:
                   "plain, counterbored, countersunk, internal grooves. Each is ray-probed to "
                   "confirm it is a real enclosed bore and to measure tool access from each "
                   "mouth (45 s budget).", "Hole and tapping time"],
-        ["Bounding box", "Squared to the part's own flat faces, as it would be set up in the "
-                         "vise, when flat faces are at least 15% of the area; otherwise the "
-                         "minimum-volume oriented box (rotating calipers on the hull).",
+        ["Bounding box", "The minimum-volume oriented box (rotating calipers on the hull); "
+                         "on a prismatic part it lies flat on the part's faces. Changeable by "
+                         "hand in the window.",
          "Plate stock size"],
         ["Enclosing cylinder", "Minimum-volume cylinder by direction search with exact "
                                "minimum enclosing circles.", "Bar stock, turning"],
         ["Convex hull", "Volume of the part's convex envelope.", "Outside vs pocket roughing"],
+        ["Tool access", "End-mill simulation on height maps from the stock's top, bottom and "
+                        "sides (6.3a): which faces the 1/2\", 1/4\" or 1/8\" end mill "
+                        "finishes, which need a long reach, which go to the ball.",
+         "Finishing split"],
         ["Turned profile", "Radius along the axis at 240 stations; faces classed as turned "
                            "OD, bore, face or other.", "Lathe estimate, mill/turn choice"],
         ["Wall thickness", "Quick scan on every load (one ray per face); thorough scan on "
@@ -465,17 +469,33 @@ def build_html(L: Live) -> str:
          "Corners tighter than the rougher's radius, cleaned with a smaller tool."],
         ["Semi-finishing", "all faced area / (0.5\" x 40% stepover x feed x finish duty)",
          "The intermediate pass between roughing and finishing."],
-        ["Finishing, analytic", "flat and round area / (stepover x feed x finish duty / Ra "
-                                "factor)",
-         "0.5\" flat end mill at 65% stepover, 125% of roughing sfm, 60% of its chip load. "
-         "No face mill or fly cutter is assumed."],
-        ["Finishing, small cutter", "area with radius &lt; 1/4\" at a smaller tool's rate",
-         "Smaller diameter AND clamped rpm: a 1/8\" cutter is ~4x slower per in², not 2x."],
+        ["Finishing, planar", "flat-face area the 0.5\" finisher reaches / (stepover x feed x "
+                              "finish duty / Ra factor)",
+         "Floors and walls. 0.5\" flat end mill at 65% stepover, 125% of roughing sfm, "
+         "60% of its chip load. No face mill or fly cutter is assumed."],
+        ["Finishing, curved walls", "spindle-parallel curved area it reaches, at the same "
+                                    "rate",
+         "Corner radii, round bosses and pockets, drafted walls: profiled with the side of "
+         "the end mill (6.3a)."],
+        ["Finishing, small end mill", "area only a 1/4\" or 1/8\" end mill reaches, at that "
+                                      "tool's rate",
+         "Tight corners, narrow slots and pockets. Smaller stepover and clamped rpm."],
+        ["Finishing, long reach", "area deeper than 3 cutter diameters below the top, at "
+                                  f"{P.get('long_reach_rate_fraction'):.0%} of the rate",
+         "A long tool deflects and runs lighter. Undercut flats are priced here too."],
+        ["Finishing, curved", "(curved area − hole walls − end-mill walls) / (scallop "
+                              "stepover x feed)",
+         "Every other cylinder, cone, sphere and torus, with the 0.5\" ball. Hole walls are "
+         "left to the hole term (6.5)."],
+        ["Finishing, small ball", "concave radii under 1/4\" left to the ball, at a smaller "
+                                  "ball's rate",
+         "A ball no bigger than the radius: smaller stepover, chip load scaled to the "
+         "diameter, and clamped rpm."],
         ["Finishing, freeform", "freeform area / (scallop stepover x feed)",
-         "Ball nose; the stepover is set by the Ra target (6.4). Calibrated on its own."],
-        ["Spring pass", "one repeat of analytic finishing at or below "
+         "Ball nose; the stepover is set by the Ra target (6.4)."],
+        ["Spring pass", "one repeat of planar and curved-wall finishing at or below "
                         f"{P.get('spring_pass_below_uin'):.0f} µin",
-         "Walls and floors re-cut at nominal depth to take out deflection."],
+         "Flat walls and floors re-cut at nominal depth to take out deflection."],
         ["Holes", "per hole: depth / (ipr x rpm), +35% if deeper than 4 x D, plus cycle "
                   "overhead", "See 6.5."],
         ["Tapping", "per tapped hole: in and out at pitch x tap rpm + overhead",
@@ -489,6 +509,29 @@ def build_html(L: Live) -> str:
         ["Tab break-off (hand)", f"tabs x {P.get('tab_breakoff_s'):.0f} s", "Tabbed parts."],
     ]
     add(table(["Term", "Formula", "Notes"], term_rows, widths=[19, 38, 43]))
+    add("<h3>6.3a Tool access</h3>")
+    add("<p>Which tool finishes a face is decided by simulating the cutter, the way a CAM "
+        "z-map does. For each setup direction (the stock's top and bottom, then its four "
+        "sides, used only for what top and bottom cannot reach) the part is projected onto "
+        "a grid: the <b>height map</b>, the highest point of the part over each cell. A "
+        "flat end mill of radius r cutting at level L can put its centre wherever no part "
+        "stands above L within r, and it sweeps everything within r of those centres:</p>")
+    add(eq("blocked = height map > L\n"
+           "centres = distance to blocked  >  r\n"
+           "swept   = distance to centres  <= r"))
+    add("<p>Flat faces and curved faces whose axis runs along a setup direction are sampled; a "
+        "sample is finished by a tool when the tool sweeps its open side at its own height, "
+        "no deeper than 3 tool diameters below the top. The 1/2\" finisher is tried first, "
+        "then 1/4\" and 1/8\"; what none reaches within its reach but one can reach is "
+        "long-reach work; curved faces no end mill reaches go to the ball. Hole bores, "
+        "counterbore floors and hole bottoms are left out (the hole term times them). A sharp "
+        "inside corner drawn in the model is cut at the finisher's own radius (no tool cuts "
+        "it sharp): on flat faces, a small missed patch opening onto swept ground is that "
+        "residue, while a slot narrower than the tool leaves a long one and still needs the "
+        "smaller tool. Under 0.1 in² for a smaller tool is not worth another tool either. Area reachable only from a side raises a warning: it "
+        "needs a side setup. The simulation runs with every analysis on a grid of about "
+        "0.4 mm; <b>Detailed cycle time</b> runs it again at about 0.15 mm. Meshes are "
+        "split by surface type only.</p>")
     add("<p><b>Thin walls</b> slow every finishing term: with a share <i>f</i> of the area "
         f"thin and a feed derate <i>d</i> ({P.get('thin_wall_feed_derate'):.2f}), finishing "
         "time is multiplied by (1 − f) + f / d. Roughing is not derated: the wall is only "
@@ -496,7 +539,7 @@ def build_html(L: Live) -> str:
 
     add("<h3>6.4 Surface finish</h3>")
     s = r["steps"]
-    add("<p>On <b>freeform</b> surfaces the Ra target sets a real geometric scallop. For a "
+    add("<p>On <b>curved and freeform</b> surfaces the Ra target sets a real geometric scallop. For a "
         "ball of radius R, the cusp between passes is h = R − √(R² − (ae/2)²); with the "
         "cusp taken as h ≈ 4 x Ra (a near-triangular profile), the stepover is "
         "ae = 2√(2Rh − h²). With the 1/4\" radius ball: "
@@ -505,12 +548,13 @@ def build_html(L: Live) -> str:
         f"and the loosest assumption in the model.</p>")
     tiers = ", ".join(f"{int(ra)} µin x{P.get(f'finish_ra_factor_{int(ra)}uin'):.2f}"
                       for ra in ct.FINISH_TIERS_UIN)
-    add(f"<p>On <b>flat and round</b> faces a flat tool leaves no cusp, so geometry says the "
+    add(f"<p>On <b>flat</b> faces a flat tool leaves no cusp, so geometry says the "
         f"Ra target costs nothing; in practice a tight finish means lighter cuts, slower "
         f"feeds and sharper tools. That is an empirical factor, interpolated on log(Ra): "
-        f"{tiers}. For {MATERIAL} the analytic finishing rate is "
+        f"{tiers}. For {MATERIAL} the planar finishing rate is "
         f"{r['fin125']:,.1f} in²/min at 125 µin and {r['fin63']:,.1f} in²/min at 63 µin; "
-        f"freeform at 63 µin runs at {r['free63']:,.1f} in²/min.</p>")
+        f"the ball nose on curved and freeform surface at 63 µin runs at "
+        f"{r['free63']:,.2f} in²/min, about {r['fin63'] / r['free63']:.0f}x slower.</p>")
 
     add("<h3>6.5 Holes and tapping</h3>")
     add(eq("rpm  = 3.82 x drill_sfm / D (clamped)       feed = rpm x (ipr per inch of D) x D\n"
@@ -541,11 +585,11 @@ def build_html(L: Live) -> str:
         "removes only the facing and the channel rather than the whole frame of stock.</p>")
     add("<h3>6.7 Calibration</h3>")
     add("<p>Five multipliers sit on top. <tt>calibrate_roughing</tt> scales every roughing "
-        "term. <tt>calibrate_finishing</tt> scales <b>flat-tool</b> finishing: the analytic "
-        "area, the small-cutter area and the spring pass (and the turned finish pass). "
-        "<tt>calibrate_freeform</tt> scales <b>ball-nose</b> finishing of freeform area "
-        "alone, because 3D surfacing runs at its own pace: a shop can be quick on walls and "
-        "floors and slow on contours, or the reverse. <tt>calibrate_holes</tt> scales "
+        "term. <tt>calibrate_finishing</tt> scales <b>flat-tool</b> finishing: flat faces "
+        "and the spring pass (and the turned finish pass). <tt>calibrate_freeform</tt> "
+        "scales <b>ball-nose</b> finishing: curved, small-radius and freeform area, "
+        "because 3D surfacing runs at its own pace: a shop can be quick on flat walls and "
+        "floors and slow on curves, or the reverse. <tt>calibrate_holes</tt> scales "
         "drilling and tapping, and <tt>calibrate_overall</tt> is applied last, to "
         "door-to-door. They ship at 1.00 and are set by the shop tuning fit (section 10).</p>")
 
@@ -564,8 +608,11 @@ def build_html(L: Live) -> str:
          f"{feats.get('volume_in3', 0):.2f} / "
          f"{feats.get('volume_in3', 0) / feats['solidity'] if feats.get('solidity') else 0:.2f} / "
          f"{feats.get('stock_volume_in3', 0):.2f} in³"],
-        ["Analytic / freeform area", f"{feats.get('area_analytic_in2', 0):.2f} / "
-                                     f"{feats.get('area_freeform_in2', 0):.2f} in²"],
+        ["Planar / curved / freeform area",
+         f"{ct.finishing_areas(feats, L.mill['res']).planar:.2f} / "
+         f"{ct.finishing_areas(feats, L.mill['res']).curved:.2f} / "
+         f"{feats.get('area_freeform_in2', 0):.2f} in² (curved less "
+         f"{ct.finishing_areas(feats, L.mill['res']).hole_walls:.2f} in² of hole walls)"],
         ["Holes", f"{feats.get('hole_count', 0)} ({feats.get('hole_through_count', 0)} "
                   f"through, {feats.get('hole_blind_count', 0)} blind, "
                   f"{feats.get('hole_counterbored_count', 0)} counterbored, "
@@ -662,11 +709,11 @@ def build_html(L: Live) -> str:
         "then adjusts a chosen set of shop settings:</p>")
     add("<p>The part data is not a set of extra inputs to the fit; it is already inside every "
         "estimate the fit compares. Each step re-runs the full estimator (section 6) on each "
-        "part's captured geometry: hull and pocket volume, analytic and freeform area, every "
+        "part's captured geometry: hull and pocket volume, planar, curved and freeform area, every "
         "hole's diameter, depth and axis, edge lengths, thin walls, the turning profile and "
         "the tab layout. The fit also measures how far each setting moves each part's "
         "estimate, so the parts decide which setting they inform: hole-heavy parts move the "
-        "hole multiplier, deep pockets the roughing multiplier, contoured parts the "
+        "hole multiplier, deep pockets the roughing multiplier, curved and contoured parts the "
         "ball-nose multiplier. A setting no part relies on stays at its shipped value, and "
         "the report says so.</p>")
     add(eq("minimise  Σ parts    ρ( ln(estimate / measured) / 0.25 )²\n"
@@ -829,7 +876,7 @@ def build_html(L: Live) -> str:
         "starting point; the tuning library makes it a shop's number.",
         "One tool set is assumed (5/8\" rougher, 1/2\" finisher, 1/2\" ball). Strategy "
         "differences (high-efficiency roughing, special tools) show up as calibration.",
-        "The cusp ≈ 4 x Ra link for freeform finishing and the analytic finish factors are "
+        "The cusp ≈ 4 x Ra link for ball-nose finishing and the planar finish factors are "
         "rules of thumb, the loosest parts of the model.",
         "Tapped holes are inferred from diameter; a clearance hole at a tap-drill size is "
         "counted (the count is editable).",

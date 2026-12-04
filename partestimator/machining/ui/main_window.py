@@ -80,6 +80,10 @@ class MainWindow(QMainWindow):
         # Re-measures the turned profile when the bar is set another way round.
         self._turn_runner = None
         self._auto_turning = None
+        # The tool-access simulation, run again when the part is turned in
+        # its stock or when Detailed is asked for.
+        self._access_runner = None
+        self._access_detailed = False
         self._fixture_runner = None
         self._fixture_cache: dict = {}
         self._ops_before_fixture: int | None = None
@@ -551,6 +555,22 @@ class MainWindow(QMainWindow):
         self.lbl_cycle_warnings.setStyleSheet("color: #92400e;")
         layout.addWidget(self.lbl_cycle_warnings)
 
+        access_row = QHBoxLayout()
+        self.btn_detailed = QPushButton("Detailed cycle time")
+        self.btn_detailed.setToolTip(
+            "Run the tool-access simulation on a finer grid (about 0.15 mm) and\n"
+            "with more sample points. It decides which faces the 1/2\" finisher\n"
+            "reaches, which need a 1/4\" or 1/8\" end mill or a long-reach tool,\n"
+            "and which are left to the ball nose. Slower: seconds to a minute.")
+        self.btn_detailed.clicked.connect(lambda: self.run_access(detailed=True))
+        self.btn_detailed.setEnabled(False)
+        access_row.addWidget(self.btn_detailed)
+        self.lbl_access = QLabel("")
+        self.lbl_access.setStyleSheet("color: #555;")
+        self.lbl_access.setWordWrap(True)
+        access_row.addWidget(self.lbl_access, 1)
+        layout.addLayout(access_row)
+
         row = QHBoxLayout()
         self.btn_copy_cycle = QPushButton("Copy breakdown")
         self.btn_copy_cycle.setToolTip(
@@ -993,7 +1013,7 @@ class MainWindow(QMainWindow):
         separate process this interrupts even an OCCT call that would
         otherwise ignore Python entirely."""
         for runner in (self._runner, self._thin_runner, self._turn_runner,
-                       self._fixture_runner):
+                       self._fixture_runner, self._access_runner):
             if runner is not None:
                 runner.cancel()
         self.statusBar().showMessage("Cancelled.")
@@ -1070,6 +1090,11 @@ class MainWindow(QMainWindow):
         if self._turn_runner is not None:
             self._turn_runner.cancel()
             self._turn_runner = None
+        if self._access_runner is not None:
+            self._access_runner.cancel()
+            self._access_runner = None
+        self._access_detailed = False
+        self._refresh_access_label()
         self._auto_turning = results.get("turning")
 
         self.file_label.setText(Path(results["path"]).name)
@@ -1168,7 +1193,7 @@ class MainWindow(QMainWindow):
         the VTK render window, otherwise PyVista/VTK can emit errors or hang
         on exit."""
         for runner in (self._runner, self._thin_runner, self._turn_runner,
-                       self._fixture_runner):
+                       self._fixture_runner, self._access_runner):
             if runner is not None:
                 try:
                     runner.cancel()
@@ -1424,6 +1449,11 @@ class MainWindow(QMainWindow):
             unit = self.display_unit
             self._refresh_bounding_box_labels(
                 unit, "mm" if unit == "MM" else "in", "mm³" if unit == "MM" else "in³")
+            # Top, bottom and sides have moved: simulate access again. Until
+            # it is back the estimate splits finishing by surface type.
+            if self.results.get("access_input"):
+                self.results["access"] = None
+                self.run_access(detailed=self._access_detailed)
         self._update_fixture()
         self._refresh_feature_table()
         self._refresh_weight_labels()
@@ -1481,6 +1511,76 @@ class MainWindow(QMainWindow):
 
     def turning_busy(self) -> bool:
         return self._turn_runner is not None
+
+    # ------------------------------------------------------- tool access
+    def _access_kwargs(self, detailed: bool) -> dict | None:
+        res = self.results or {}
+        inputs, rect = res.get("access_input"), res.get("rect_box")
+        if not inputs or rect is None or res.get("render_points") is None:
+            return None
+        return {"points": res["render_points"], "triangles": res["render_triangles"],
+                "tri_face": inputs["tri_face"], "faces": inputs["faces"],
+                "axes": rect.axes, "extents": rect.extents_mm,
+                "holes": list(res.get("holes") or []), "detailed": detailed}
+
+    def run_access(self, detailed: bool = False) -> None:
+        """Simulate end-mill access for the part as it now sits in its stock,
+        in a child process; the estimate follows when it is back."""
+        kwargs = self._access_kwargs(detailed)
+        if kwargs is None:
+            self._refresh_access_label()
+            return
+        if self._access_runner is not None:
+            self._access_runner.cancel()
+        rect = self.results.get("rect_box")
+        runner = AnalysisRunner(self)
+        runner.progress.connect(self.statusBar().showMessage)
+        runner.finished.connect(lambda res, r=rect, d=detailed: self._on_access_done(res, r, d))
+        runner.failed.connect(lambda title, msg: self.statusBar().showMessage(
+            f"Tool access not simulated: {title}", 8000))
+        runner.done.connect(lambda r=runner: self._on_access_runner_done(r))
+        self._access_runner = runner
+        self.btn_detailed.setEnabled(False)
+        self.lbl_access.setText("Simulating tool access" + (" (detailed)…" if detailed else "…"))
+        runner.start_access(kwargs)
+
+    def _on_access_done(self, result, rect, detailed: bool) -> None:
+        if self.results.get("rect_box") is not rect:
+            return                          # turned again since
+        self.results["access"] = result
+        self._access_detailed = detailed
+        self._refresh_feature_table()
+        self._refresh_cycle_time()
+        self.statusBar().showMessage(
+            f"Tool access simulated in {result.seconds:.1f} s.", 6000)
+
+    def _on_access_runner_done(self, runner) -> None:
+        if self._access_runner is runner:
+            self._access_runner = None
+        self._refresh_access_label()
+
+    def access_busy(self) -> bool:
+        return self._access_runner is not None
+
+    def _refresh_access_label(self) -> None:
+        res = self.results or {}
+        acc = res.get("access")
+        can = self._access_kwargs(True) is not None
+        self.btn_detailed.setEnabled(can and self._access_runner is None
+                                     and not (acc is not None and acc.detailed))
+        if self._access_runner is not None:
+            return
+        if not res:
+            text = ""
+        elif self.is_mesh():
+            text = ("Tool access is not simulated for mesh files: finishing is split "
+                    "by surface type.")
+        elif acc is None:
+            text = "Tool access not simulated: finishing is split by surface type."
+        else:
+            text = (f"Tool access: {'detailed' if acc.detailed else 'standard'} "
+                    f"simulation ({acc.cell_mm:.2f} mm grid, {acc.seconds:.1f} s).")
+        self.lbl_access.setText(text)
 
     # ------------------------------------------------------- orientation
     def _on_pick_requested(self, mode: str):

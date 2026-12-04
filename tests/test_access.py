@@ -1,0 +1,203 @@
+"""Tool access (geometry/access.py): which faces the end mills finish, and
+the estimate terms built from it.
+
+The simulation needs scipy; the parts need the CAD kernel.
+"""
+from __future__ import annotations
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+try:
+    import OCP  # noqa: F401
+    import scipy  # noqa: F401
+
+    HAVE = True
+except Exception:  # noqa: BLE001
+    HAVE = False
+
+from partestimator.machining.geometry import access as acc
+from partestimator.machining.geometry import cycle_time as ct
+
+from .timing.support import MAT, make_table, prismatic_features
+
+IN2 = 25.4 ** 2
+
+
+class Levels(unittest.TestCase):
+    def test_a_floor_keeps_its_own_level_on_a_many_level_part(self):
+        # A curved top: hundreds of distinct heights; a floor at 10.0 with
+        # many samples must still be judged at 10.0, not some lower level.
+        H = np.concatenate([np.linspace(10.0, 30.0, 500), [10.0] * 50])[:, None]
+        z = np.concatenate([np.full(200, 10.0), np.linspace(10.5, 29.5, 120)])
+        level = acc._levels(H, z)
+        self.assertTrue(np.all(level[:200] == 10.0))
+        self.assertLessEqual(len(np.unique(level)), acc.MAX_LEVELS)
+
+    def test_everything_below_the_part_shares_one_level(self):
+        H = np.array([[5.0, 8.0], [-np.inf, 5.0]])
+        level = acc._levels(H, np.array([1.0, 2.0, 3.0, 5.0, 6.0]))
+        self.assertEqual(len(set(level[:3])), 1)
+        self.assertLess(level[0], 5.0)
+        self.assertEqual(tuple(level[3:]), (5.0, 5.0))
+
+    def test_area_samples_weigh_the_whole_triangle(self):
+        a = np.array([[0.0, 0, 0], [0, 0, 0]])
+        b = np.array([[10.0, 0, 0], [100.0, 0, 0]])
+        c = np.array([[0.0, 10, 0], [0, 0.01, 0]])          # a long sliver
+        pts, own, w = acc._area_samples(a, b, c, 1.0)
+        self.assertAlmostEqual(w[own == 0].sum(), 50.0)
+        self.assertAlmostEqual(w[own == 1].sum(), 0.5)
+        self.assertLess((own == 1).sum(), 5)                # few, not thousands
+
+
+class EstimateTerms(unittest.TestCase):
+    def run_est(self, **access):
+        feats = prismatic_features(area_planar_in2=30.0, access_checked=1.0, **access)
+        return ct.estimate_cycle_time(feats, {"holes": []}, make_table(), MAT, 125.0, "mill")
+
+    @staticmethod
+    def term(est, name):
+        return next((t for t in est.terms if t.name == name), None)
+
+    def test_spindle_parallel_curves_take_the_flat_rate(self):
+        # 40 in2 analytic: 30 flat, 10 curved, of which 6 are profiled walls.
+        est = self.run_est(access_planar_std_in2=30.0, access_wall_std_in2=6.0)
+        flat, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0)
+        ball, _ = ct._finish_rate_freeform(make_table(), MAT, "mill", 125.0, None)
+        self.assertAlmostEqual(self.term(est, "Finishing, curved walls").minutes, 6.0 / flat)
+        self.assertAlmostEqual(self.term(est, "Finishing, curved").minutes, 4.0 / ball)
+
+    def test_small_and_long_reach_areas(self):
+        est = self.run_est(access_planar_std_in2=27.0, access_planar_small_125_in2=2.0,
+                           access_planar_long_in2=1.0, access_side_only_in2=2.0)
+        small = self.term(est, "Finishing, small end mill")
+        self.assertAlmostEqual(small.quantity, 2.0)
+        rate_s, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0,
+                                             tool_dia_in=0.125)
+        self.assertAlmostEqual(small.minutes, 2.0 / rate_s)
+        flat, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0)
+        self.assertAlmostEqual(self.term(est, "Finishing, long reach").minutes, 1.0 / (flat * 0.5))
+        self.assertTrue(any("side setup" in w for w in est.warnings))
+        plain = self.run_est(access_planar_std_in2=30.0)
+        self.assertEqual(est.tool_count, plain.tool_count + 1)   # the 1/8" end mill
+
+    def test_a_drawn_sharp_corner_is_not_another_tool(self):
+        est = self.run_est(access_planar_std_in2=29.95, access_planar_small_125_in2=0.05)
+        self.assertIsNone(self.term(est, "Finishing, small end mill"))
+        self.assertAlmostEqual(self.term(est, "Finishing, planar").quantity, 30.0)
+
+    def test_without_access_the_split_is_by_surface_type(self):
+        self.assertIsNone(ct.access_areas(prismatic_features()))
+
+
+@unittest.skipUnless(HAVE, "needs the CAD kernel and scipy")
+class Parts(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import sys
+
+        sys.path.insert(0, str(Path(__file__).parent))
+        import occparts
+
+        from partestimator.machining.geometry import pipeline
+
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.zoo = pipeline.compute_analysis(str(occparts.hole_zoo(cls.tmp)))
+        cls.torture = pipeline.compute_analysis(str(occparts.fixture_torture_plate(cls.tmp)))
+        cls.plate = pipeline.compute_analysis(str(occparts.machined_plate(cls.tmp)))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_hole_zoo(self):
+        a = self.zoo["access"]
+        # The boss's side (1.0 dia, 0.5 tall less its 0.125 and 0.1 radii) is
+        # profiled; its base fillet (a 0.125 concave torus) is small-ball work.
+        self.assertAlmostEqual(a.wall_std / IN2, np.pi * 1.0 * 0.275, delta=0.08)
+        self.assertGreater(a.ball_small / IN2, 0.5)
+        # Hole bores, counterbore floors and the groove are the hole term's.
+        self.assertLess(a.planar_blocked / IN2, 0.05)
+        self.assertLess((a.planar_long + sum(a.planar_small.values())) / IN2, 0.3)
+        self.assertEqual(a.side_only, 0.0)
+        f = self.zoo["derived"]
+        self.assertEqual(f["access_checked"], 1.0)
+
+    def test_torture_plate(self):
+        a = self.torture["access"]
+        # Profiled: the 2.0 radius end (half round, 1.25 tall less the 0.4
+        # top round) and the 1.0 dia through window.
+        self.assertAlmostEqual(a.wall_std / IN2, np.pi * 2.0 * 0.85 + np.pi * 1.0 * 1.25,
+                               delta=0.8)
+        # The side groove (0.2 high) needs the 1/8" end mill and a side setup.
+        self.assertGreater(a.planar_small.get(0.125, 0) / IN2, 1.0)
+        self.assertGreater(a.side_only / IN2, 1.0)
+
+    def test_sharp_drawn_corners_are_left_at_the_cutter_radius(self):
+        # Pockets drawn with sharp corners: no smaller tool cuts those sharp
+        # either, so they are not small-end-mill work.
+        a = self.plate["access"]
+        self.assertLess(sum(a.planar_small.values()) / IN2, 0.05)
+        self.assertLess(a.planar_blocked / IN2, 0.05)
+        self.assertLess(a.seconds, 10.0)
+
+    def test_corner_residue_rule(self):
+        def case(missed_cells, wall_cells=()):
+            swept = np.ones((40, 40), dtype=bool)
+            blocked = np.zeros((40, 40), dtype=bool)
+            for c in wall_cells:
+                blocked[c] = True
+                swept[c] = False
+            for c in missed_cells:
+                swept[c] = False
+            return acc._corner_residue(swept, blocked, r=3.0, cell=1.0)
+
+        corner = [(10, 20), (10, 21), (11, 20)]
+        self.assertTrue(case(corner)[10, 21])                  # a corner's residue
+        slot = [(10, j) for j in range(20, 35)]
+        self.assertFalse(case(slot)[10, 30])                   # long: a slot
+        ring = [(i, j) for i in range(9, 14) for j in range(19, 24)
+                if i in (9, 13) or j in (19, 23)]
+        inside = [(i, j) for i in range(10, 13) for j in range(20, 23)]
+        self.assertFalse(case(inside, ring)[11, 21])           # walled in all round
+
+    def test_detailed_agrees_with_standard(self):
+        r = self.zoo
+        inp, rect = r["access_input"], r["rect_box"]
+        fine = acc.analyze(r["render_points"], r["render_triangles"], inp["tri_face"],
+                           inp["faces"], rect.axes, rect.extents_mm, r["holes"], detailed=True)
+        self.assertTrue(fine.detailed)
+        self.assertLess(fine.cell_mm, r["access"].cell_mm)
+        self.assertAlmostEqual(fine.wall_std, r["access"].wall_std, delta=0.1 * IN2)
+        self.assertAlmostEqual(fine.planar_std, r["access"].planar_std, delta=0.5 * IN2)
+
+    def test_the_worker_runs_it(self):
+        import queue
+
+        from partestimator.machining.ui import proc_workers as pw
+
+        r = self.zoo
+        inp, rect = r["access_input"], r["rect_box"]
+        q = queue.Queue()
+        pw._child_access(str(Path(__file__).parents[1]), {
+            "points": r["render_points"], "triangles": r["render_triangles"],
+            "tri_face": inp["tri_face"], "faces": inp["faces"], "axes": rect.axes,
+            "extents": rect.extents_mm, "holes": r["holes"]}, q)
+        kinds = []
+        while not q.empty():
+            kinds.append(q.get())
+        self.assertEqual(kinds[-1][0], pw._RESULT)
+        self.assertIsInstance(kinds[-1][1], acc.AccessResult)
+        pw._child_access(str(Path(__file__).parents[1]), {"points": None}, q)
+        while not q.empty():
+            last = q.get()
+        self.assertEqual(last[0], pw._ERROR)
+
+
+if __name__ == "__main__":
+    unittest.main()

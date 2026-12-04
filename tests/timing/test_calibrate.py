@@ -13,7 +13,7 @@ from partestimator.machining import calibrate
 
 COLS = ["part_name", "cycle_time_min", "estimated_cycle_time_min",
         "est_rough_outside_min", "est_rough_pocket_min",
-        "est_finish_analytic_min", "est_finish_freeform_min", "est_hole_min"]
+        "est_finish_planar_min", "est_finish_freeform_min", "est_hole_min"]
 
 
 class Calibrate(unittest.TestCase):
@@ -87,7 +87,7 @@ class Calibrate(unittest.TestCase):
             rows.append({"part_name": f"p{i}", "cycle_time_min": measured,
                          "estimated_cycle_time_min": est,
                          "est_rough_outside_min": rough_o, "est_rough_pocket_min": rough_p,
-                         "est_finish_analytic_min": finish_a,
+                         "est_finish_planar_min": finish_a,
                          "est_finish_freeform_min": finish_f, "est_hole_min": holes})
         rc, text = self.report(self.write(rows))
         self.assertEqual(rc, 0)
@@ -106,7 +106,7 @@ class Calibrate(unittest.TestCase):
             rows.append({"part_name": f"p{i}", "cycle_time_min": measured,
                          "estimated_cycle_time_min": 10.0,
                          "est_rough_outside_min": 5.0 + (i % 3),
-                         "est_finish_analytic_min": finish, "est_hole_min": 1.0 + (i % 2)})
+                         "est_finish_planar_min": finish, "est_hole_min": 1.0 + (i % 2)})
         rc, text = self.report(self.write(rows))
         self.assertEqual(rc, 0)
         self.assertIn("physically meaningless", text)

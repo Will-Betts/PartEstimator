@@ -871,12 +871,12 @@ def run_shop_profile_test():
         return next((t.minutes for t in est.terms if t.name == name), 0.0)
 
     check("ANALYTIC finishing now responds to the Ra target",
-          _term(fine, "Finishing, analytic") > _term(coarse, "Finishing, analytic"),
-          f"{_term(coarse, 'Finishing, analytic'):.2f} -> "
-          f"{_term(fine, 'Finishing, analytic'):.2f} min")
+          _term(fine, "Finishing, planar") > _term(coarse, "Finishing, planar"),
+          f"{_term(coarse, 'Finishing, planar'):.2f} -> "
+          f"{_term(fine, 'Finishing, planar'):.2f} min")
     check("FREEFORM finishing responds more steeply (scallop geometry)",
           (_term(fine, "Finishing, freeform") / max(_term(coarse, "Finishing, freeform"), 1e-9))
-          > (_term(fine, "Finishing, analytic") / max(_term(coarse, "Finishing, analytic"), 1e-9)),
+          > (_term(fine, "Finishing, planar") / max(_term(coarse, "Finishing, planar"), 1e-9)),
           "geometry should bite harder than the empirical factor")
 
     check("spring pass fires at or below the threshold",
@@ -885,8 +885,8 @@ def run_shop_profile_test():
     # The spring pass must not double-count the contour tightening.
     spring = _term(fine, "Spring pass")
     check("spring pass covers analytic area only, not freeform",
-          abs(spring - _term(fine, "Finishing, analytic")) < 1e-6,
-          f"spring {spring:.2f} vs analytic {_term(fine, 'Finishing, analytic'):.2f} min")
+          abs(spring - _term(fine, "Finishing, planar")) < 1e-6,
+          f"spring {spring:.2f} vs analytic {_term(fine, 'Finishing, planar'):.2f} min")
 
     # No cliff: the Ra sweep must stay reasonably smooth.
     sweep = [_at(ra).door_to_door_minutes for ra in (250, 125, 63, 45, 32, 22, 16)]
@@ -896,7 +896,8 @@ def run_shop_profile_test():
           max(steps) < 1.6, f"largest step {max(steps):.2f}x")
 
     # --- deburring, thin wall, small cutter --------------------------
-    rich = dict(feats, area_analytic_in2=95.0, area_freeform_in2=40.0,
+    rich = dict(feats, area_analytic_in2=95.0, area_planar_in2=65.0,
+                area_freeform_in2=40.0,
                 convex_edge_length_in=210.0, concave_edge_length_in=160.0,
                 smooth_edge_length_in=90.0,
                 thin_area_fraction=0.25,
@@ -938,27 +939,30 @@ def run_shop_profile_test():
                                             "Aluminum 6061", 63.0, "mill",
                                             profile=profile)
     check("thin walls slow finishing",
-          _t(thin, "Finishing, analytic") > _t(plain, "Finishing, analytic"),
-          f"{_t(plain, 'Finishing, analytic'):.2f} -> "
-          f"{_t(thin, 'Finishing, analytic'):.2f} min")
+          _t(thin, "Finishing, planar") > _t(plain, "Finishing, planar"),
+          f"{_t(plain, 'Finishing, planar'):.2f} -> "
+          f"{_t(thin, 'Finishing, planar'):.2f} min")
     check("thin walls do NOT slow roughing (the wall is not thin yet)",
           abs(_t(thin, "Outside roughing") - _t(plain, "Outside roughing")) < 1e-9)
 
     # Small-cutter area must be split out and run slower per square inch.
-    small = _t(full, "Finishing, small cutter")
+    small = _t(full, "Finishing, small ball")
     check("small-cutter area is split into its own term", small > 0,
           f"{small:.2f} min for 18 in2")
     rate_small = next(x.rate for x in full.terms
-                      if x.name == "Finishing, small cutter")
+                      if x.name == "Finishing, small ball")
     rate_norm = next(x.rate for x in full.terms
-                     if x.name == "Finishing, analytic")
-    check("the small cutter is much slower per in2, not merely proportionally",
+                     if x.name == "Finishing, curved")
+    check("the small ball is much slower per in2, not merely proportionally",
           rate_norm / rate_small > 2.5,
-          f"{rate_norm:.1f} vs {rate_small:.1f} in2/min "
-          f"({rate_norm / rate_small:.1f}x) — rpm clamp compounds the diameter")
-    check("small-cutter area is removed from the normal analytic term",
-          abs(next(x.quantity for x in full.terms if x.name == "Finishing, analytic")
-              - (95.0 - 18.0)) < 1e-6)
+          f"{rate_norm:.2f} vs {rate_small:.2f} in2/min "
+          f"({rate_norm / rate_small:.1f}x) — rpm clamp compounds the radius")
+    check("small-cutter area is removed from the curved term",
+          abs(next(x.quantity for x in full.terms if x.name == "Finishing, curved")
+              - (95.0 - 65.0 - 18.0)) < 1e-6)
+    check("only flat faces take the flat-tool rate",
+          abs(next(x.quantity for x in full.terms if x.name == "Finishing, planar")
+              - 65.0) < 1e-6)
 
     # All three must be switchable off for a shop they do not apply to.
     for key in ("deburr_enabled", "thin_wall_derate_enabled",

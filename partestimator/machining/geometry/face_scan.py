@@ -57,13 +57,15 @@ from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepTools import BRepTools
-from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Torus
+from OCP.GeomAbs import (GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere,
+                         GeomAbs_Torus)
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Shape
 from OCP.TopTools import TopTools_IndexedMapOfShape
 
+from . import access as _access
 from . import features as _features
 from . import holes as _holes
 from . import mesh_utils
@@ -116,12 +118,45 @@ class FaceScanResult:
     face_count: int = 0
     cones: list = None
     planes: list = None
+    face_info: object = None      # access.FaceInfo, one row per face
 
     def __post_init__(self):
         if self.cones is None:
             self.cones = []
         if self.planes is None:
             self.planes = []
+
+
+def _xyz(v) -> np.ndarray:
+    return np.array([v.X(), v.Y(), v.Z()], dtype=float)
+
+
+def _face_record(surf_type, adaptor, concave: bool) -> tuple:
+    """(kind, axis or normal, point, radius, concave) for access.FaceInfo."""
+    try:
+        if surf_type == GeomAbs_Plane:
+            ax = adaptor.Plane().Axis()
+            return (_access.KIND_PLANE, _xyz(ax.Direction()), _xyz(ax.Location()), 0.0, False)
+        if surf_type == GeomAbs_Cylinder:
+            g = adaptor.Cylinder()
+            return (_access.KIND_CYLINDER, _xyz(g.Axis().Direction()),
+                    _xyz(g.Axis().Location()), g.Radius(), bool(concave))
+        if surf_type == GeomAbs_Cone:
+            g = adaptor.Cone()
+            return (_access.KIND_CONE, _xyz(g.Axis().Direction()),
+                    _xyz(g.Axis().Location()), 0.0, False)
+        if surf_type == GeomAbs_Torus:
+            g = adaptor.Torus()
+            return (_access.KIND_TORUS, _xyz(g.Axis().Direction()),
+                    _xyz(g.Axis().Location()), g.MinorRadius(), bool(concave))
+        if surf_type == GeomAbs_Sphere:
+            g = adaptor.Sphere()
+            return (_access.KIND_SPHERE, None, _xyz(g.Location()), g.Radius(), False)
+    except Exception:  # noqa: BLE001 -- an odd face is just "other"
+        pass
+    if surf_type in _features._FREEFORM_TYPES:
+        return (_access.KIND_FREEFORM, None, None, 0.0, False)
+    return (_access.KIND_OTHER, None, None, 0.0, False)
 
 
 def _is_concave(face) -> bool:
@@ -170,6 +205,7 @@ def analyze_faces(shape: TopoDS_Shape,
     cones: list = []
     planes: list = []
     area_by_type: dict[int, float] = defaultdict(float)
+    face_records: list = []
     undercut = _features.UndercutResult(directions_tested=len(undercut_directions))
     report_every = max(1, total_faces // 50)
 
@@ -185,6 +221,7 @@ def analyze_faces(shape: TopoDS_Shape,
         adaptor = BRepAdaptor_Surface(face, False)
         surf_type = adaptor.GetType()
         undercut.total_face_count += 1
+        concave = False
 
         # Cheap parametric box of the trimmed face.
         umin, umax, vmin, vmax = BRepTools.UVBounds_s(face)
@@ -304,6 +341,7 @@ def analyze_faces(shape: TopoDS_Shape,
             area = exact_area(face) if (exact_areas or tri_area is None) else tri_area
 
         area_by_type[surf_type] += area
+        face_records.append(_face_record(surf_type, adaptor, concave))
 
         # --- undercut / tool-access check (optional: costly, low value) ---
         if not do_undercut:
@@ -357,4 +395,5 @@ def analyze_faces(shape: TopoDS_Shape,
         face_count=total_faces,
         cones=cones,
         planes=planes,
+        face_info=_access.FaceInfo.from_records(face_records),
     )

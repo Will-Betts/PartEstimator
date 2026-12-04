@@ -24,16 +24,17 @@ THE FIVE CUTTING TERMS
      tool is radially buried and chip evacuation is poor, so the rate is
      derated hard against open milling.
 
-  3. Analytic finishing  area_analytic / (stepover x feed)
-     Planes, bores, chamfers. Finished with the 0.500" flat end mill at
-     a wide stepover, so it is fast per square inch. Calibrated by
-     calibrate_finishing.
+  3. Planar finishing    area_planar / (stepover x feed)
+     Flat faces only: floors and walls. Finished with the 0.500" flat
+     end mill at a wide stepover, so it is fast per square inch.
+     Calibrated by calibrate_finishing.
 
-  4. Freeform finishing  area_freeform / (stepover x feed)
-     Contoured surface, ball nose, stepover set by the SCALLOP HEIGHT
+  4. Curved and freeform finishing   area / (scallop stepover x feed)
+     Every non-planar face -- cylinders, cones, spheres, tori and
+     freeform -- with the ball nose, stepover set by the SCALLOP HEIGHT
      the Ra target allows. This is the term that explodes on a tight
-     finish: halving the allowed scallop doubles the pass count.
-     Calibrated on its own, by calibrate_freeform.
+     finish: halving the allowed scallop doubles the pass count. Hole
+     walls are left to the hole term. Calibrated by calibrate_freeform.
 
   5. Hole time           sum over holes of depth / (ipr x rpm)
      Plus a peck penalty past 4x diameter, where the drill has to
@@ -55,6 +56,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from . import access as access_mod
 from . import shop
 
 MM_PER_IN = 25.4
@@ -377,23 +379,68 @@ def _finish_rate_analytic(table, material: str, removal_type: str,
 
 
 def _finish_rate_freeform(table, material: str, removal_type: str,
-                           finish_uin: float, profile=None) -> tuple[float, str]:
-    """in^2/min for ball-nose finishing, stepover driven by the Ra target."""
+                           finish_uin: float, profile=None,
+                           ball_radius_in: float | None = None) -> tuple[float, str]:
+    """in^2/min for ball-nose finishing, stepover driven by the Ra target.
+
+    `ball_radius_in` defaults to the standard ball. A smaller one prices
+    the small-cutter term: its scallop stepover shrinks with the radius,
+    and the rpm clamp takes its surface speed down as well.
+    """
+    radius = ball_radius_in or BALL_TOOL_RADIUS_IN
     sfm = table.value(material, removal_type, "rough_open_sfm")
     ipt = table.value(material, removal_type, "rough_open_ipt")
     if not (sfm and ipt):
         return 0.0, ""
     sfm *= FINISH_SFM_FRACTION
     ipt *= FINISH_IPT_FRACTION
-    rpm, _clamped = clamp_rpm(rpm_from_sfm(sfm, BALL_TOOL_RADIUS_IN * 2.0), profile)
+    # Chip load scales with the tool: a 1/8" ball cannot take the feed per
+    # tooth of a 1/2" one without breaking.
+    ipt *= min(1.0, radius / BALL_TOOL_RADIUS_IN)
+    rpm, clamped = clamp_rpm(rpm_from_sfm(sfm, radius * 2.0), profile)
     feed_ipm = clamp_feed(rpm * FINISH_TOOL_FLUTES * ipt, profile)
     duty = profile.get("finish_duty", 1.0) if profile else 1.0
     feed_ipm *= duty
-    stepover = scallop_stepover_in(finish_uin)
-    detail = (f"{BALL_TOOL_RADIUS_IN * 2:.3f}\" ball at {sfm:,.0f} sfm, "
+    stepover = scallop_stepover_in(finish_uin, radius)
+    detail = (f"{radius * 2:.3f}\" ball at {sfm:,.0f} sfm"
+              f"{' (rpm clamped)' if clamped else ''}, "
               f"{finish_uin:.0f} µin Ra -> stepover {stepover:.4f}\", "
               f"{feed_ipm:,.0f} ipm")
     return stepover * feed_ipm, detail
+
+
+@dataclass
+class FinishAreas:
+    """The finished surface, in^2, split by the tool that finishes it."""
+    planar: float = 0.0       # flat faces: the 0.500" end mill
+    curved: float = 0.0       # cylinders, cones, spheres, tori, other: the ball
+    freeform: float = 0.0     # BSpline / Bezier: the ball
+    hole_walls: float = 0.0   # bore walls left out: the hole term times them
+
+
+def finishing_areas(features: dict, results: dict | None = None) -> FinishAreas:
+    """Planar, curved and freeform area to finish.
+
+    Curved is every non-planar face that is not freeform: analytic area
+    less planar, plus the 'other' surface types (revolution, extrusion,
+    offset), less the walls of the detected holes, which are drilled and
+    timed by the hole term rather than surfaced. Features without the
+    per-type split (no area_planar_in2) count all analytic area as planar.
+    """
+    analytic = float(features.get("area_analytic_in2") or 0.0)
+    planar = features.get("area_planar_in2")
+    planar = analytic if planar is None else min(float(planar), analytic)
+    other = float(features.get("area_other_surface_in2") or 0.0)
+    walls = 0.0
+    for h in (results or {}).get("holes") or []:
+        dia = float(getattr(h, "nominal_diameter_mm", 0.0) or 0.0)
+        depth = float(getattr(h, "depth_mm", 0.0) or 0.0)
+        walls += math.pi * dia * depth / MM_PER_IN ** 2
+    raw_curved = max(analytic - planar, 0.0) + other
+    walls = min(walls, raw_curved)
+    return FinishAreas(planar=planar, curved=raw_curved - walls,
+                       freeform=float(features.get("area_freeform_in2") or 0.0),
+                       hole_walls=walls)
 
 
 def estimate_cycle_time(features: dict, results: dict, table,
@@ -586,89 +633,175 @@ def estimate_cycle_time(features: dict, results: dict, table,
             thin_note = (f", thin-wall derate x{thin_multiplier:.2f} "
                          f"({thin_frac:.0%} of area at {derate:.0%} feed)")
 
-    # --- 3. analytic finishing -----------------------------------------
-    area_analytic = float(features.get("area_analytic_in2") or 0.0)
+    # --- 3. flat-tool finishing -----------------------------------------
+    # The 0.500" end mill at a wide stepover: floors with its end, walls
+    # with its side. Without the tool-access simulation that is every flat
+    # face and nothing else. With it (geometry/access.py), curved faces
+    # whose axis runs along the spindle -- corner radii, bosses, round
+    # pockets, drafted walls -- are profiled the same way; faces the
+    # standard cutter cannot reach take a smaller end mill or a long-reach
+    # one; and only the rest of the curved surface goes to the ball nose.
+    areas = finishing_areas(features, results)
+    acc = access_areas(features)
     rate_a, detail_a = _finish_rate_analytic(table, material, removal_type,
                                               profile, finish_uin)
     rate_a /= cal_finish if cal_finish else 1.0
     rate_a /= thin_multiplier
     detail_a += thin_note
 
-    # --- small-cutter area ------------------------------------------------
-    # Surface whose radius is below the standard finisher's radius cannot
-    # be cut with it. The replacement tool is slower twice over: a smaller
-    # diameter sweeps less per pass, AND it wants an rpm the spindle
-    # cannot reach, so its surface speed collapses as well. That second
-    # effect is the one that surprises -- a 1/8 cutter is ~4x slower per
-    # square inch here, not the ~2x its diameter alone suggests.
-    small_area = 0.0
-    if profile and profile.flag("small_cutter_derate_enabled"):
-        small_area = float(features.get("area_radius_under_1_4in_in2") or 0.0)
-        small_area = min(small_area, area_analytic)
-    if small_area > 0:
-        min_rad = float(features.get("min_internal_radius_in") or 0.0)
-        small_dia = max(2.0 * min_rad, p("small_cutter_min_dia_in", 0.0625))
-        small_dia = min(small_dia, FINISH_TOOL_DIA_IN)
-        rate_small, detail_small = _finish_rate_analytic(
-            table, material, removal_type, profile, finish_uin,
-            tool_dia_in=small_dia)
-        rate_small /= (cal_finish if cal_finish else 1.0) * thin_multiplier
-        area_analytic -= small_area
-        if rate_small > 0:
-            est.terms.append(TimeTerm(
-                name="Finishing, small cutter", minutes=small_area / rate_small,
-                quantity=small_area, quantity_units="in²",
-                rate=rate_small, rate_units="in²/min",
-                detail=f"{small_area:,.2f} in² needs a {small_dia:.3f}\" cutter "
-                       f"(smallest internal radius {min_rad:.3f}\"): "
-                       f"{rate_small:,.1f} in²/min vs {rate_a:,.1f} for the "
-                       f"{FINISH_TOOL_DIA_IN:.3f}\" finisher"))
-
-    if rate_a > 0 and area_analytic > 0:
+    planar_std = areas.planar if acc is None else min(acc.planar_std, areas.planar)
+    if rate_a > 0 and planar_std > 0:
         est.terms.append(TimeTerm(
-            name="Finishing, analytic", minutes=area_analytic / rate_a,
-            quantity=area_analytic, quantity_units="in²",
+            name="Finishing, planar", minutes=planar_std / rate_a,
+            quantity=planar_std, quantity_units="in²",
             rate=rate_a, rate_units="in²/min",
-            detail=f"{area_analytic:,.2f} in² at {rate_a:,.1f} in²/min ({detail_a})"))
+            detail=f"{planar_std:,.2f} in² of flat faces at {rate_a:,.1f} in²/min "
+                   f"({detail_a})"))
 
-    # --- 4. freeform finishing -----------------------------------------
-    area_free = float(features.get("area_freeform_in2") or 0.0)
+    curved = areas.curved               # less hole walls
+    walls_std = 0.0
+    flat_tools = 0
+    if acc is not None:
+        walls_std = min(acc.wall_std, curved)
+        if rate_a > 0 and walls_std > 0:
+            est.terms.append(TimeTerm(
+                name="Finishing, curved walls", minutes=walls_std / rate_a,
+                quantity=walls_std, quantity_units="in²",
+                rate=rate_a, rate_units="in²/min",
+                detail=f"{walls_std:,.2f} in² of cylinders and cones along the spindle "
+                       f"(corner radii, bosses, round pockets), profiled with the side of "
+                       f"the {FINISH_TOOL_DIA_IN:.3f}\" end mill at {rate_a:,.1f} in²/min"))
+        curved -= walls_std
+
+        # Smaller end mills where the standard one does not fit.
+        small_min, small_area, bits = 0.0, 0.0, []
+        for dia in sorted(acc.small, reverse=True):
+            area = acc.small[dia]
+            if area <= 0:
+                continue
+            rate_s, _d = _finish_rate_analytic(table, material, removal_type, profile,
+                                               finish_uin, tool_dia_in=dia)
+            rate_s /= (cal_finish if cal_finish else 1.0) * thin_multiplier
+            if rate_s <= 0:
+                continue
+            flat_tools += 1
+            small_min += area / rate_s
+            small_area += area
+            bits.append(f"{area:,.2f} in² with a {dia:.3f}\" end mill at {rate_s:,.1f} in²/min")
+        curved -= min(acc.wall_small_total, curved)
+        if small_min > 0:
+            est.terms.append(TimeTerm(
+                name="Finishing, small end mill", minutes=small_min,
+                quantity=small_area, quantity_units="in²",
+                detail="Where the standard finisher does not fit (tight corners, narrow "
+                       "slots and pockets): " + "; ".join(bits)))
+
+        # Deeper than the cutter reaches, or reached only by a special tool.
+        long_area = acc.planar_long + acc.wall_long + acc.planar_blocked
+        curved -= min(acc.wall_long, curved)
+        long_frac = p("long_reach_rate_fraction", 0.5) or 0.5
+        if rate_a > 0 and long_area > 0:
+            rate_l = rate_a * long_frac
+            note = (f"; {acc.planar_blocked:,.2f} in² no straight end mill reaches "
+                    f"(undercut: T-slot or lollipop cutter)" if acc.planar_blocked > 0 else "")
+            est.terms.append(TimeTerm(
+                name="Finishing, long reach", minutes=long_area / rate_l,
+                quantity=long_area, quantity_units="in²",
+                rate=rate_l, rate_units="in²/min",
+                detail=f"{long_area:,.2f} in² deeper than {access_mod.REACH_DIAMETERS:.0f} "
+                       f"cutter diameters below the top, at {long_frac:.0%} of the "
+                       f"standard rate ({rate_l:,.1f} in²/min){note}"))
+
+    # --- 4. curved and freeform finishing: the ball nose ------------------
     rate_f, detail_f = _finish_rate_freeform(table, material, removal_type,
                                               finish_uin, profile)
     rate_f /= cal_freeform
     rate_f /= thin_multiplier
     detail_f += thin_note
-    if rate_f > 0 and area_free > 0:
+
+    # Small-radius surface: a concave radius tighter than the standard
+    # ball's cannot be reached by it. A ball no bigger than the radius is
+    # slower twice over -- its scallop stepover shrinks, and it wants an
+    # rpm the spindle cannot reach, so its surface speed collapses too.
+    small_area = 0.0
+    if profile and profile.flag("small_cutter_derate_enabled"):
+        small_area = (acc.ball_small if acc is not None
+                      else float(features.get("area_radius_under_1_4in_in2") or 0.0))
+        small_area = min(small_area, curved)
+    if small_area > 0:
+        min_rad = float(features.get("min_internal_radius_in") or 0.0)
+        small_dia = max(2.0 * min_rad, p("small_cutter_min_dia_in", 0.0625))
+        small_dia = min(small_dia, 2.0 * BALL_TOOL_RADIUS_IN)
+        rate_small, detail_small = _finish_rate_freeform(
+            table, material, removal_type, finish_uin, profile,
+            ball_radius_in=small_dia / 2.0)
+        rate_small /= cal_freeform * thin_multiplier
+        curved -= small_area
+        if rate_small > 0:
+            est.terms.append(TimeTerm(
+                name="Finishing, small ball", minutes=small_area / rate_small,
+                quantity=small_area, quantity_units="in²",
+                rate=rate_small, rate_units="in²/min",
+                detail=f"{small_area:,.2f} in² needs a {small_dia:.3f}\" ball "
+                       f"(smallest internal radius {min_rad:.3f}\"): "
+                       f"{rate_small:,.2f} in²/min vs {rate_f:,.2f} for the "
+                       f"{2 * BALL_TOOL_RADIUS_IN:.3f}\" ball ({detail_small})"))
+
+    if rate_f > 0 and curved > 0:
+        holes_note = (f"; {areas.hole_walls:,.2f} in² of hole walls left to the hole "
+                      f"term" if areas.hole_walls > 0 else "")
+        what = ("cylinders, cones, spheres and tori" if acc is None else
+                "curved faces no end mill can profile (off the spindle axis, or out of "
+                "reach)")
         est.terms.append(TimeTerm(
-            name="Finishing, freeform", minutes=area_free / rate_f,
-            quantity=area_free, quantity_units="in²",
+            name="Finishing, curved", minutes=curved / rate_f,
+            quantity=curved, quantity_units="in²",
             rate=rate_f, rate_units="in²/min",
-            detail=f"{area_free:,.2f} in² at {rate_f:,.1f} in²/min ({detail_f})"))
+            detail=f"{curved:,.2f} in² of {what} at "
+                   f"{rate_f:,.2f} in²/min ({detail_f}){holes_note}"))
+
+    if rate_f > 0 and areas.freeform > 0:
+        est.terms.append(TimeTerm(
+            name="Finishing, freeform", minutes=areas.freeform / rate_f,
+            quantity=areas.freeform, quantity_units="in²",
+            rate=rate_f, rate_units="in²/min",
+            detail=f"{areas.freeform:,.2f} in² at {rate_f:,.2f} in²/min ({detail_f})"))
 
     # --- 4b. spring pass -------------------------------------------------
     # Below a threshold Ra, a wall gets re-cut at nominal depth to take
     # out whatever the tool deflected away from.
     #
-    # ANALYTIC AREA ONLY, deliberately. A spring pass is a wall and floor
+    # FLAT-TOOL AREA ONLY, deliberately. A spring pass is a wall and floor
     # technique: leave a few thou, take it, then repeat at zero depth. On
-    # a contoured surface you do not re-run every stepover pass -- you
+    # a ball-nosed surface you do not re-run every stepover pass -- you
     # take a finer stepover, and the scallop model upstream has already
-    # charged for that. Charging a freeform repeat as well would count
-    # the same tightening twice, and at the ball-nose rate it produced a
-    # 2.2x cliff at the threshold that no real part shows.
+    # charged for that. Charging a ball-nose repeat as well would count
+    # the same tightening twice, and produced a 2.2x cliff at the
+    # threshold that no real part shows.
     spring_threshold = p("spring_pass_below_uin", 0.0)
     spring_fraction = p("spring_pass_fraction", 1.0)
+    spring_area = planar_std + walls_std
     if (spring_threshold > 0 and finish_uin <= spring_threshold
-            and spring_fraction > 0 and rate_a > 0 and area_analytic > 0):
-        spring_min = (area_analytic / rate_a) * spring_fraction
+            and spring_fraction > 0 and rate_a > 0 and spring_area > 0):
+        spring_min = (spring_area / rate_a) * spring_fraction
         est.terms.append(TimeTerm(
             name="Spring pass", minutes=spring_min,
-            quantity=area_analytic, quantity_units="in²",
+            quantity=spring_area, quantity_units="in²",
             detail=f"{finish_uin:.0f} µin Ra is at or below the "
-                   f"{spring_threshold:.0f} µin threshold; walls re-cut at "
+                   f"{spring_threshold:.0f} µin threshold; flat-tool faces re-cut at "
                    f"{spring_fraction:.0%} of a finish pass "
-                   f"(freeform excluded — the scallop stepover already "
-                   f"covers tightening a contour)"))
+                   f"(ball-nosed surface excluded — the scallop stepover already "
+                   f"covers tightening it)"))
+
+    if acc is not None:
+        if acc.side_only >= 0.5:
+            est.warnings.append(
+                f"{acc.side_only:,.1f} in² can only be reached from a side of the stock "
+                f"(a side groove or pocket): it needs a side setup. Check the operations.")
+        if acc.planar_blocked >= 0.1:
+            est.warnings.append(
+                f"{acc.planar_blocked:,.2f} in² of flat face no straight end mill reaches "
+                f"from any side (an undercut): priced as long-reach work.")
 
     # --- 5. holes and 6. tapping ---------------------------------------
     hole_minutes, tap_minutes, hole_detail, tap_detail = _hole_time(
@@ -736,9 +869,10 @@ def estimate_cycle_time(features: dict, results: dict, table,
     est.rapid_fraction = p("rapid_fraction", RAPID_FRACTION)
     est.rapid_minutes = rapid_base * est.rapid_fraction
 
-    tools = _tool_count(features, tapped=tap_minutes > 0,
+    tools = _tool_count(features, results, tapped=tap_minutes > 0,
                         semi_finish=bool(profile and profile.flag("semi_finish_enabled")),
-                        rest_rough=rest_fraction > 0)
+                        rest_rough=rest_fraction > 0,
+                        finish_terms={t.name for t in est.terms}, small_end_mills=flat_tools)
     est.tool_count = tools
     est.tool_change_minutes = tools * p("tool_change_s", TOOL_CHANGE_S) / 60.0
 
@@ -824,16 +958,84 @@ def estimate_cycle_time(features: dict, results: dict, table,
     return est
 
 
-def _tool_count(features: dict, tapped: bool = False,
-                 semi_finish: bool = False, rest_rough: bool = False) -> int:
+#: Less surface than this for a smaller or long-reach end mill is a sharp
+#: corner the finisher leaves at its own radius, not a reason for a tool.
+MIN_TOOL_AREA_IN2 = 0.10
+
+
+@dataclass
+class AccessAreas:
+    """The tool-access split of the finished area, in² (see access.py)."""
+    planar_std: float = 0.0
+    planar_long: float = 0.0
+    planar_blocked: float = 0.0
+    wall_std: float = 0.0
+    wall_long: float = 0.0
+    small: dict = field(default_factory=dict)       # end mill dia (in) -> in², flat + walls
+    wall_small_total: float = 0.0
+    ball_small: float = 0.0
+    side_only: float = 0.0
+
+
+def access_areas(features: dict) -> AccessAreas | None:
+    """The access split from the derived features, or None when the part was
+    not simulated (a mesh, or a part captured before it existed)."""
+    if not features.get("access_checked"):
+        return None
+    from . import access as acc
+
+    def f(key):
+        return float(features.get(key) or 0.0)
+
+    out = AccessAreas(planar_std=f("access_planar_std_in2"),
+                      planar_long=f("access_planar_long_in2"),
+                      planar_blocked=f("access_planar_blocked_in2"),
+                      wall_std=f("access_wall_std_in2"), wall_long=f("access_wall_long_in2"),
+                      ball_small=f("access_ball_small_in2"),
+                      side_only=f("access_side_only_in2"))
+    for dia in acc.TOOLS_IN[1:]:
+        tag = acc.small_key(dia)
+        wall = f(f"access_wall_small_{tag}_in2")
+        planar = f(f"access_planar_small_{tag}_in2")
+        if planar + wall < MIN_TOOL_AREA_IN2:
+            # A sharp corner drawn in the model: cut with the finisher's own
+            # radius, not worth another tool.
+            out.planar_std += planar
+            out.wall_std += wall
+            continue
+        out.small[dia] = planar + wall
+        out.wall_small_total += wall
+    if out.planar_long + out.wall_long + out.planar_blocked < MIN_TOOL_AREA_IN2:
+        out.planar_std += out.planar_long + out.planar_blocked
+        out.wall_std += out.wall_long
+        out.planar_long = out.wall_long = out.planar_blocked = 0.0
+    return out
+
+
+_FLAT_TERMS = {"Finishing, planar", "Finishing, curved walls", "Finishing, long reach"}
+_BALL_TERMS = {"Finishing, curved", "Finishing, freeform"}
+
+
+def _tool_count(features: dict, results: dict | None = None, tapped: bool = False,
+                 semi_finish: bool = False, rest_rough: bool = False,
+                 finish_terms: set | None = None, small_end_mills: int = 0) -> int:
     """Distinct tools the part implies: rougher, finisher, ball, plus one
     drill per distinct hole diameter, a spot drill, a chamfer tool and a
-    tap where those apply."""
+    tap where those apply. `finish_terms` (the estimate's term names), when
+    given, says which finishers were used; smaller end mills and a small
+    ball count one each."""
     tools = 1                                        # rougher
-    if float(features.get("area_analytic_in2") or 0.0) > 0:
-        tools += 1
-    if float(features.get("area_freeform_in2") or 0.0) > 0:
-        tools += 1
+    if finish_terms is not None:
+        tools += 1 if finish_terms & _FLAT_TERMS else 0
+        tools += 1 if finish_terms & _BALL_TERMS else 0
+        tools += 1 if "Finishing, small ball" in finish_terms else 0
+        tools += int(small_end_mills)
+    else:
+        areas = finishing_areas(features, results)
+        if areas.planar > 0:
+            tools += 1                               # flat finisher
+        if areas.curved > 0 or areas.freeform > 0:
+            tools += 1                               # ball
     tools += int(features.get("hole_distinct_diameters") or 0)
     # One extra tool for counterboring, however many counterbores there
     # are -- the same endmill does them all. (Parenthesised deliberately:
