@@ -152,6 +152,44 @@ def thin_pocketed_plate(out_dir: Path) -> Path:
     return _write(o["BRepAlgoAPI_Cut"](s, pocket).Shape(), out_dir / "thin_pocketed.step")
 
 
+def staircase(out_dir: Path, steps: int, width_in: float = 1.0, holes: bool = False) -> Path:
+    """A 2 x 2 in profile, `width_in` deep, with a 1 x 1 in corner cut away
+    as `steps` equal stairs: one step is an L-block. The treads and risers
+    have the same area (2 in² per inch of width) for any count of steps;
+    only the detail differs. `holes`: two 0.25 in through holes in the
+    tall end."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+
+    o = _occ()
+    pts = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0)]
+    for i in range(1, steps + 1):
+        pts += [(2.0 - i / steps, 1.0 + (i - 1) / steps), (2.0 - i / steps, 1.0 + i / steps)]
+    pts += [(0.0, 2.0)]
+    poly = BRepBuilderAPI_MakePolygon()
+    for x, z in pts:
+        poly.Add(o["gp_Pnt"](x * IN, 0.0, z * IN))
+    poly.Close()
+    face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+    s = o["BRepPrimAPI_MakePrism"](face, o["gp_Vec"](0.0, width_in * IN, 0.0)).Shape()
+    if holes:
+        for x in (0.3, 0.7):
+            ax = o["gp_Ax2"](o["gp_Pnt"](x * IN, width_in * IN / 2, -IN), o["gp_Dir"](0, 0, 1))
+            tool = o["BRepPrimAPI_MakeCylinder"](ax, 0.125 * IN, 4 * IN).Shape()
+            s = o["BRepAlgoAPI_Cut"](s, tool).Shape()
+    tag = "_holes" if holes else ""
+    return _write(s, out_dir / f"staircase_{steps}{tag}.step")
+
+
+def hoop(out_dir: Path, od_in: float = 3.0, id_in: float = 2.5, length_in: float = 0.5) -> Path:
+    """A plain ring: OD x ID x length, along +Z."""
+    o = _occ()
+    ax = o["gp_Ax2"](o["gp_Pnt"](0, 0, 0), o["gp_Dir"](0, 0, 1))
+    ring = o["BRepPrimAPI_MakeCylinder"](ax, od_in / 2 * IN, length_in * IN).Shape()
+    bore_ax = o["gp_Ax2"](o["gp_Pnt"](0, 0, -IN), o["gp_Dir"](0, 0, 1))
+    bore = o["BRepPrimAPI_MakeCylinder"](bore_ax, id_in / 2 * IN, length_in * IN + 2 * IN).Shape()
+    return _write(o["BRepAlgoAPI_Cut"](ring, bore).Shape(), out_dir / "hoop.step")
+
+
 def block(out_dir: Path) -> Path:
     o = _occ()
     return _write(o["BRepPrimAPI_MakeBox"](3 * IN, 2 * IN, 1.5 * IN).Shape(),

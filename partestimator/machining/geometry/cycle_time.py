@@ -57,6 +57,7 @@ import math
 from dataclasses import dataclass, field
 
 from . import access as access_mod
+from . import stock_faces
 from . import shop
 
 MM_PER_IN = 25.4
@@ -235,6 +236,26 @@ def apply_shop_factors(est, profile, material: str, tolerance_in: float | None) 
             t.detail = (t.detail + "; " if t.detail else "") + "shop: " + ", ".join(notes)
 
 
+#: The finishing term charged on small detail (estimate_cycle_time, 4c).
+DETAIL_TERM = "Finishing, detail"
+
+
+def detail_minutes(features: dict, profile):
+    """(minutes, edge length in, regions, s per in, s per region) of the
+    detail term, or None when it charges nothing: its rates are 0, or the
+    part was captured before the detail was measured."""
+    if not profile or "detail_region_count" not in features:
+        return None
+    s_in = max(profile.get("detail_edge_s_per_in", 0.0), 0.0)
+    s_face = max(profile.get("detail_face_s", 0.0), 0.0)
+    length = float(features.get("detail_edge_length_in") or 0.0)
+    regions = int(features.get("detail_region_count") or 0)
+    minutes = (length * s_in + regions * s_face) / 60.0
+    if minutes <= 0:
+        return None
+    return minutes, length, regions, s_in, s_face
+
+
 def part_overhead_minutes(profile) -> float:
     """Fixed minutes per part at the machine beyond load/unload: in-process
     inspection, marking, paperwork. 0 as shipped."""
@@ -338,11 +359,17 @@ class CycleEstimate:
     tool_count: int = 0
     rapid_fraction: float = RAPID_FRACTION
     warnings: list[str] = field(default_factory=list)
+    # Area the stock leaves as it came, so not finished (stock_faces.py).
+    stock_surface_in2: float = 0.0
+    stock_surface_note: str = ""
 
     def as_rows(self) -> list[tuple[str, str, str]]:
         """(label, value, note) triples for display."""
         rows = [(t.name, f"{t.minutes:,.2f} min", t.detail)
                 for t in self.terms if t.name not in HAND_TERMS]
+        if self.stock_surface_in2 > 0:
+            rows.append(("Left as stock", f"{self.stock_surface_in2:,.2f} in²",
+                         self.stock_surface_note))
         rows.append(("Cut subtotal", f"{self.cut_minutes:,.2f} min", ""))
         rows.append(("Rapids / approach", f"{self.rapid_minutes:,.2f} min",
                      f"{self.rapid_fraction:.0%} of cut time"))
@@ -733,8 +760,14 @@ def estimate_cycle_time(features: dict, results: dict, table,
     # Roughing leaves a scalloped surface. Going straight to the finisher
     # would overload it and leave witness marks, so there is almost always
     # an intermediate pass -- and it was not being charged.
+    # A face the stock leaves as it came (stock_faces.py) is not cut at all.
+    left = stock_faces.stock_surface(features, (results or {}).get("stock"))
     total_area = (float(features.get("area_analytic_in2") or 0.0)
                   + float(features.get("area_freeform_in2") or 0.0))
+    if left is not None:
+        total_area = max(total_area - left.total_in2, 0.0)
+        est.stock_surface_in2 = left.total_in2
+        est.stock_surface_note = left.text()
     if profile and profile.flag("semi_finish_enabled") and total_area > 0:
         sfm_v = table.value(material, removal_type, "rough_open_sfm")
         ipt_v = table.value(material, removal_type, "rough_open_ipt")
@@ -783,6 +816,12 @@ def estimate_cycle_time(features: dict, results: dict, table,
     detail_a += thin_note
 
     planar_std = areas.planar if acc is None else min(acc.planar_std, areas.planar)
+    # Stock faces come off the standard finisher's flat area first (they are
+    # the outside of the part, where it reaches), any rest off long reach.
+    stock_planar = min(left.planar_in2, areas.planar) if left is not None else 0.0
+    planar_cut = min(stock_planar, planar_std)
+    planar_std -= planar_cut
+    planar_long_cut = stock_planar - planar_cut
     if rate_a > 0 and planar_std > 0:
         est.terms.append(TimeTerm(
             name="Finishing, planar", minutes=planar_std / rate_a,
@@ -792,10 +831,17 @@ def estimate_cycle_time(features: dict, results: dict, table,
                    f"({detail_a})"))
 
     curved = areas.curved               # less hole walls
+    # The bar's own OD: off the side-profiled walls first, any rest off the
+    # ball-nose area below.
+    od_rest = min(left.curved_in2, curved) if left is not None else 0.0
     walls_std = 0.0
     flat_tools = 0
     if acc is not None:
         walls_std = min(acc.wall_std, curved)
+        od_cut = min(od_rest, walls_std)
+        walls_std -= od_cut
+        curved -= od_cut
+        od_rest -= od_cut
         if rate_a > 0 and walls_std > 0:
             est.terms.append(TimeTerm(
                 name="Finishing, curved walls", minutes=walls_std / rate_a,
@@ -830,7 +876,8 @@ def estimate_cycle_time(features: dict, results: dict, table,
                        "slots and pockets): " + "; ".join(bits)))
 
         # Deeper than the cutter reaches, or reached only by a special tool.
-        long_area = acc.planar_long + acc.wall_long + acc.planar_blocked
+        long_area = max(acc.planar_long + acc.wall_long + acc.planar_blocked
+                        - planar_long_cut, 0.0)
         curved -= min(acc.wall_long, curved)
         long_frac = p("long_reach_rate_fraction", 0.5) or 0.5
         if rate_a > 0 and long_area > 0:
@@ -846,6 +893,7 @@ def estimate_cycle_time(features: dict, results: dict, table,
                        f"standard rate ({rate_l:,.1f} in²/min){note}"))
 
     # --- 4. curved and freeform finishing: the ball nose ------------------
+    curved = max(curved - od_rest, 0.0)          # the bar's OD the walls did not hold
     rate_f, detail_f = _finish_rate_freeform(table, material, removal_type,
                                               finish_uin, profile)
     rate_f /= cal_freeform
@@ -926,6 +974,22 @@ def estimate_cycle_time(features: dict, results: dict, table,
                    f"(ball-nosed surface excluded — the scallop stepover already "
                    f"covers tightening it)"))
 
+    # --- 4c. detail ---------------------------------------------------------
+    # Area / (stepover x feed) assumes every pass sweeps a full stepover. A
+    # face narrower than that still takes a pass along its whole length and
+    # a move in and out, so a hundred 0.01 in steps cost far more than the
+    # one 1 in step of the same area. Charged on the sharp edges and the
+    # face regions (edge_convexity.py), holes left out. Both rates are 0
+    # as shipped: shop tuning turns them on if detailed parts run long.
+    detail = detail_minutes(features, profile)
+    if detail is not None:
+        minutes, length, regions, s_in, s_face = detail
+        est.terms.append(TimeTerm(
+            name=DETAIL_TERM, minutes=minutes,
+            quantity=length, quantity_units="in",
+            detail=f"{length:,.1f} in of sharp edge at {s_in:.2f} s/in + {regions:,} face "
+                   f"regions at {s_face:.1f} s each (tangent edges and holes left out)"))
+
     if acc is not None:
         if acc.side_only >= 0.5:
             est.warnings.append(
@@ -997,9 +1061,10 @@ def estimate_cycle_time(features: dict, results: dict, table,
                           if t.name not in HAND_TERMS)
     # Hole and tap terms already carry their own positioning and retract
     # time, so the blanket rapid allowance must not be charged on them
-    # again.
+    # again. Nor the detail term: its seconds per region are the moves in
+    # and out.
     per_hole_counted = sum(t.minutes for t in est.terms
-                           if t.name in ("Holes", "Tapping"))
+                           if t.name in ("Holes", "Tapping", DETAIL_TERM))
     rapid_base = max(est.cut_minutes - per_hole_counted, 0.0)
     est.rapid_fraction = p("rapid_fraction", RAPID_FRACTION)
     est.rapid_minutes = rapid_base * est.rapid_fraction

@@ -105,10 +105,11 @@ CAPTURE_FORMAT = 1
 # still estimates -- the estimate falls back where a feature is missing --
 # but not as a part captured today would, so the library offers to capture
 # it again from its STEP file (refresh_entries).
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 4          # 3: the detail edges and regions; 4: the envelope
 # What a record written before ANALYSIS_VERSION was recorded must carry to
 # count as current.
-CURRENT_FEATURES = ("area_planar_in2", "access_checked")
+CURRENT_FEATURES = ("area_planar_in2", "access_checked", "detail_region_count",
+                    "envelope_t_in")
 
 # The analysis the Machining window runs on every file. Kept here, the one
 # place both it and the library read, so a captured part is always what the
@@ -1308,6 +1309,17 @@ KNOBS = (
     Knob("spring_pass_fraction", "Spring pass cost",
          "A spring pass as a share of a full finish pass (32 µin and finer).",
          False, "Finishing"),
+    Knob("detail_edge_s_per_in", "Detail, per inch of sharp edge (s)",
+         "Seconds per inch of sharp (non-tangent) edge, holes left out: the\n"
+         "pass each small face takes along its length, which area-based\n"
+         "finishing misses. 0 as shipped; fitted in seconds. Parts captured\n"
+         "before this version need Refresh geometry to move it.",
+         False, "Finishing", additive=True, neutral=0.0, prior=1.0),
+    Knob("detail_face_s", "Detail, per face region (s)",
+         "Seconds per face region (faces joined across tangent edges count\n"
+         "once), for the move in and out each takes. 0 as shipped; fitted in\n"
+         "seconds. Needs parts captured by this version.",
+         False, "Finishing", additive=True, neutral=0.0, prior=5.0),
     Knob("finish_ra_factor_63uin", "63 µin finish ×",
          "Extra cost of a 63 µin finish on flat-tool surfaces, against 125.",
          False, "Finishing"),
@@ -2060,6 +2072,9 @@ def _attributes(p: Prepared, est):
         "hole count": float(f.get("hole_count") or 0.0),
         "finished area": total_area,
         "edge length": float(f.get("convex_edge_length_in") or 0.0),
+        **({"sharp edge length": float(f.get("detail_edge_length_in") or 0.0),
+            "face regions": float(f.get("detail_region_count") or 0)}
+           if "detail_region_count" in f else {}),
         "estimated time": est.door_to_door_minutes,
     }
     return cats, nums
@@ -2103,7 +2118,9 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
         "material removed": ["calibrate_roughing", "rough_pocket_duty"],
         "hole count": ["hole_position_s", "calibrate_holes"],
         "finished area": ["calibrate_finishing", "calibrate_freeform"],
-        "edge length": ["deburr_rate_ipm"],
+        "edge length": ["deburr_rate_ipm", "detail_edge_s_per_in"],
+        "sharp edge length": ["detail_edge_s_per_in", "detail_face_s"],
+        "face regions": ["detail_face_s", "detail_edge_s_per_in"],
         "estimated time": ["part_overhead_min", "load_unload_base_min"],
     }.get(attr, [])
 
@@ -2190,16 +2207,21 @@ def diagnose(parts, results, table, profile, chosen=(), informed=(), uninformed=
                     for i in members:
                         if abs(t) > strength[i]:
                             strength[i], shift[i] = abs(t), m_in - m_out
-        for attr in attrs[0][1]:
-            x = np.array([nums[attr] for _c, nums in attrs], dtype=float)
-            if np.ptp(x) <= 0:
+        # A quantity older captures lack is judged on the parts that have it.
+        names = list(dict.fromkeys(a for _c, nums in attrs for a in nums))
+        for attr in names:
+            x = np.array([nums.get(attr, np.nan) for _c, nums in attrs], dtype=float)
+            have = np.isfinite(x)
+            m = int(have.sum())
+            if m < 6 or np.ptp(x[have]) <= 0:
                 continue
-            rho = _spearman(x, e)
-            t = rho * math.sqrt((n - 2) / max(1.0 - rho * rho, 1e-9))
+            x, ev = x[have], e[have]
+            rho = _spearman(x, ev)
+            t = rho * math.sqrt((m - 2) / max(1.0 - rho * rho, 1e-9))
             order = np.argsort(x)
-            third = max(n // 3, 2)
-            lo = float(np.median(e[order[:third]]))
-            hi = float(np.median(e[order[-third:]]))
+            third = max(m // 3, 2)
+            lo = float(np.median(ev[order[:third]]))
+            hi = float(np.median(ev[order[-third:]]))
             if abs(t) >= PATTERN_T and abs(hi - lo) >= PATTERN_MIN:
                 text = (f"The error follows {attr}: the smallest third come out {_pct(lo)}, "
                         f"the largest third {_pct(hi)} (medians; rank correlation "

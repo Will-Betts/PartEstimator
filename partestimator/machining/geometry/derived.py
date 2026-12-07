@@ -53,6 +53,7 @@ import numpy as np
 
 from . import axis_stats, features, materials
 from . import stock as stock_mod
+from . import stock_faces
 
 MM_PER_IN = 25.4
 MM2_PER_IN2 = MM_PER_IN ** 2
@@ -257,8 +258,17 @@ def compute_derived_features(results: dict, material: str = "") -> dict:
         out["removal_ratio_box"] = (float((rect.volume_mm3 - volume) / rect.volume_mm3)
                                      if rect.volume_mm3 > 0 else 0.0)
 
+    # The envelope and the area lying on it: which faces a stock with no
+    # allowance on a side leaves as they came (stock_faces.py).
+    try:
+        out.update(stock_faces.measure(results.get("render_points"),
+                                       results.get("render_triangles"), rect, cyl,
+                                       results.get("turning")))
+    except Exception:  # noqa: BLE001 -- the estimate simply finishes every face
+        pass
+
     if cyl is not None:
-        out["removal_ratio_cyl"] = (float((cyl.volume_mm3 - volume) / cyl.volume_mm3)
+        out["removal_ratio_cyl"] =(float((cyl.volume_mm3 - volume) / cyl.volume_mm3)
                                      if cyl.volume_mm3 > 0 else 0.0)
     # The stock actually chosen decides this, not just the best-fitting box:
     # the programmer may put a prismatic part on bar, or a round one on plate.
@@ -446,6 +456,10 @@ def compute_derived_features(results: dict, material: str = "") -> dict:
         out["convex_edge_length_in"] = _in(ec.convex_length_mm)
         out["smooth_edge_length_in"] = _in(ec.smooth_length_mm)
         out["concave_edge_count"] = int(ec.concave_edge_count)
+        # Small detail the area-based finishing misses: sharp edges and
+        # smooth-joined face regions, holes left out (edge_convexity.py).
+        out["detail_edge_length_in"] = _in(getattr(ec, "detail_length_mm", 0.0))
+        out["detail_region_count"] = int(getattr(ec, "detail_region_count", 0))
 
     # -------------------------------------------------------- thin walls
     tw = results.get("thin_wall")

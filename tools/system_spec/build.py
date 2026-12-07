@@ -376,7 +376,11 @@ def build_html(L: Live) -> str:
         ["Wall thickness", "Quick scan on every load (one ray per face); thorough scan on "
                            "request. Area-weighted percentiles, corner and grazing hits "
                            "rejected; thin = under 1/16\".", "Thin-wall derate"],
-        ["Edge convexity", "Convex, concave and tangent edge lengths.", "Deburring"],
+        ["Edge convexity", "Convex, concave and tangent edge lengths; and the detail: sharp "
+                           "edges and face regions (faces joined across tangent edges), "
+                           "hole faces left out.", "Deburring, detail"],
+        ["Envelope", "The part's box dimensions and turned (or enclosing) diameter, and the "
+                     "area lying on each side of that envelope.", "Faces left as stock"],
         ["Derived features", f"{len(L.mill['feats'])} imperial features (volumes, areas by "
                              "type, hole statistics, axis orientations, radii, solidity, "
                              "aspect...)",
@@ -499,6 +503,11 @@ def build_html(L: Live) -> str:
         ["Spring pass", "one repeat of planar and curved-wall finishing at or below "
                         f"{P.get('spring_pass_below_uin'):.0f} µin",
          "Flat walls and floors re-cut at nominal depth to take out deflection."],
+        ["Finishing, detail", f"sharp edge x {P.get('detail_edge_s_per_in'):g} s/in + face "
+                              f"regions x {P.get('detail_face_s'):g} s",
+         "Small detail area misses: a face narrower than the stepover still takes a pass "
+         "along its length and a move in and out. Holes left out; no rapid allowance. 0 as "
+         "shipped; fitted by the shop tuning."],
         ["Holes", "per hole: depth / (ipr x rpm), +35% if deeper than 4 x D, plus cycle "
                   "overhead", "See 6.5."],
         ["Tapping", "per tapped hole: in and out at pitch x tap rpm + overhead",
@@ -605,6 +614,30 @@ def build_html(L: Live) -> str:
         "holes, boring, finish turning) when the part's tightest tolerance is that tight. "
         "<tt>part_overhead_min</tt> adds fixed minutes once per part. All are neutral as "
         "shipped (1.0, 1.0, 0) and fitted by the deep tune.</p>")
+    add("<p><b>Detail.</b> Finishing is priced by area / (stepover x feed), which assumes "
+        "every pass sweeps a full stepover. A face narrower than that still takes a pass "
+        "along its whole length, so a hundred 0.01\" steps cost far more than one 1\" "
+        "step of the same area. The <i>Finishing, detail</i> term charges "
+        "<tt>detail_edge_s_per_in</tt> per inch of sharp (non-tangent) edge and "
+        "<tt>detail_face_s</tt> per face region, where faces joined across tangent edges "
+        "(a wall and the fillets blending into it) count once. Hole faces and their edges "
+        "are left to the hole term. It is finishing, so machinability and the tolerance "
+        "tiers scale it, and it carries no rapid allowance (the seconds per region are "
+        "the moves). Both rates are 0 as shipped and fitted by the shop tuning; parts "
+        "captured before the detail was measured need their geometry refreshed.</p>")
+    add("<p><b>Faces left as stock.</b> A face that is the stock's own surface is not cut: "
+        "a part the thickness of its plate, sheet (bought to gauge), a ring with its bar's "
+        "OD. The analysis records the part's envelope (box dimensions, turned diameter) and "
+        "the area lying on each side of it; each estimate compares that with the stock "
+        "chosen, and a side where the stock is no more than 0.005\" over the part is left "
+        "as it came. That area comes off flat-tool finishing (standard reach first, then "
+        "long reach), or for a bar's OD off the side-profiled walls and then the ball "
+        "nose, and off semi-finishing; on the lathe, the stations of the turned profile at "
+        "the bar's radius come off finish turning. The estimate shows it as <i>Left as "
+        "stock</i>. Recommended stock carries cleanup on every side, so it changes nothing "
+        "there. Roughing needed nothing new: it is priced on the volume removed. The "
+        "enclosing cylinder's axis search now refines to 0.00001 rad, so a round part's "
+        "minimum bar is its own diameter.</p>")
 
     # -- worked example (mill) ------------------------------------------------------------
     add(page_break())
