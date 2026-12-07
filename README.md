@@ -661,7 +661,8 @@ offers it: click **Import it**. A library kept anywhere else comes in with
 
 **Parts captured by an older version.** A part's captured geometry is what
 the analysis read when it was added. When the analysis learns something new
-(tool access, the planar and curved split), older records still estimate,
+(tool access, the planar and curved split, small detail, faces left as stock),
+older records still estimate,
 but not the way a part added today would.
 - The Parts tab marks them "captured by an older version".
 - **Refresh geometry** (or `.\pe.ps1 tune --refresh`) captures them again
@@ -804,6 +805,39 @@ whose tightest tolerance is that tight or tighter. They need the tolerance
 filled in: the **Tol. in** column in the Parts tab, and **Tightest
 tolerance** in the Machining tab. `part_overhead_min` adds fixed minutes per
 part (inspection, marking) once, whatever the operation count.
+
+**Small detail.** Finishing is priced by area, which assumes every pass
+sweeps a full stepover. A face narrower than that still takes a pass along
+its whole length and a move in and out. So a hundred 0.01" steps cost far
+more than one 1" step of the same area. The **Finishing, detail** term
+charges for it:
+- `detail_edge_s_per_in`: seconds per inch of sharp edge. Tangent edges
+  don't count, since there is no corner to trace.
+- `detail_face_s`: seconds per face region. Faces joined across tangent
+  edges, such as a wall and the fillets blending into it, count as one.
+- Hole faces and their edges are left out, because the hole term already
+  times them.
+
+Both rates are 0 as shipped. The deep tune fits them when your detailed
+parts run long. It can only learn them from parts captured by this version,
+so press **Refresh geometry** on the library first.
+
+**Faces left as stock.** A face that is the stock's own surface isn't cut,
+so it gets no finishing:
+- a part the same thickness as the plate it is cut from (top and bottom);
+- sheet, which is bought to gauge;
+- a ring or shaft with the same OD as its bar.
+
+A side counts when the stock is no more than 0.005" over the part there.
+This works with a **Minimum** or **Custom** stock size. The **Recommended**
+stock adds cleanup on every side, so with it every face is still finished.
+The estimate shows a **Left as stock** line with the area it skipped.
+Roughing already took no time there, since nothing is removed. Edges still
+count for deburring.
+
+On the lathe this works for parts already in your library. Milled parts in
+the library need **Refresh geometry** first, because the analysis now records
+where the part's outer faces lie.
 
 **Reading the std dev.** The std dev of estimate/measured shrinks when the
 estimate runs low. An estimate 40% low has its std dev cut by 40% along with

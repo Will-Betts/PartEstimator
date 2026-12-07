@@ -58,8 +58,13 @@ MAX_CANDIDATE_NORMALS = 250      # cap on box orientations tried (area-weighted 
 NORMAL_DEDUPE_DECIMALS = 2       # coarse rounding for normal dedupe (~0.5 deg buckets)
 SEARCH_SUBSAMPLE_LIMIT = 600     # max hull vertices used during orientation search
 SPHERE_SAMPLE_COUNT = 200        # coarse cylinder axis directions
-REFINE_ITERATIONS = 6
+REFINE_ITERATIONS = 6            # (kept for callers; the descent now runs to REFINE_FINAL_STEP_RAD)
 REFINE_INITIAL_STEP_RAD = 0.15
+# The axis descent halves its step until it is this fine. Stopping after six
+# rounds left a plain 1.000" cylinder's axis 0.7 deg off and its bar 1.037":
+# too big to see that a part with the bar's own diameter leaves its OD as is.
+REFINE_FINAL_STEP_RAD = 1e-5
+REFINE_MAX_ROUNDS = 400
 
 # Qhull time and memory grow with input size, and a finely tessellated part
 # can hand it millions of points. Above this count we pre-filter to points
@@ -464,7 +469,9 @@ def minimum_enclosing_cylinder(points: np.ndarray, hull_data: HullData | None = 
     # angles around the best coarse direction.
     theta, phi = _angles_from_direction(best_direction)
     step = REFINE_INITIAL_STEP_RAD
-    for _ in range(REFINE_ITERATIONS):
+    for _ in range(REFINE_MAX_ROUNDS):
+        if step < REFINE_FINAL_STEP_RAD:
+            break
         improved = False
         for dtheta, dphi in ((step, 0), (-step, 0), (0, step), (0, -step)):
             cand_theta, cand_phi = theta + dtheta, phi + dphi

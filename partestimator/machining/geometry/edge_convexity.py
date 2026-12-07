@@ -24,6 +24,19 @@ with a bore (whose two circular edges must be concave).
 Orientation bookkeeping: the tangent from the curve is flipped if the edge
 is REVERSED within F1, and flipped again if F1 itself is REVERSED, since
 both invert the effective wire direction.
+
+Detail
+------
+Finishing is priced by area, which misses small detail: a hundred 0.01 in
+steps have the area of one 1 in step but each needs its own pass. So the
+same walk also measures, leaving out the faces of holes (the hole term
+times those):
+
+  * the DETAIL edge length: sharp edges, convex and concave, where neither
+    face is a hole's;
+  * the detail REGIONS: faces joined across tangent edges (a wall and the
+    fillets that blend into it, a cylinder split in two by the modeller)
+    count as one -- roughly one region per toolpath.
 """
 from __future__ import annotations
 
@@ -36,7 +49,7 @@ from OCP.GCPnts import GCPnts_AbscissaPoint
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape
-from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape, TopTools_IndexedMapOfShape
 
 from .normals import sampled_outward_normal
 
@@ -55,6 +68,14 @@ class EdgeConvexityResult:
     total_length_mm: float = 0.0
     concave_edge_count: int = 0
     convex_edge_count: int = 0
+    # Detail (see the module notes): hole faces left out.
+    detail_concave_mm: float = 0.0
+    detail_convex_mm: float = 0.0
+    detail_region_count: int = 0
+
+    @property
+    def detail_length_mm(self) -> float:
+        return self.detail_concave_mm + self.detail_convex_mm
 
     @property
     def concave_fraction(self) -> float:
@@ -76,13 +97,45 @@ def _uv_on_face(edge, face, param):
     return pnt2d.X(), pnt2d.Y()
 
 
-def compute_edge_convexity(shape: TopoDS_Shape, should_cancel=None) -> EdgeConvexityResult:
+class _Regions:
+    """Union-find over face indices."""
+
+    def __init__(self, n: int):
+        self.parent = list(range(n))
+
+    def find(self, i: int) -> int:
+        while self.parent[i] != i:
+            self.parent[i] = self.parent[self.parent[i]]
+            i = self.parent[i]
+        return i
+
+    def join(self, a: int, b: int) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.parent[rb] = ra
+
+
+def compute_edge_convexity(shape: TopoDS_Shape, should_cancel=None, face_map=None,
+                           skip_faces=None) -> EdgeConvexityResult:
     """Classifies every two-face edge as concave, convex or smooth and sums
-    their lengths."""
+    their lengths; and measures the detail (module notes). `skip_faces`,
+    indexed like `face_map` from 0 (TopExp.MapShapes order, as the face scan
+    numbers them), marks the faces of holes."""
     result = EdgeConvexityResult()
 
     edge_to_faces = TopTools_IndexedDataMapOfShapeListOfShape()
     TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, edge_to_faces)
+    if face_map is None:
+        face_map = TopTools_IndexedMapOfShape()
+        TopExp.MapShapes_s(shape, TopAbs_FACE, face_map)
+    n_faces = face_map.Extent()
+    skip = [False] * n_faces
+    if skip_faces is not None and len(skip_faces) == n_faces:
+        skip = [bool(s) for s in skip_faces]
+    regions = _Regions(n_faces)
+
+    def index(face) -> int:
+        return face_map.FindIndex(face) - 1           # -1: not in the map
 
     for i in range(1, edge_to_faces.Extent() + 1):
         if should_cancel is not None and (i % 512 == 0) and should_cancel():
@@ -106,6 +159,8 @@ def compute_edge_convexity(shape: TopoDS_Shape, should_cancel=None) -> EdgeConve
             if len(face_list) != 2:
                 continue
             f1, f2 = face_list
+            i1, i2 = index(f1), index(f2)
+            detail = i1 >= 0 and i2 >= 0 and not skip[i1] and not skip[i2]
 
             normals = []
             ok = True
@@ -129,6 +184,8 @@ def compute_edge_convexity(shape: TopoDS_Shape, should_cancel=None) -> EdgeConve
             result.total_length_mm += length
             if sin_angle < np.sin(SMOOTH_EDGE_ANGLE_RAD):
                 result.smooth_length_mm += length
+                if detail:
+                    regions.join(i1, i2)
                 continue
 
             # Tangent, oriented along f1's wire direction.
@@ -151,12 +208,17 @@ def compute_edge_convexity(shape: TopoDS_Shape, should_cancel=None) -> EdgeConve
             if float(np.dot(cross, tangent)) < 0:
                 result.concave_length_mm += length
                 result.concave_edge_count += 1
+                if detail:
+                    result.detail_concave_mm += length
             else:
                 result.convex_length_mm += length
                 result.convex_edge_count += 1
+                if detail:
+                    result.detail_convex_mm += length
         except Exception:  # noqa: BLE001 - one bad edge shouldn't lose the metric
             continue
 
+    result.detail_region_count = len({regions.find(i) for i in range(n_faces) if not skip[i]})
     return result
 
 

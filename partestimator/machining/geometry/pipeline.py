@@ -241,7 +241,11 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         )
 
     with stage("Edge convexity", "Classifying edges…"):
-        convexity = (edge_convexity.compute_edge_convexity(shape, should_cancel=should_cancel)
+        hole_mask = (access.hole_faces(scan.face_info, validated_holes)
+                     if scan.face_info is not None else None)
+        convexity = (edge_convexity.compute_edge_convexity(
+                         shape, should_cancel=should_cancel, face_map=face_map,
+                         skip_faces=hole_mask)
                      if opt["edge_convexity"] else None)
 
     result = {

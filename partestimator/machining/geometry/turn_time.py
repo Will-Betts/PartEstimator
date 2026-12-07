@@ -37,6 +37,7 @@ import math
 from . import cycle_time as ct
 from . import shop
 from . import stock as stock_mod
+from . import stock_faces
 
 MM_PER_IN = 25.4
 
@@ -202,6 +203,17 @@ def estimate_turning(features: dict, results: dict, table, material: str,
     # --- 4. finish turning --------------------------------------------------
     area_turned = (tg.turned_od_area_mm2 + tg.turned_id_area_mm2
                    + tg.turned_face_area_mm2) / MM_PER_IN ** 2
+    # A bar no bigger than the part leaves the OD there as it came: no
+    # finish pass over it (stock_faces.py). Roughing already skips it.
+    od_left = min(stock_faces.turned_od_left(r, tg.length_mm / MM_PER_IN, r_stock),
+                  tg.turned_od_area_mm2 / MM_PER_IN ** 2)
+    if od_left > 0:
+        area_turned = max(area_turned - od_left, 0.0)
+        est.stock_surface_in2 = od_left
+        est.stock_surface_note = (
+            f"{od_left:,.2f} in² of OD left as the bar's own surface (the "
+            f"⌀{bar.thickness_or_diameter_in:.3f}\" bar leaves no more than "
+            f"{stock_faces.STOCK_FACE_TOL_IN:.3f}\" on the diameter), not finish-turned")
     nose = p("turn_nose_radius_in", 1.0 / 32.0)
     practical = p("turn_ra_practical_factor", 1.5) or 1.5
     ra_theory_in = max(float(finish_uin), 1.0) / practical * 1e-6

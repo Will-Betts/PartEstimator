@@ -123,8 +123,11 @@ class TestOlderRecords(Temp):
     def test_what_counts_as_older(self):
         self.assertFalse(tuning.is_outdated(snapshot()))
         self.assertTrue(tuning.is_outdated(snapshot(current=False)))
-        legacy_but_complete = snapshot(current=False, area_planar_in2=4.0, access_checked=1)
+        legacy_but_complete = snapshot(current=False, area_planar_in2=4.0, access_checked=1,
+                                       detail_region_count=8, envelope_t_in=0.5)
         self.assertFalse(tuning.is_outdated(legacy_but_complete))
+        before_detail = {**snapshot(), "analysis": 3}
+        self.assertTrue(tuning.is_outdated(before_detail))
         self.assertTrue(tuning.is_outdated({**snapshot(), "analysis": 1}))
         self.assertFalse(tuning.is_outdated(None))
 
