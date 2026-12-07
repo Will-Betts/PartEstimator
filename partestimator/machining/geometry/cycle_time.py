@@ -122,6 +122,124 @@ FINISH_TIERS_UIN = (250.0, 125.0, 63.0, 32.0, 16.0)
 #: machine cycle, and never charged the rapid allowance.
 HAND_TERMS = ("Deburring", "Tab break-off")
 
+# --------------------------------------------------------- shop factors
+# Three things a shop knows about itself that the published cutting data
+# cannot: how it really cuts each material, what a tight tolerance costs it,
+# and the fixed minutes every part takes at the machine. All are neutral
+# (1.0, 1.0, 0) as shipped; shop tuning fits them to measured parts.
+
+#: Material families (data/materials.csv `family`) -> the shop-profile key
+#: of their machinability factor.
+MACHINABILITY_FAMILIES = ("Aluminum", "Steel", "Stainless", "Titanium",
+                          "Superalloy", "Copper", "Plastic")
+
+#: Tolerance tiers, tightest first: (at or below this many inches, key).
+#: Looser than the last tier is the reference, 1.0.
+TOLERANCE_TIERS = ((0.0005, "tolerance_factor_0005in"),
+                   (0.0010, "tolerance_factor_001in"),
+                   (0.0020, "tolerance_factor_002in"))
+
+#: Terms a tight tolerance slows: the passes that hold the size.
+TOLERANCE_TERMS = ("Spring pass", "Holes", "ID boring", "Finish turning",
+                   "Live-tool finishing")
+
+
+def _slug(text: str) -> str:
+    out, last = [], "_"
+    for ch in text.lower():
+        ch = ch if ch.isalnum() else "_"
+        if ch == "_" and last == "_":
+            continue
+        out.append(ch)
+        last = ch
+    return "".join(out).strip("_")
+
+
+def machinability_family_key(family: str) -> str:
+    return f"machinability_{_slug(family)}"
+
+
+def machinability_material_key(material: str) -> str:
+    """Per-material refinement of the family's factor, e.g.
+    machinability_material_stainless_17_4ph_h900. Not in the shipped
+    profile (1.0 when absent); shop tuning writes it when the library
+    has enough of that material."""
+    from partestimator.materials_db import canonical
+
+    return f"machinability_material_{_slug(canonical(material) or material)}"
+
+
+def material_family(material: str) -> str:
+    from partestimator.materials_db import get
+
+    rec = get(material) if material else None
+    return rec.family if rec is not None else ""
+
+
+def machinability_factor(profile, material: str) -> tuple[float, str]:
+    """(cutting-time multiplier, description) for this material: the
+    family's factor times the material's own. 1.0 when neither is set."""
+    if profile is None or not material:
+        return 1.0, ""
+    family = material_family(material)
+    fam = profile.get(machinability_family_key(family), 1.0) if family else 1.0
+    own = profile.get(machinability_material_key(material), 1.0)
+    fam = fam if fam > 0 else 1.0
+    own = own if own > 0 else 1.0
+    bits = []
+    if abs(fam - 1.0) > 1e-9:
+        bits.append(f"{family} x{fam:.2f}")
+    if abs(own - 1.0) > 1e-9:
+        bits.append(f"{material} x{own:.2f}")
+    return fam * own, ", ".join(bits)
+
+
+def tolerance_factor(profile, tolerance_in: float | None) -> tuple[float, str]:
+    """(finishing multiplier, tier key) for the tightest tolerance."""
+    if profile is None or tolerance_in is None or tolerance_in <= 0:
+        return 1.0, ""
+    for limit, key in TOLERANCE_TIERS:
+        if tolerance_in <= limit * (1.0 + 1e-6):
+            v = profile.get(key, 1.0)
+            return (v if v > 0 else 1.0), key
+    return 1.0, ""
+
+
+def is_tolerance_term(name: str) -> bool:
+    return name.startswith("Finishing") or name in TOLERANCE_TERMS
+
+
+def apply_shop_factors(est, profile, material: str, tolerance_in: float | None) -> None:
+    """Scale the cutting terms already in `est` by the shop's machinability
+    for the material, and the size-holding passes by the tolerance tier.
+    Hand work and indexing are not cutting, so are left alone. Called once,
+    before the totals are added up."""
+    mach, mach_note = machinability_factor(profile, material)
+    tol, tol_key = tolerance_factor(profile, tolerance_in)
+    est.machinability = mach
+    est.tolerance_factor = tol
+    if mach == 1.0 and tol == 1.0:
+        return
+    for t in est.terms:
+        if t.name in HAND_TERMS:
+            continue
+        f, notes = 1.0, []
+        if mach != 1.0:
+            f *= mach
+            notes.append(f"machinability {mach_note}")
+        if tol != 1.0 and is_tolerance_term(t.name):
+            f *= tol
+            notes.append(f"tolerance {tolerance_in:g} in x{tol:.2f}")
+        if f != 1.0:
+            t.minutes *= f
+            t.detail = (t.detail + "; " if t.detail else "") + "shop: " + ", ".join(notes)
+
+
+def part_overhead_minutes(profile) -> float:
+    """Fixed minutes per part at the machine beyond load/unload: in-process
+    inspection, marking, paperwork. 0 as shipped."""
+    return max(profile.get("part_overhead_min", 0.0), 0.0) if profile else 0.0
+
 
 def fixture_plan(results: dict | None):
     """The tabbed-fixturing plan in `results` (geometry/fixture.py), as a
@@ -214,6 +332,9 @@ class CycleEstimate:
     calibration: float = 1.0
     index_minutes: float = 0.0
     deburr_minutes: float = 0.0
+    part_overhead_minutes: float = 0.0
+    machinability: float = 1.0       # shop factor applied to the cutting terms
+    tolerance_factor: float = 1.0    # shop factor applied to the size-holding passes
     tool_count: int = 0
     rapid_fraction: float = RAPID_FRACTION
     warnings: list[str] = field(default_factory=list)
@@ -237,6 +358,15 @@ class CycleEstimate:
                 rows.append((t.name, f"{t.minutes:,.2f} min",
                              "hand work at the open door — outside the machine cycle"
                              + (f"; {t.detail}" if t.name != "Deburring" else "")))
+        if self.part_overhead_minutes > 0:
+            rows.append(("Per-part overhead", f"{self.part_overhead_minutes:,.2f} min",
+                         "inspection and handling per part (part_overhead_min)"))
+        if self.machinability != 1.0:
+            rows.append(("Shop machinability", f"x{self.machinability:,.2f}",
+                         "applied to the cutting terms above (shop tuning)"))
+        if self.tolerance_factor != 1.0:
+            rows.append(("Tolerance factor", f"x{self.tolerance_factor:,.2f}",
+                         "applied to finishing and holes above (shop tuning)"))
         if self.calibration != 1.0:
             rows.append(("Shop calibration", f"x{self.calibration:,.2f}",
                          "calibrate_overall (shop profile or shop tuning)"))
@@ -450,11 +580,14 @@ def estimate_cycle_time(features: dict, results: dict, table,
                          load_unload_min: float | None = None,
                          profile=None,
                          operations: int | None = None,
-                         tapped_override: int | None = None) -> CycleEstimate:
+                         tapped_override: int | None = None,
+                         tolerance_in: float | None = None) -> CycleEstimate:
     """Builds the term-by-term estimate.
 
     `features` is the derived feature vector, `results` the raw analysis
     dict, `table` a loaded RateTable, `profile` a loaded ShopProfile.
+    `tolerance_in` (the tightest tolerance) picks the shop's tolerance
+    factor; None or 0 is the reference tier.
     """
     if removal_type == "lathe":
         # Turning is priced by its own model -- see geometry/turn_time.py.
@@ -463,7 +596,7 @@ def estimate_cycle_time(features: dict, results: dict, table,
         return turn_time.estimate_turning(
             features, results, table, material, finish_uin, profile,
             operations=operations, tapped_override=tapped_override,
-            load_unload_min=load_unload_min)
+            load_unload_min=load_unload_min, tolerance_in=tolerance_in)
 
     est = CycleEstimate(material=material, removal_type=removal_type,
                         finish_uin=float(finish_uin))
@@ -853,6 +986,8 @@ def estimate_cycle_time(features: dict, results: dict, table,
                 detail=f"{fx.tab_count} tabs at {tab_s:.0f} s each to break out and "
                        f"file flush"))
 
+    apply_shop_factors(est, profile, material, tolerance_in)
+
     # --- non-cutting ----------------------------------------------------
     # Deburring is hand work at the open door. It belongs in door-to-door
     # but NOT in the machine cycle, and it must not attract the rapid
@@ -945,9 +1080,11 @@ def estimate_cycle_time(features: dict, results: dict, table,
             f"{operations} operations charged: tool changes and load/unload "
             f"repeat per setup ({extra_cycles} extra).")
 
+    est.part_overhead_minutes = part_overhead_minutes(profile)
     est.door_to_door_minutes = (est.machine_cycle_minutes
                                  + est.load_unload_minutes
-                                 + est.deburr_minutes)
+                                 + est.deburr_minutes
+                                 + est.part_overhead_minutes)
 
     overall = p("calibrate_overall", 1.0) or 1.0
     if overall != 1.0:

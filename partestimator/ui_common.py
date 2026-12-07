@@ -5,13 +5,15 @@
                       extrusion profiles)
   material_picker()   a NestedPicker filled from the material library
   guard_wheel()       stop the mouse wheel changing inputs as you scroll past
+  make_copyable()     a table whose selected cells copy out as a spreadsheet
+                      range (Ctrl+C, or right-click > Copy)
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QStringListModel, Qt, QTimer, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMenu,
     QSlider,
+    QTableWidget,
     QWidget,
 )
 from shiboken6 import isValid
@@ -320,6 +323,110 @@ def guard_wheel(root: QWidget) -> int:
             w.setFocusPolicy(Qt.StrongFocus)
             n += 1
     return n
+
+
+# ---------------------------------------------------------------------------
+# copying table cells out to a spreadsheet
+# ---------------------------------------------------------------------------
+
+def cell_text(table: QTableWidget, row: int, col: int) -> str:
+    """What a cell shows: a dropdown's text, a tick as yes/no, else the item's
+    text."""
+    w = table.cellWidget(row, col)
+    if w is not None:
+        if isinstance(w, QComboBox):
+            return w.currentText()
+        text = getattr(w, "text", None)
+        return text() if callable(text) else ""
+    item = table.item(row, col)
+    if item is None:
+        return ""
+    text = item.text()
+    if not text and item.flags() & Qt.ItemIsUserCheckable:
+        return "yes" if item.checkState() == Qt.Checked else "no"
+    return text.strip()
+
+
+def selection_tsv(table: QTableWidget, headers: bool = False) -> str:
+    """The selected cells as tab-separated rows, the way a spreadsheet pastes
+    them: the rectangle round the selection, unselected cells left blank,
+    hidden rows and columns left out."""
+    indexes = table.selectedIndexes()
+    if not indexes:
+        return ""
+    picked = {(i.row(), i.column()) for i in indexes}
+    rows = sorted({r for r, _c in picked if not table.isRowHidden(r)})
+    cols = sorted({c for _r, c in picked if not table.isColumnHidden(c)})
+    if not rows or not cols:
+        return ""
+    rows = [r for r in range(rows[0], rows[-1] + 1) if not table.isRowHidden(r)]
+    cols = [c for c in range(cols[0], cols[-1] + 1) if not table.isColumnHidden(c)]
+    lines = []
+    if headers:
+        lines.append("\t".join(
+            (table.horizontalHeaderItem(c).text() if table.horizontalHeaderItem(c) else "")
+            for c in cols))
+    for r in rows:
+        lines.append("\t".join(
+            _clean(cell_text(table, r, c)) if (r, c) in picked else "" for c in cols))
+    return "\n".join(lines)
+
+
+def _clean(text: str) -> str:
+    # A tab or newline inside a cell would split it in the spreadsheet.
+    return " ".join(text.split())
+
+
+class _TableCopy(QObject):
+    """Ctrl+C on a table copies the whole selection, not just the current
+    cell (and wins over a table that starts editing on any key)."""
+
+    def __init__(self, table: QTableWidget):
+        super().__init__(table)
+        self.table = table
+
+    def eventFilter(self, obj, event):  # noqa: N802 -- Qt override
+        kind = event.type()
+        if kind in (QEvent.ShortcutOverride, QEvent.KeyPress) and \
+                event.matches(QKeySequence.Copy):
+            if kind == QEvent.KeyPress:
+                copy_selection(self.table)
+            event.accept()
+            return True
+        return False
+
+
+def copy_selection(table: QTableWidget, headers: bool = False) -> str:
+    text = selection_tsv(table, headers)
+    if text:
+        QApplication.clipboard().setText(text)
+    return text
+
+
+def make_copyable(table: QTableWidget) -> QTableWidget:
+    """Let any block of cells be selected (click-drag, Shift and Ctrl
+    clicks, a column header for a whole column) and copied out with Ctrl+C or
+    right-click > Copy, pasting into Excel as the same block."""
+    from PySide6.QtWidgets import QAbstractItemView
+
+    table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+    table.setSelectionBehavior(QAbstractItemView.SelectItems)
+    table.installEventFilter(_TableCopy(table))
+    table.setContextMenuPolicy(Qt.CustomContextMenu)
+
+    def menu(pos):
+        m = QMenu(table)
+        has = bool(table.selectedIndexes())
+        a = m.addAction("Copy", lambda: copy_selection(table))
+        a.setShortcut(QKeySequence.Copy)
+        a.setEnabled(has)
+        m.addAction("Copy with headers", lambda: copy_selection(table, True)).setEnabled(has)
+        m.addSeparator()
+        m.addAction("Select all", table.selectAll)
+        m.exec(table.viewport().mapToGlobal(pos))
+
+    table.customContextMenuRequested.connect(menu)
+    return table
 
 
 # ---------------------------------------------------------------------------

@@ -200,7 +200,9 @@ class TestTuningLibrary(unittest.TestCase):
         e.source_file = str(self.tmp / "gone.step")
         w.library.save()
         w.reload()
-        self.assertEqual(w.parts.item(0, 11).text(), "ready")
+        from partestimator.machining.ui import tuning_window as tw
+
+        self.assertEqual(w.parts.item(0, tw.C_STATUS).text(), "ready")
         with mock.patch("partestimator.machining.ui.tuning_window.QMessageBox.information") as info:
             w.parts.selectRow(0)
             w.open_selected()
@@ -228,6 +230,166 @@ class TestTuningLibrary(unittest.TestCase):
                          [("block", "Aluminum 6061-T6", 2)])
         self.assertTrue(lib.has_snapshot(lib.entries[0]))
         self.assertEqual(list(folder.rglob("*.step")), [])
+
+
+try:
+    from PySide6.QtWidgets import QApplication as _QApp  # noqa: F401
+
+    HAVE_QT = True
+except Exception:  # noqa: BLE001
+    HAVE_QT = False
+
+
+@unittest.skipUnless(HAVE_QT, "needs Qt")
+class TestDeepTuneWindow(unittest.TestCase):
+    """The deep tune, tolerance column and grouped settings, on a library
+    of hand-built captured parts (no CAD kernel needed)."""
+
+    def setUp(self):
+        from partestimator.machining import tuning
+        from partestimator.machining.geometry import rates
+        from PySide6.QtWidgets import QApplication as App
+
+        from tests.timing.support import prismatic_features
+
+        self.app = App.instance() or App([])
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.tuning = tuning
+        lib = tuning.Library(self.tmp / "lib")
+        for i in range(10):
+            mat = "Stainless 304" if i % 3 == 0 else "Aluminum 6061-T6"
+            lib.add(tuning.Entry(part=f"p{i}", id=f"id{i}", material=mat,
+                                 stock_size=f"{1 + i * 0.25} x 4 x 6",
+                                 measured_min=(30.0 if mat.startswith("Stainless") else 10.0)
+                                 + 2 * i),
+                    {"format": tuning.CAPTURE_FORMAT,
+                     "features": prismatic_features(volume_in3=3.0 + i), "holes": [],
+                     "turning": None})
+        lib.save()
+        from partestimator.machining.ui.tuning_window import TuningWindow
+
+        self.w = TuningWindow(rates.load_rates(), folder=self.tmp / "lib")
+        self.addCleanup(self.w.close)
+
+    def spin(self, busy, timeout=600):
+        t0 = time.time()
+        while busy():
+            self.app.processEvents()
+            time.sleep(0.02)
+            self.assertLess(time.time() - t0, timeout, "never finished")
+        self.app.processEvents()
+
+    def test_tolerance_is_edited_in_the_table(self):
+        from partestimator.machining.ui import tuning_window as tw
+
+        self.w.parts.item(1, tw.C_TOL).setText("0.001")
+        self.assertEqual(self.w.library.entries[1].tolerance_in, 0.001)
+        again = self.tuning.Library.load(self.tmp / "lib")
+        self.assertEqual(again.entries[1].tolerance_in, 0.001)
+        self.w.parts.item(1, tw.C_TOL).setText("")
+        self.assertIsNone(self.w.library.entries[1].tolerance_in)
+
+    def test_settings_are_grouped_and_ticks_kept(self):
+        rows = self.w._knob_rows
+        self.assertIn("Material", rows)
+        self.assertIn("Tolerance", rows)
+        labels = [k.label for k in rows if not isinstance(k, str)]
+        self.assertIn("Machinability, Stainless ×", labels)
+        self.assertIn("Machinability, Aluminum 6061-T6 ×", labels)
+        self.assertEqual(sorted(self.w.selected_keys()),
+                         sorted(k.key for k in self.tuning.KNOBS if k.default))
+        r = next(i for i, k in enumerate(rows)
+                 if not isinstance(k, str) and k.key == "machinability_stainless")
+        from PySide6.QtCore import Qt
+
+        self.w.knobs.item(r, 0).setCheckState(Qt.Checked)
+        self.w._fill_knobs()
+        self.assertIn("machinability_stainless", self.w.selected_keys())
+
+    def test_a_block_of_cells_copies_as_a_spreadsheet_range(self):
+        from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtWidgets import QApplication as App
+
+        from partestimator.machining.ui import tuning_window as tw
+
+        t = self.w.parts
+        model = t.model()
+        block = QItemSelection(model.index(0, tw.C_PART), model.index(2, tw.C_MEASURED))
+        t.selectionModel().select(block, QItemSelectionModel.ClearAndSelect)
+        App.sendEvent(t, QKeyEvent(QEvent.KeyPress, Qt.Key_C, Qt.ControlModifier))
+        rows = [r.split("\t") for r in App.clipboard().text().split("\n")]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows[0]), tw.C_MEASURED - tw.C_PART + 1)
+        self.assertEqual(rows[1][0], "p1")
+        self.assertEqual(rows[0][tw.C_MAT - tw.C_PART], "Stainless 304")   # a dropdown
+        self.assertEqual(rows[2][-1], "14")
+        # Just the estimates, with the header, from the right-click menu's action.
+        est = QItemSelection(model.index(0, tw.C_EST), model.index(9, tw.C_EST))
+        t.selectionModel().select(est, QItemSelectionModel.ClearAndSelect)
+        from partestimator.ui_common import copy_selection
+
+        text = copy_selection(t, headers=True)
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "Estimate min")
+        self.assertEqual(len(lines), 11)
+        self.assertTrue(all(float(x.replace(",", "")) > 0 for x in lines[1:]))
+        # The fit's tables copy too.
+        self.assertEqual(self.w.knobs.contextMenuPolicy(), Qt.CustomContextMenu)
+        self.assertEqual(self.w.fit_parts.contextMenuPolicy(), Qt.CustomContextMenu)
+
+    def test_import_and_an_older_capture(self):
+        from partestimator.machining.ui import tuning_window as tw
+
+        other = self.tuning.Library(self.tmp / "other")
+        snap = {"format": 1, "features": {"volume_in3": 2.0}, "holes": [], "turning": None}
+        other.add(self.tuning.Entry(part="old-part", id="old1", material="Aluminum 6061-T6",
+                                    stock_size="1 x 4 x 6", measured_min=12.0), snap)
+        other.save()
+        self.w.import_from(self.tmp / "other")
+        self.assertIn("Imported 1 part", self.w.lbl_busy.text())
+        r = next(i for i, e in enumerate(self.w.library.entries) if e.part == "old-part")
+        self.assertIn("older version", self.w.parts.item(r, tw.C_STATUS).text())
+        self.assertIn("captured by an older version", self.w.lbl_parts.text())
+        # Refresh with nothing selected takes the older ones; this one has no file.
+        self.w.parts.clearSelection()
+        self.w.refresh_selected()
+        self.spin(self.w.is_busy)
+        self.assertIn("no longer there", self.w.lbl_busy.text())
+
+    def test_an_empty_library_offers_one_found_elsewhere(self):
+        from unittest import mock
+
+        from partestimator.machining.ui.tuning_window import TuningWindow
+        from partestimator.machining.geometry import rates
+
+        with mock.patch.object(self.tuning, "other_libraries",
+                               return_value=[self.tmp / "lib"]):
+            w = TuningWindow(rates.load_rates(), folder=self.tmp / "empty")
+            self.addCleanup(w.close)
+            self.assertFalse(w.lbl_found.isHidden())
+            self.assertIn("Import it", w.lbl_found.text())
+            w.lbl_found.linkActivated.emit(str(self.tmp / "lib"))
+        self.assertEqual(len(w.library.entries), 10)
+        self.assertTrue(w.lbl_found.isHidden())
+
+    def test_deep_tune_runs_shows_findings_and_saves(self):
+        self.w.run_deep()
+        self.assertFalse(self.w.btn_fit.isEnabled())
+        self.spin(self.w.is_busy)
+        fit = self.w._fit
+        self.assertIsNotNone(fit, self.w.lbl_busy.text())
+        self.assertIsNotNone(fit.deep)
+        self.assertNotAlmostEqual(fit.values()["machinability_stainless"], 1.0, places=2)
+        self.assertFalse(self.w.findings.isHidden())
+        self.assertIn("relative std dev", self.w.findings.toPlainText())
+        self.assertIn("On parts it did not see", self.w.lbl_summary.text())
+        self.assertTrue(all(self.w.fit_parts.item(r, 5).text()
+                            for r in range(self.w.fit_parts.rowCount())))
+        self.w.save_fit()
+        _prof, state = self.tuning.load_tuned_profile(self.tmp / "lib")
+        self.assertIn("machinability_stainless", state.fitted)
 
 
 if __name__ == "__main__":

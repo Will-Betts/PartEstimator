@@ -184,6 +184,13 @@ reopening. The body chosen is written to a STEP file of its own (kept in
 `%LOCALAPPDATA%\PartEstimator\bodies`), so everything else (the flat
 pattern, the machining analysis and Export as STEP) works on that body alone.
 A mesh's separate pieces are its bodies.
+
+The list sits beside a **3D view of every body where the file places it**, so
+the part can be told from the bolts and fixtures round it by eye, not only by
+size. The chosen body is solid blue and the rest are faint glass. *All bodies*
+shows each in its own colour, matching the swatch beside its name. Drag to turn,
+wheel to zoom, and click a body to choose it. The view uses a light mesh made
+while the file is read, so nothing is analysed until you press OK.
 Classification runs in a background process and usually takes well under a
 second. The banner states the reason in plain words, for example *"Thickness is
 not uniform: 28% of the surface is thinner than the main 0.500" wall"*.
@@ -626,8 +633,9 @@ operations, tapped holes and the stock. They are applied to the captured
 geometry on every estimate, and give the same number the Machining tab
 shows.
 
-**Where it lives.** In the tool's own folder, in `tuning\`. It is in
-`.gitignore`, so your shop's data never goes into the repository:
+**Where it lives.** In the tool's own folder, in `tuning\` (the tool writes
+nothing outside its folder). It is in `.gitignore`, so your shop's data never
+goes into the repository:
 
 ```text
 tuning\
@@ -638,10 +646,40 @@ tuning\
     README.txt         what every column means
 ```
 
-When you update the tool, keep or copy the `tuning` folder across. If you
-download a new ZIP into a new folder, copy `tuning` into it. A new shop starts
-without one and builds its own. To share one library between the people in a
-shop, set the environment variable `PE_TUNING_DIR` to a shared folder.
+**Moving to a new version.** Unzip the new version beside the old one (for
+example, both in the same Downloads or Tools folder) and open Shop tuning.
+While its library is empty, the Parts tab finds the older copy's library and
+offers it: click **Import it**. A library kept anywhere else comes in with
+**Import library…** (pick its `tuning` folder), or
+`.\pe.ps1 tune --import <folder>`.
+- Each part comes with its inputs, measured time and captured geometry.
+- A part you already have (the same STEP file) is kept as yours is, so
+  importing again, or a colleague's library, merges.
+- The tuning comes too when yours has none, so estimates carry on where they
+  were. Otherwise only its hand-set rows come across: fitted values belong to
+  the library they were fitted on, so fit again after merging.
+
+**Parts captured by an older version.** A part's captured geometry is what
+the analysis read when it was added. When the analysis learns something new
+(tool access, the planar and curved split), older records still estimate,
+but not the way a part added today would.
+- The Parts tab marks them "captured by an older version".
+- **Refresh geometry** (or `.\pe.ps1 tune --refresh`) captures them again
+  from their STEP files with today's analysis. It keeps everything you
+  entered: material, stock, operations and measured time.
+- With rows selected, it refreshes just those.
+- A part whose STEP file has gone or changed is left as it was, and the
+  window says which.
+
+To share one library between the people in a shop, set the environment
+variable `PE_TUNING_DIR` to a shared folder.
+
+**Copying out.** Every table in Shop tuning copies like a spreadsheet:
+- drag across cells, Shift-click or Ctrl-click to select them;
+- press Ctrl+C, or right-click for **Copy**, **Copy with headers** or
+  **Select all**;
+- the block pastes into Excel as the same block of cells. For example, the
+  Estimate column, or part names, measured times and estimates side by side.
 
 **Building the library (about 50 parts is a good target).** There are three
 ways, and you can mix them:
@@ -720,6 +758,59 @@ How the fit works:
   to move it. A setting your parts say nothing about (lathe settings with no
   lathe parts) stays put.
 
+**Deep tune.** With 30-odd parts, ticking more settings in Fit does not simply
+help: each one fitted freely is another way to chase the noise in a few parts,
+and the next part's estimate gets worse even as the fitted parts look better.
+**Deep tune** settles this by how well the result estimates parts it has not
+seen:
+
+1. It fits every setting your parts can inform, meaning settings that move at
+   least 3 parts' estimates by 5% or more. Beyond the standard ones, these
+   include:
+   - machinability per material family, and per material once it has 3 parts;
+   - tolerance factors;
+   - pocket against open roughing;
+   - per-hole positioning, per tapped hole and per-part overhead;
+   - load/unload by weight, rapids, spring pass, the finish tiers and more.
+2. It chooses how firmly to hold them to their shipped values (the width of
+   the prior) by leave-one-out cross-validation on a linearised estimate.
+   The cross-validation is exact on that model and cheap, so every width can
+   be tried. The overall multiplier is left free, as a regression leaves its
+   intercept unshrunk.
+3. It repeats the whole search 35 times, each time with one part left out,
+   and estimates that part with the result. The standard settings get the
+   same check, and the window shows both figures side by side. If the deep
+   tune did not beat the standard settings, it says to use Fit.
+4. It reports what is still off:
+   - **records to check**: parts far outside the rest even against similar
+     parts, with where their estimate's minutes go and what to look at;
+   - **patterns**: errors that follow material, tolerance, operations,
+     finish, size, hole count and so on, with the setting that would absorb
+     each one, or a note that nothing models it yet.
+
+It takes a few minutes for 35 parts. On a synthetic shop with known settings,
+noise and bad records (35 parts fitted, 300 held back), it cut the log std dev
+on held-back parts from 0.33 (standard Fit) to 0.25:
+- fitting exactly the true settings gave 0.23;
+- the noise floor was 0.20;
+- where the standard settings already described the shop, it matched them.
+
+**Material and tolerance.** `machinability_<family>` in `shop_profile.csv`
+multiplies every cutting term (roughing, finishing, holes, tapping; milled and
+turned) for that family. Handling, tool changes and hand work are not scaled.
+It is 1.0 as shipped, and the deep tune fits it. `tolerance_factor_002in`,
+`_001in` and `_0005in` multiply finishing, the spring pass and holes for parts
+whose tightest tolerance is that tight or tighter. They need the tolerance
+filled in: the **Tol. in** column in the Parts tab, and **Tightest
+tolerance** in the Machining tab. `part_overhead_min` adds fixed minutes per
+part (inspection, marking) once, whatever the operation count.
+
+**Reading the std dev.** The std dev of estimate/measured shrinks when the
+estimate runs low. An estimate 40% low has its std dev cut by 40% along with
+it, so it can look tighter than a tuned one. The window therefore also gives
+it **relative** to the average (std dev ÷ average estimate/measured).
+Compare that figure, or the error on unseen parts, between fits.
+
 **From the command line:**
 
 ```powershell
@@ -727,6 +818,7 @@ How the fit works:
 # ...fill in measured_min in tuning\parts.csv...
 .\pe.ps1 tune            # fit and report (nothing saved)
 .\pe.ps1 tune --save     # the same, and use the result
+.\pe.ps1 tune --deep --save   # the deep tune, and use the result
 ```
 
 `shop_tuning.csv` also takes your own rows for any `shop_profile.csv` key,

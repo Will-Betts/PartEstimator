@@ -219,30 +219,64 @@ class BodyDialog(QDialog):
     the whole file."""
 
     def __init__(self, file_name: str, bodies: list[dict], parent=None):
-        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem, QSplitter
+
+        from . import body_preview as bp
 
         super().__init__(parent)
         self.setWindowTitle("Choose a body")
-        self.resize(520, 360)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"<b>{file_name}</b> holds {len(bodies)} bodies. Which one should "
-                             f"be estimated? A single part is classified (sheet metal or "
-                             f"machined) and analysed on its own."))
+        text = QLabel(f"<b>{file_name}</b> holds {len(bodies)} bodies. Which one should "
+                      f"be estimated? A single part is classified (sheet metal or "
+                      f"machined) and analysed on its own.")
+        text.setWordWrap(True)
+        lay.addWidget(text)
         self.list = QListWidget()
         self.list.addItem(QListWidgetItem(f"All {len(bodies)} bodies (the whole file)"))
-        for b in bodies:
+        for i, b in enumerate(bodies):
             ext = " x ".join(f"{e / 25.4:.3f}" for e in b["extents_mm"])
-            self.list.addItem(QListWidgetItem(
-                f"{b['name']}  --  {ext} in, {b['volume_mm3'] / 25.4 ** 3:.3f} in³"))
+            item = QListWidgetItem(
+                f"{b['name']}  --  {ext} in, {b['volume_mm3'] / 25.4 ** 3:.3f} in³")
+            self.list.addItem(item)
+
+        # Every body in 3D, where the file puts it: the chosen one solid,
+        # the rest as glass. Without the meshes (or a 3D view), the list alone.
+        self.preview = None
+        if bp.has_preview(bodies):
+            try:
+                self.preview = bp.BodyPreview(bodies, self)
+            except Exception:  # noqa: BLE001 -- no 3D: the list still works
+                self.preview = None
+        if self.preview is not None:
+            for i in range(len(bodies)):
+                self.list.item(i + 1).setIcon(bp.swatch(bp.body_colour(i)))
+            self.preview.bodyClicked.connect(lambda i: self.list.setCurrentRow(i + 1))
+            self.list.currentRowChanged.connect(
+                lambda row: self.preview.set_selected(None if row <= 0 else row - 1))
+            split = QSplitter(Qt.Horizontal)
+            split.addWidget(self.list)
+            split.addWidget(self.preview)
+            split.setStretchFactor(0, 2)
+            split.setStretchFactor(1, 3)
+            split.setSizes([380, 620])
+            lay.addWidget(split, 1)
+            self.resize(1060, 620)
+        else:
+            lay.addWidget(self.list, 1)
+            self.resize(520, 360)
         # The biggest body is the likeliest part.
         biggest = max(range(len(bodies)), key=lambda i: bodies[i]["volume_mm3"]) if bodies else -1
         self.list.setCurrentRow(biggest + 1)
         self.list.itemDoubleClicked.connect(lambda _item: self.accept())
-        lay.addWidget(self.list, 1)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
+
+    def done(self, result: int) -> None:  # noqa: D401 -- Qt override
+        if self.preview is not None:
+            self.preview.close_view()
+        super().done(result)
 
     def chosen(self) -> int | None:
         """The body index chosen, or None for the whole file."""
@@ -254,9 +288,13 @@ class BodyDialog(QDialog):
         """Ask. None when cancelled, else (index,) -- index None for the
         whole file (in a tuple, so it is not mistaken for cancelling)."""
         dlg = cls(file_name, bodies, parent)
-        if dlg.exec() != QDialog.Accepted:
-            return None
-        return (dlg.chosen(),)
+        try:
+            if dlg.exec() != QDialog.Accepted:
+                return None
+            return (dlg.chosen(),)
+        finally:
+            if dlg.preview is not None:
+                dlg.preview.close_view()
 
 
 class UnifiedWindow(QMainWindow):

@@ -377,13 +377,19 @@ class TestTuningWindow(Base):
         from partestimator.machining.ui import tuning_window as tw
 
         w = self.window()
-        for r in range(w.knobs.rowCount()):
-            w.knobs.item(r, 0).setCheckState(Qt.Unchecked)
+
+        def row(key):
+            return next(r for r, k in enumerate(w._knob_rows)
+                        if not isinstance(k, str) and k.key == key)
+
+        for r, k in enumerate(w._knob_rows):
+            if not isinstance(k, str):
+                w.knobs.item(r, 0).setCheckState(Qt.Unchecked)
         w.run_fit()
         self.assertIn("Tick at least one", w.lbl_summary.text())
-        for r, k in enumerate(self.t.KNOBS):
+        for k in self.t.KNOBS:
             if k.default:
-                w.knobs.item(r, 0).setCheckState(Qt.Checked)
+                w.knobs.item(row(k.key), 0).setCheckState(Qt.Checked)
         w.run_fit()
         self.spin(w)
         self.assertIsNotNone(w._fit)
@@ -402,15 +408,14 @@ class TestTuningWindow(Base):
         self.assertIn("no part is ready", w.lbl_busy.text())
         # A knob the profile switched off, and one set by hand.
         key_off = self.t.KNOBS[0].key
-        with mock.patch.object(self.t, "fit_baseline",
-                               return_value=SimpleNamespace(get=lambda k, d=0.0: 0.0
-                                                            if k == key_off else 1.0)):
+        off = self.t._profile_with(self.t.fit_baseline(w.library.folder), {key_off: 0.0})
+        with mock.patch.object(self.t, "fit_baseline", return_value=off):
             w._fill_knobs()
-        self.assertIn("off in the shop profile", w.knobs.item(0, 5).text())
+        self.assertIn("off in the shop profile", w.knobs.item(row(key_off), 5).text())
         w.state.manual = {self.t.KNOBS[1].key}
         w._fit = None
         w._fill_knobs()
-        self.assertIn("set by hand", w.knobs.item(1, 5).text())
+        self.assertIn("set by hand", w.knobs.item(row(self.t.KNOBS[1].key), 5).text())
         self.assertTrue(tw._err_colour(1.0))
 
     def test_cancel_and_close(self):

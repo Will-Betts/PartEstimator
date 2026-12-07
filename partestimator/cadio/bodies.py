@@ -20,7 +20,7 @@ import hashlib
 import os
 import re
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -34,9 +34,13 @@ class Body:
     name: str
     volume_mm3: float
     extents_mm: tuple          # sorted, largest first
+    # (points mm, triangles): a light mesh for the preview (list_bodies(preview=True))
+    preview: tuple | None = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        d.pop("preview", None)
+        return d
 
 
 # ---------------------------------------------------------------------------
@@ -218,25 +222,130 @@ def write_stl(path: Path, points, triangles) -> None:
 # the two calls
 # ---------------------------------------------------------------------------
 
-def list_bodies(path, units: str | None = None) -> list[Body]:
-    """The bodies in `path`, in a fixed order (the same order
-    extract_body's index refers to)."""
-    path = Path(path)
+# ---------------------------------------------------------------------------
+# previews: a light mesh of every body, where the file places it
+# ---------------------------------------------------------------------------
+
+#: Triangles across all the bodies of one preview: enough to tell a bracket
+#: from a bolt, light enough to send from the worker and turn smoothly.
+PREVIEW_TRIANGLES = 60_000
+MIN_BODY_TRIANGLES = 200
+
+
+def simplify(points, triangles, budget: int):
+    """At most about `budget` triangles, by merging vertices that share a
+    grid cell (coarser grids until it fits). The shape stays recognisable;
+    it is only for looking at."""
+    p = np.asarray(points, dtype=float)
+    t = np.asarray(triangles, dtype=np.int64)
+    if len(t) <= budget or not len(p):
+        return p.astype(np.float32), t.astype(np.int32)
+    lo = p.min(axis=0)
+    span = max(float(np.ptp(p, axis=0).max()), 1e-9)
+    best = None
+    for g in (512, 256, 160, 128, 96, 64, 48, 32, 24, 16, 12, 8):
+        q = np.floor((p - lo) / span * (g - 1) + 0.5).astype(np.int64)
+        key = (q[:, 0] * g + q[:, 1]) * g + q[:, 2]
+        _u, first, inv = np.unique(key, return_index=True, return_inverse=True)
+        tt = inv.reshape(-1)[t]
+        keep = (tt[:, 0] != tt[:, 1]) & (tt[:, 1] != tt[:, 2]) & (tt[:, 0] != tt[:, 2])
+        tt = tt[keep]
+        _s, once = np.unique(np.sort(tt, axis=1), axis=0, return_index=True)
+        tt = tt[np.sort(once)]
+        sums = np.zeros((len(first), 3))
+        np.add.at(sums, inv.reshape(-1), p)
+        counts = np.bincount(inv.reshape(-1), minlength=len(first))[:, None]
+        best = (sums / np.maximum(counts, 1), tt)
+        if len(tt) <= budget:
+            break
+    pts, tt = best
+    used = np.unique(tt)
+    remap = np.full(len(pts), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    return pts[used].astype(np.float32), remap[tt].astype(np.int32)
+
+
+def _budgets(counts) -> list[int]:
+    total = max(sum(counts), 1)
+    return [max(MIN_BODY_TRIANGLES, int(PREVIEW_TRIANGLES * c / total)) for c in counts]
+
+
+def _solid_mesh(solid, deflection_mm: float):
+    from partestimator.machining.geometry.mesh_utils import extract_mesh, tessellate
+
+    tessellate(solid, deflection_mm, 0.5)
+    return extract_mesh(solid)
+
+
+def _exact_previews(solids) -> list:
+    """(points mm, triangles) of each solid, coarse: one deflection for the
+    whole file (so a bolt is not meshed as finely as the part it holds), but
+    never coarser than a twentieth of the body itself."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    boxes = []
+    for s in solids:
+        b = Bnd_Box()
+        BRepBndLib.Add_s(s, b, True)
+        boxes.append(b.Get())
+    arr = np.array(boxes, dtype=float).reshape(-1, 6)
+    whole = float(np.linalg.norm(arr[:, 3:].max(axis=0) - arr[:, :3].min(axis=0)))
     out = []
-    if kind_of(path) == MESH:
-        for i, (name, p, t) in enumerate(_mesh_pieces(path, units)):
-            ext = tuple(sorted(np.ptp(p, axis=0).tolist(), reverse=True))
-            out.append(Body(i, name, _mesh_volume(p, t), ext))
-        return out
-    for i, (name, solid) in enumerate(_exact_solids(path)):
-        vol, ext = _measure(solid)
-        out.append(Body(i, name, vol, ext))
+    for s, b in zip(solids, arr):
+        own = float(np.linalg.norm(b[3:] - b[:3]))
+        defl = max(min(0.003 * whole, 0.05 * own), 1e-3)
+        try:
+            out.append(_solid_mesh(s, defl))
+        except Exception:  # noqa: BLE001 -- a body that will not mesh is shown without
+            out.append((np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64)))
     return out
 
 
-def list_bodies_to_dicts(path, units: str | None = None) -> list[dict]:
-    """list_bodies, picklable (for a worker process)."""
-    return [b.to_dict() for b in list_bodies(path, units)]
+def _attach_previews(found: list[Body], meshes) -> None:
+    for b, (p, t), budget in zip(found, meshes, _budgets([len(m[1]) for m in meshes])):
+        b.preview = simplify(p, t, budget)
+
+
+# ---------------------------------------------------------------------------
+# the two calls
+# ---------------------------------------------------------------------------
+
+def list_bodies(path, units: str | None = None, preview: bool = False) -> list[Body]:
+    """The bodies in `path`, in a fixed order (the same order
+    extract_body's index refers to). With `preview`, and more than one body,
+    each carries `preview`: a light mesh (points mm, triangles) placed
+    where the file puts it, to show them together and pick one."""
+    path = Path(path)
+    out = []
+    if kind_of(path) == MESH:
+        pieces = _mesh_pieces(path, units)
+        for i, (name, p, t) in enumerate(pieces):
+            ext = tuple(sorted(np.ptp(p, axis=0).tolist(), reverse=True))
+            out.append(Body(i, name, _mesh_volume(p, t), ext))
+        if preview and len(out) > 1:
+            _attach_previews(out, [(p, t) for _n, p, t in pieces])
+        return out
+    solids = _exact_solids(path)
+    for i, (name, solid) in enumerate(solids):
+        vol, ext = _measure(solid)
+        out.append(Body(i, name, vol, ext))
+    if preview and len(out) > 1:
+        _attach_previews(out, _exact_previews([s for _n, s in solids]))
+    return out
+
+
+def list_bodies_to_dicts(path, units: str | None = None, preview: bool = True) -> list[dict]:
+    """list_bodies, picklable (for a worker process). Each body's preview
+    mesh, when there is one, is under "preview_points" (float32, mm) and
+    "preview_triangles" (int32)."""
+    out = []
+    for b in list_bodies(path, units, preview=preview):
+        d = b.to_dict()
+        if b.preview is not None:
+            d["preview_points"], d["preview_triangles"] = b.preview
+        out.append(d)
+    return out
 
 
 def bodies_dir() -> Path:
