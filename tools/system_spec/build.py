@@ -306,7 +306,10 @@ def build_html(L: Live) -> str:
         "preselected. The chosen body is written to a STEP file of its own (in its assembly "
         "position) and that file is classified and analysed, so every later stage sees only "
         "that body. A selector beside the file name switches body without reopening. A "
-        "mesh's separate pieces are its bodies.</p>")
+        "mesh's separate pieces are its bodies. Beside the list, a 3D view shows every body "
+        "where the file places it (a light mesh made while the file is read: one deflection "
+        "for the whole file, vertex-clustered to about 60,000 triangles in all), the chosen "
+        "body solid and the rest as glass; clicking a body chooses it.</p>")
     add("<p><b>Meshes.</b> The triangles are welded and the mass properties computed exactly "
         "from them (signed tetrahedra). The surface is then split at sharp edges (over 40°) "
         "into regions, and each region is fitted as a plane, cylinder, cone or surface of "
@@ -592,6 +595,16 @@ def build_html(L: Live) -> str:
         "floors and slow on curves, or the reverse. <tt>calibrate_holes</tt> scales "
         "drilling and tapping, and <tt>calibrate_overall</tt> is applied last, to "
         "door-to-door. They ship at 1.00 and are set by the shop tuning fit (section 10).</p>")
+    add("<p>Three shop factors follow the published data where it cannot know the shop. "
+        "<tt>machinability_&lt;family&gt;</tt> (aluminum, steel, stainless, titanium, "
+        "superalloy, copper, plastic), times an optional per-material "
+        "<tt>machinability_material_&lt;name&gt;</tt>, multiplies every cutting term "
+        "(roughing, finishing, holes, tapping; milled and turned) but not handling, tool "
+        "changes or hand work. <tt>tolerance_factor_002in</tt>, <tt>_001in</tt> and "
+        "<tt>_0005in</tt> multiply the passes that hold size (finishing, the spring pass, "
+        "holes, boring, finish turning) when the part's tightest tolerance is that tight. "
+        "<tt>part_overhead_min</tt> adds fixed minutes once per part. All are neutral as "
+        "shipped (1.0, 1.0, 0) and fitted by the deep tune.</p>")
 
     # -- worked example (mill) ------------------------------------------------------------
     add(page_break())
@@ -706,7 +719,11 @@ def build_html(L: Live) -> str:
         "tuning library</b> closes the gap. Parts the shop has run are added (their geometry "
         "is analysed once and captured as a few kilobytes; the CAD files are not kept) with "
         "the inputs they were run with and the <b>measured door-to-door minutes</b>. The fit "
-        "then adjusts a chosen set of shop settings:</p>")
+        "then adjusts a chosen set of shop settings. The library lives in the tool's "
+        "folder (nothing is written outside it); a new copy of the tool finds the library of "
+        "an older copy unzipped beside it and offers to import it, any library can be merged "
+        "in, and parts captured by an older analysis are captured again from their STEP files "
+        "with everything entered kept.</p>")
     add("<p>The part data is not a set of extra inputs to the fit; it is already inside every "
         "estimate the fit compares. Each step re-runs the full estimator (section 6) on each "
         "part's captured geometry: hull and pocket volume, planar, curved and freeform area, every "
@@ -733,6 +750,48 @@ def build_html(L: Live) -> str:
         "The result is saved as shop_tuning.csv over the shipped profile; the shop can add its "
         "own manual overrides for any setting. Meshes are not accepted into the library.",
     ]))
+    add("<h3>10.1 The deep tune</h3>")
+    add("<p>With 30-odd parts and some 40 settings that could move, ticking more is not "
+        "simply better: each setting fitted freely is another way to chase noise in a few "
+        "parts, and the estimate of the next part gets worse while the fitted parts look "
+        "better. The deep tune lets parts it has not seen decide:</p>")
+    add(bullets([
+        "Every setting is a candidate (the standard ones, material machinability by family "
+        "and by material, tolerance tiers, pocket roughing, rest roughing, per-hole and "
+        "per-tapped-hole seconds, per-part overhead, load/unload per lb, rapids, spring "
+        "pass, finish tiers, lathe and tabbing settings). One is fitted when at least 3 "
+        "parts' estimates move 5% for a one-sigma change; one identical in effect to "
+        "another is dropped.",
+        "All of those are fitted together, and what is chosen is the width of their prior: "
+        "how far the parts may pull them from shipped (1/8 to 4x the usual). The overall "
+        "multiplier keeps a wide prior, as a regression's intercept is left unshrunk.",
+        "The width is chosen by leave-one-out cross-validation on the estimate linearised at "
+        "the current answer, where it is exact and costs one small solve: e₋ᵢ = eᵢ / (1 − hᵢᵢ), "
+        "h the weighted ridge hat matrix. The full nonlinear fit follows, the estimate is "
+        "linearised again, and that repeats until the width settles.",
+        "The whole search is then repeated with each part left out and that part estimated "
+        "by the result: the honest error for a new part. The standard settings are checked "
+        "the same way and shown beside it; if the deep tune does not beat them, it says to "
+        "use the standard fit.",
+        "The unseen errors are then examined. Patterns come first, over every part: group "
+        "medians by material, process, operations, finish, tolerance, stock, fixturing, "
+        "tapping and surface (Welch t ≥ 2.5 and at least 15%), and rank correlation with "
+        "size, removal, hole count, area, edge length and time. Each is named with the "
+        "setting that could absorb it. Then records to check: parts at least 3 robust "
+        "sigmas and 50% off even against their pattern group, with where their estimate's "
+        "minutes go.",
+    ]))
+    add("<p>On a synthetic shop with known settings, lognormal scatter of 0.2 and two bad "
+        "records, fitting 35 parts and holding back 300 (8 draws), the log std dev on "
+        "held-back parts was 0.33 for the standard fit and 0.25 for the deep tune, against "
+        "0.23 for fitting exactly the true settings and a floor of 0.20. Choosing settings "
+        "one at a time (stepwise on the same cross-validation) gave 0.28, a separate width "
+        "per group of settings 0.27 (it overfits the cross-validation), and averaging over "
+        "resamplings gained little and biased estimates low. Where the standard settings "
+        "already described the shop, the deep tune matched them.</p>")
+    add("<p>The std dev of estimate/measured is reported with its value relative to the "
+        "average ratio, because an estimate that runs 40% low has its std dev shrunk by "
+        "40% too and would otherwise look tighter than a tuned one.</p>")
     add("<p>An older route, <tt>calibrate</tt>, fits roughing, finishing and hole factors "
         "(measured ≈ a·roughing + b·finishing + c·holes + d) from an exported CSV with "
         "measured times filled in. It fits one finishing factor and prints it for both "
@@ -863,7 +922,8 @@ def build_html(L: Live) -> str:
         ["sheet file [options]", "Flat pattern, DXF, STEP and report from the command line."],
         ["convert files... [-o out]", "Save any file the tool opens as STEP (--units, "
                                       "--faceted for meshes)."],
-        ["tune [--add files] [--save]", "Shop tuning: add measured parts, fit, save."],
+        ["tune [--add files] [--deep] [--save]",
+         "Shop tuning: add measured parts, fit (or deep tune), save."],
         ["calibrate table.csv", "Fit the calibrate_* factors to an exported CSV."],
         ["test [-Full]", "The fast checks, or the machining self-test plus the full suite."],
         ["setup / reset", "Create, update or delete the tool's own Python environment."],

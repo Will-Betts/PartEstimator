@@ -32,21 +32,25 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
 from partestimator.machining import tuning
 from partestimator.machining.geometry.materials import MATERIALS
+from partestimator.ui_common import make_copyable
 
 # Parts table columns.
-(C_USE, C_PART, C_MAT, C_PROC, C_FINISH, C_OPS, C_TAPPED, C_STOCK, C_MEASURED,
- C_EST, C_ERR, C_STATUS) = range(12)
-PART_HEADERS = ["Use", "Part", "Material", "Process", "Finish µin", "Ops", "Tapped",
-                "Stock", "Measured min", "Estimate min", "Error", "Status"]
+(C_USE, C_PART, C_MAT, C_PROC, C_FINISH, C_TOL, C_OPS, C_TAPPED, C_STOCK, C_MEASURED,
+ C_EST, C_ERR, C_STATUS) = range(13)
+PART_HEADERS = ["Use", "Part", "Material", "Process", "Finish µin", "Tol. in", "Ops",
+                "Tapped", "Stock", "Measured min", "Estimate min", "Error", "Status"]
 PART_TIPS = {
     C_USE: "Ticked parts are used in the fit.",
     C_FINISH: "Target surface finish, micro-inches Ra.",
+    C_TOL: "Tightest tolerance, inches (e.g. 0.001). Blank = not known.\n"
+           "It picks the tolerance factor the deep tune can fit.",
     C_OPS: "Machine operations (setups) per part.",
     C_TAPPED: "Tapped holes. Blank = detect from tap-drill sizes.",
     C_STOCK: "Double-click to edit, e.g.\n"
@@ -121,6 +125,9 @@ class TuningWindow(QDialog):
         # Read from disk once each: id(entry) -> snapshot / (inputs, Prepared).
         self._snapshots: dict[int, dict | None] = {}
         self._prepared: dict[int, tuple] = {}
+        self._ticked = {k.key for k in tuning.KNOBS if k.default}
+        self._knob_rows: list = []
+        self._filling_knobs = False
 
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -167,7 +174,9 @@ class TuningWindow(QDialog):
         for col, tip in PART_TIPS.items():
             self.parts.horizontalHeaderItem(col).setToolTip(tip)
         self.parts.verticalHeader().setVisible(False)
-        self.parts.setSelectionBehavior(QAbstractItemView.SelectRows)
+        # Any block of cells copies out as a spreadsheet range (Ctrl+C or
+        # right-click); Remove and Open act on the rows the selection touches.
+        make_copyable(self.parts)
         self.parts.setEditTriggers(QAbstractItemView.DoubleClicked
                                    | QAbstractItemView.EditKeyPressed
                                    | QAbstractItemView.AnyKeyPressed)
@@ -179,6 +188,15 @@ class TuningWindow(QDialog):
         self.lbl_parts = QLabel()
         self.lbl_parts.setWordWrap(True)
         lay.addWidget(self.lbl_parts)
+
+        # A library left by another copy of the tool (an older version, or the
+        # folder beside the launcher): offered for import while this one is empty.
+        self.lbl_found = QLabel()
+        self.lbl_found.setTextFormat(Qt.RichText)
+        self.lbl_found.setWordWrap(True)
+        self.lbl_found.linkActivated.connect(lambda link: self.import_from(Path(link)))
+        self.lbl_found.setVisible(False)
+        lay.addWidget(self.lbl_found)
 
         row = QHBoxLayout()
         self.btn_add = QPushButton("Add CAD files…")
@@ -195,12 +213,29 @@ class TuningWindow(QDialog):
         self.btn_open.setToolTip("Show the part with its saved inputs, from the STEP file\n"
                                  "it was added from (while that file is still there).")
         self.btn_open.clicked.connect(self.open_selected)
+        self.btn_refresh = QPushButton("Refresh geometry")
+        self.btn_refresh.setToolTip(
+            "Capture parts again with today's analysis, from their STEP files,\n"
+            "keeping everything entered (inputs, stock, measured time). For\n"
+            "parts captured by an older version, whose estimates miss what the\n"
+            "analysis has learnt since. Acts on the selected parts, or on every\n"
+            "part an older version captured when none is selected.")
+        self.btn_refresh.clicked.connect(self.refresh_selected)
+        self.btn_import = QPushButton("Import library…")
+        self.btn_import.setToolTip(
+            "Merge another tuning library into this one: the tuning folder of\n"
+            "an older copy of the tool, or a colleague's. Its parts come with\n"
+            "their inputs, measured times and captured geometry; a part already\n"
+            "here is kept as it is. Its tuning comes too when this library has\n"
+            "none yet.")
+        self.btn_import.clicked.connect(self.import_library)
         self.btn_reload = QPushButton("Reload")
         self.btn_reload.setToolTip(f"Read {tuning.LIBRARY_FILE} again after editing it in Excel.")
         self.btn_reload.clicked.connect(self.reload)
-        for b in (self.btn_add, self.btn_remove, self.btn_open):
+        for b in (self.btn_add, self.btn_remove, self.btn_open, self.btn_refresh):
             row.addWidget(b)
         row.addStretch(1)
+        row.addWidget(self.btn_import)
         row.addWidget(self.btn_reload)
         lay.addLayout(row)
         return w
@@ -208,39 +243,52 @@ class TuningWindow(QDialog):
     def _build_tune(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        intro = QLabel("Ticked settings are fitted so the estimates match the measured "
-                       "times. Each stays near its shipped value unless your parts give "
-                       "a reason to move it.")
+        intro = QLabel("<b>Fit</b> moves the ticked settings so the estimates match the "
+                       "measured times; each stays near its shipped value unless your parts "
+                       "give a reason to move it. <b>Deep tune</b> ignores the ticks: it fits "
+                       "every setting your parts can inform, chooses how firmly to hold them "
+                       "by how well it estimates parts it has not seen, checks that honestly "
+                       "(the whole search repeated with each part left out), and reports the "
+                       "records and patterns behind what is still off. It takes minutes.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
-        self.knobs = QTableWidget(len(tuning.KNOBS), 6)
+        self.knobs = QTableWidget(0, 6)
         self.knobs.setHorizontalHeaderLabels(["Setting", "Shipped", "In use", "Fitted",
                                               "±", "Note"])
         self.knobs.verticalHeader().setVisible(False)
         self.knobs.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.knobs.setSelectionMode(QAbstractItemView.NoSelection)
+        make_copyable(self.knobs)
         self.knobs.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.knobs.setWordWrap(False)
         self.knobs.horizontalHeaderItem(4).setToolTip(
             "How tightly your parts pin the fitted value (one sigma).")
-        for r, k in enumerate(tuning.KNOBS):
-            it = QTableWidgetItem(k.label)
-            it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Checked if k.default else Qt.Unchecked)
-            it.setToolTip(f"{k.tip}\n\nshop_profile key: {k.key}")
-            self.knobs.setItem(r, 0, it)
-            for c in range(1, 6):
-                self.knobs.setItem(r, c, _item(align_right=c < 5))
-        left = QWidget()
-        ll = QVBoxLayout(left)
+        self.knobs.itemChanged.connect(self._on_knob_ticked)
+        # The settings above, the result below; the split can be dragged.
+        left = QSplitter(Qt.Vertical)
+        left.addWidget(self.knobs)
+        results = QWidget()
+        ll = QVBoxLayout(results)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(self.knobs, 1)
+        left.addWidget(results)
+        left.setStretchFactor(0, 3)
+        left.setStretchFactor(1, 2)
 
         row = QHBoxLayout()
         self.btn_fit = QPushButton("Fit")
         self.btn_fit.setObjectName("primary")
         self.btn_fit.clicked.connect(self.run_fit)
+        self.btn_deep = QPushButton("Deep tune")
+        self.btn_deep.setToolTip(
+            "Fit every setting your parts can inform (material machinability,\n"
+            "tolerance, pocket roughing, per-hole and per-part overheads...),\n"
+            "held as firmly as parts it has not seen say they should be. Then\n"
+            "repeat the whole search with each part left out, to say honestly\n"
+            "how it does on a new part against the standard settings, and look\n"
+            "for the records and patterns behind what is still off.\n\n"
+            "Takes a few minutes for 30-odd parts. Nothing is used until you\n"
+            "press Save tuning.")
+        self.btn_deep.clicked.connect(self.run_deep)
         self.btn_save = QPushButton("Save tuning")
         self.btn_save.setToolTip(f"Write the fitted values to {tuning.TUNING_FILE}; every\n"
                                  "estimate uses them from now on.")
@@ -250,6 +298,7 @@ class TuningWindow(QDialog):
                                   f"{tuning.TUNING_FILE} are kept.")
         self.btn_clear.clicked.connect(self.clear_fit)
         row.addWidget(self.btn_fit)
+        row.addWidget(self.btn_deep)
         row.addWidget(self.btn_save)
         row.addStretch(1)
         row.addWidget(self.btn_clear)
@@ -260,14 +309,20 @@ class TuningWindow(QDialog):
         self.lbl_summary.setWordWrap(True)
         ll.addWidget(self.lbl_summary)
 
+        self.findings = QTextBrowser()
+        self.findings.setVisible(False)
+        self.findings.setMinimumHeight(140)
+        ll.addWidget(self.findings, 1)
+
         self.fit_parts = QTableWidget(0, 6)
         self.fit_parts.setHorizontalHeaderLabels(["Part", "Measured", "Shipped est.",
                                                   "Tuned est.", "Tuned error",
                                                   "Unseen error"])
         self.fit_parts.horizontalHeaderItem(5).setToolTip(
-            "The part estimated by a fit that did not include it: what to expect on a\n"
-            "new part.")
+            "The part estimated by a fit that did not include it (after a deep tune:\n"
+            "by the whole search run without it): what to expect on a new part.")
         self.fit_parts.verticalHeader().setVisible(False)
+        make_copyable(self.fit_parts)
         self.fit_parts.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.fit_parts.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
 
@@ -289,6 +344,21 @@ class TuningWindow(QDialog):
         self._fill_parts()
         self._fill_knobs()
         self._update_buttons()
+        self._offer_other_libraries()
+
+    def _offer_other_libraries(self) -> None:
+        """While this library is empty, point at one another copy of the tool
+        left behind (an older version's, beside its launcher)."""
+        found = [] if self.library.entries else tuning.other_libraries(self.library.folder)
+        if found:
+            from html import escape
+
+            self.lbl_found.setText(
+                f"A tuning library from another copy of the tool is at "
+                f"<b>{escape(str(found[0]))}</b>. "
+                f"<a href='{escape(str(found[0]))}'>Import it</a> to carry on with its "
+                f"parts and tuning.")
+        self.lbl_found.setVisible(bool(found))
 
     def reload(self) -> None:
         self.library = tuning.Library.load(self.library.folder)
@@ -319,6 +389,7 @@ class TuningWindow(QDialog):
         prep = hit[1]
         prep.finish_uin, prep.operations = float(e.finish_uin), int(e.operations)
         prep.tapped, prep.measured = e.tapped_holes, e.measured_min
+        prep.tolerance = e.tolerance_in
         return prep
 
     def _status(self, e) -> tuple[str, str]:
@@ -328,7 +399,11 @@ class TuningWindow(QDialog):
         issues = tuning.problems(e, self.table)
         if issues:
             return ", ".join(issues), AMBER
-        return ("ready" if e.include else "left out"), (GREEN if e.include else GREY)
+        if not e.include:
+            return "left out", GREY
+        if tuning.is_outdated(self._snapshot(e)):
+            return "ready; captured by an older version (Refresh geometry)", GREEN
+        return "ready", GREEN
 
     def _fill_parts(self) -> None:
         self._filling = True
@@ -365,6 +440,8 @@ class TuningWindow(QDialog):
             self.parts.setCellWidget(r, C_PROC, proc)
 
             self.parts.setItem(r, C_FINISH, _item(tuning._fmt(e.finish_uin), True, True))
+            self.parts.setItem(r, C_TOL, _item("" if e.tolerance_in is None
+                                               else tuning._fmt(e.tolerance_in), True, True))
             self.parts.setItem(r, C_OPS, _item(str(e.operations), True, True))
             self.parts.setItem(r, C_TAPPED, _item("" if e.tapped_holes is None
                                                   else str(e.tapped_holes), True, True))
@@ -411,7 +488,8 @@ class TuningWindow(QDialog):
 
     def _update_parts_summary(self) -> None:
         entries = self.library.entries
-        ready = [e for e in entries if e.include and self._status(e)[0] == "ready"]
+        ready = [e for e in entries if e.include and self._status(e)[0].startswith("ready")]
+        older = sum(1 for e in entries if tuning.is_outdated(self._snapshot(e)))
         ratios = []
         for r, e in enumerate(entries):
             if e in ready:
@@ -422,38 +500,100 @@ class TuningWindow(QDialog):
                 f"{len(ready)} ready to fit"]
         if ratios:
             bits.append("today's estimates: " + tuning.Stats.of(ratios).text())
+        if older:
+            bits.append(f"{older} captured by an older version: Refresh geometry brings "
+                        f"{'them' if older != 1 else 'it'} up to date")
         errors = self.library.errors + self.state.errors
         text = ". ".join(bits) + "."
         if errors:
             text += "\n⚠ " + "\n⚠ ".join(errors[:5])
         self.lbl_parts.setText(text)
 
+    def knob_list(self) -> list:
+        """The settings shown: every listed one, plus a machinability factor
+        for each material with enough parts in the library (and any the
+        last fit or the tuning in use moved)."""
+        out = list(tuning.KNOBS) + tuning.material_knobs(
+            [e for e in self.library.entries if e.include])
+        have = {k.key for k in out}
+        extra = [k.key for k in self._fit.knobs] if self._fit else []
+        extra += list(self.state.fitted) + list(self.state.manual)
+        for key in extra:
+            if key not in have and key.startswith("machinability_material_"):
+                out.append(tuning.knob_for(key))
+                have.add(key)
+        return out
+
     def _fill_knobs(self) -> None:
         base = tuning.fit_baseline(self.library.folder)
         fitted = self._fit.values() if self._fit else {}
         results = {k.key: k for k in self._fit.knobs} if self._fit else {}
-        for r, k in enumerate(tuning.KNOBS):
-            shipped = base.get(k.key, 0.0)
-            in_use = self.profile.get(k.key, 0.0)
+        deep = self._fit is not None and self._fit.deep is not None
+        knobs = self.knob_list()
+        order = list(tuning.GROUPS) + sorted({k.group for k in knobs} - set(tuning.GROUPS))
+        self._knob_rows = []
+        for group in order:
+            members = [k for k in knobs if k.group == group]
+            if members:
+                self._knob_rows.append(group)
+                self._knob_rows += members
+        self._filling_knobs = True
+        self.knobs.setRowCount(len(self._knob_rows))
+        for r, k in enumerate(self._knob_rows):
+            if isinstance(k, str):
+                head = QTableWidgetItem(k)
+                head.setFlags(Qt.ItemIsEnabled)
+                font = head.font()
+                font.setBold(True)
+                head.setFont(font)
+                self.knobs.setItem(r, 0, head)
+                for c in range(1, 6):
+                    self.knobs.setItem(r, c, _item())
+                continue
+            it = QTableWidgetItem("    " + k.label)
+            it.setToolTip(f"{k.tip}\n\nshop_profile key: {k.key}".strip())
+            usable = k.usable(base)
+            it.setFlags((Qt.ItemIsEnabled if usable else Qt.NoItemFlags) | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if k.key in self._ticked and usable else Qt.Unchecked)
+            self.knobs.setItem(r, 0, it)
+            for c in range(1, 6):
+                self.knobs.setItem(r, c, _item(align_right=c < 5))
+            shipped = k.baseline(base)
+            in_use = float(self.profile.values.get(k.key, k.neutral))
             self.knobs.item(r, 1).setText(f"{shipped:.4g}")
             self.knobs.item(r, 2).setText(f"{in_use:.4g}")
             fit_item = self.knobs.item(r, 3)
             fit_item.setText(f"{fitted[k.key]:.4g}" if k.key in fitted else "")
             res = results.get(k.key)
-            self.knobs.item(r, 4).setText(f"{(res.spread - 1) * 100:.0f}%" if res else "")
+            self.knobs.item(r, 4).setText(res.spread_text() if res else "")
             note = ""
-            if shipped <= 0:
+            if not usable:
                 note = "off in the shop profile (0), so it cannot be fitted"
-                self.knobs.item(r, 0).setFlags(Qt.ItemIsUserCheckable)
-            elif res is not None and not res.pinned:
-                note = ("not used by these parts" if res.used <= 0.01
-                        else "loosely set: more parts would settle it")
+            elif res is not None and res.used <= 0.01:
+                note = "not used by these parts"
+            elif res is not None and not res.pinned and not deep:
+                note = "loosely set: more parts would settle it"
             elif k.key in self.state.manual:
                 note = f"set by hand in {tuning.TUNING_FILE}"
+            elif deep and res is None and self._fit.deep is not None \
+                    and k.label in self._fit.deep.uninformed:
+                note = "too few parts touch it"
             self.knobs.item(r, 5).setText(note)
             colour = GREY if note and res is not None else "#111827"
             fit_item.setForeground(QBrush(QColor(colour)))
+        self._filling_knobs = False
         self.knobs.resizeColumnsToContents()
+
+    def _on_knob_ticked(self, item: QTableWidgetItem) -> None:
+        if getattr(self, "_filling_knobs", False) or item.column() != 0:
+            return
+        k = self._knob_rows[item.row()] if item.row() < len(self._knob_rows) else None
+        if k is None or isinstance(k, str):
+            return
+        if item.checkState() == Qt.Checked:
+            self._ticked.add(k.key)
+        else:
+            self._ticked.discard(k.key)
 
     def _update_buttons(self) -> None:
         busy = self._thread is not None
@@ -462,7 +602,10 @@ class TuningWindow(QDialog):
         self.btn_remove.setEnabled(not busy and bool(rows))
         self.btn_open.setEnabled(not busy and len(rows) == 1)
         self.btn_reload.setEnabled(not busy)
+        self.btn_import.setEnabled(not busy)
+        self.btn_refresh.setEnabled(not busy and bool(self.library.entries))
         self.btn_fit.setEnabled(not busy)
+        self.btn_deep.setEnabled(not busy)
         self.btn_save.setEnabled(not busy and self._fit is not None)
         self.btn_clear.setEnabled(not busy and bool(self.state.fitted))
 
@@ -501,6 +644,10 @@ class TuningWindow(QDialog):
                 e.part = text or e.part
             elif c == C_FINISH:
                 e.finish_uin = float(text)
+            elif c == C_TOL:
+                e.tolerance_in = float(text) if text else None
+                if e.tolerance_in is not None and e.tolerance_in <= 0:
+                    e.tolerance_in = None
             elif c == C_OPS:
                 e.operations = max(int(float(text)), 1)
             elif c == C_TAPPED:
@@ -519,6 +666,8 @@ class TuningWindow(QDialog):
         self._filling = True
         if c == C_FINISH:
             item.setText(tuning._fmt(e.finish_uin))
+        elif c == C_TOL:
+            item.setText("" if e.tolerance_in is None else tuning._fmt(e.tolerance_in))
         elif c == C_OPS:
             item.setText(str(e.operations))
         elif c == C_TAPPED:
@@ -614,6 +763,65 @@ class TuningWindow(QDialog):
             pass
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.library.folder)))
 
+    def import_library(self) -> None:
+        start = next(iter(tuning.other_libraries(self.library.folder)), None)
+        folder = QFileDialog.getExistingDirectory(
+            self, "Import a tuning library (the folder holding parts.csv)",
+            str(start or self.library.folder.parent))
+        if folder:
+            self.import_from(Path(folder))
+
+    def import_from(self, folder: Path) -> None:
+        """Merge the library in `folder` into this one."""
+        if self._thread is not None:
+            return
+        try:
+            res = tuning.import_library(folder, self.library)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Import library", f"Could not import {folder}:\n{exc}")
+            return
+        self.profile, self.state = tuning.load_tuned_profile(self.library.folder)
+        self._forget()
+        self.refresh()
+        self.lbl_busy.setText(res.text())
+        if res.settings:
+            self.tuningChanged.emit()
+
+    def refresh_selected(self) -> None:
+        """Capture the selected parts again (or, with none selected, every
+        part an older version captured)."""
+        if self._thread is not None:
+            return
+        rows = self._selected_rows()
+        entries = ([self.library.entries[r] for r in rows] if rows else
+                   [e for e in self.library.entries
+                    if tuning.is_outdated(self._snapshot(e))])
+        if not entries:
+            self.lbl_busy.setText("Every part was captured by today's analysis; select "
+                                  "parts to capture them again anyway.")
+            return
+        lib = self.library
+
+        def work(w: _Worker):
+            def progress(done, total, message):
+                w.count.emit(done, total)
+                w.progress.emit(f"Capturing again {done} / {total}: {message}")
+            return tuning.refresh_entries(lib, entries, progress=progress,
+                                          cancelled=lambda: w.cancel)
+
+        self._start(work, self._on_refreshed,
+                    f"Capturing {len(entries)} part{'s' if len(entries) != 1 else ''} again…")
+
+    def _on_refreshed(self, outcome) -> None:
+        done, skipped = outcome
+        self._forget()
+        self._fill_parts()
+        msg = f"Brought {len(done)} part{'s' if len(done) != 1 else ''} up to date."
+        if skipped:
+            shown = "; ".join(f"{name} ({why})" for name, why in list(skipped.items())[:4])
+            msg += f" Not refreshed: {shown}{'…' if len(skipped) > 4 else ''}."
+        self.lbl_busy.setText(msg)
+
     def entry_saved(self) -> None:
         """The Machining tab changed the library on disk."""
         if self._thread is None:
@@ -665,8 +873,9 @@ class TuningWindow(QDialog):
         return self._thread is not None
 
     def selected_keys(self) -> list[str]:
-        return [k.key for r, k in enumerate(tuning.KNOBS)
-                if self.knobs.item(r, 0).checkState() == Qt.Checked]
+        return [k.key for r, k in enumerate(self._knob_rows)
+                if not isinstance(k, str)
+                and self.knobs.item(r, 0).checkState() == Qt.Checked]
 
     def run_fit(self) -> None:
         if self._thread is not None:
@@ -688,23 +897,50 @@ class TuningWindow(QDialog):
 
         self._start(work, self._on_fitted, "Fitting…")
 
+    def run_deep(self) -> None:
+        if self._thread is not None:
+            return
+        lib, table = self.library, self.table
+        base = tuning.fit_baseline(lib.folder)
+        standard = [k.key for k in tuning.KNOBS if k.default]
+
+        def work(w: _Worker):
+            ready, skipped = tuning.prepare_library(lib, table, base)
+            if not ready:
+                raise ValueError("no part is ready to fit: each needs a material, a "
+                                 "measured time and a valid stock (Parts tab)")
+            return tuning.deep_fit(ready, table, base, seed_keys=standard,
+                                   progress=w.progress.emit,
+                                   cancelled=lambda: w.cancel), skipped
+
+        self._start(work, self._on_fitted, "Deep tune…")
+
     def _on_fitted(self, outcome) -> None:
         result, skipped = outcome
         self._fit = result
         self._fill_knobs()
-        lines = [f"<b>{len(result.parts)} parts.</b>",
+        deep = result.deep
+        lines = [f"<b>{'Deep tune, ' if deep else ''}{len(result.parts)} parts"
+                 + (f", {deep.seconds / 60:.1f} min" if deep else "") + ".</b>",
                  f"Shipped values: {result.before.text()}.",
                  f"<b>Tuned: {result.after.text()}.</b>"]
         if result.cross_checked:
-            lines.append(f"On parts the fit did not see: {result.cross_checked.text()} "
+            lines.append(f"<b>On parts it did not see: {result.cross_checked.text()}</b> "
                          f"&mdash; what to expect on a new part.")
+        if deep and deep.standard and deep.standard.n:
+            lines.append(f"The standard settings, on parts they did not see: "
+                         f"{deep.standard.text()}.")
         if skipped:
             lines.append(f"<span style='color:{GREY}'>{len(skipped)} part(s) not used: "
                          f"not ready (see the Parts tab).</span>")
         lines += [f"<span style='color:{AMBER}'>&#9888; {w}</span>" for w in result.warnings]
         self.lbl_summary.setText("<br>".join(lines))
+        self.findings.setVisible(deep is not None)
+        if deep is not None:
+            self.findings.setHtml(_findings_html(result))
 
-        rows = sorted(result.parts, key=lambda p: -abs(math.log(p.ratio_after)))
+        rows = sorted(result.parts, key=lambda p: -abs(math.log(p.ratio_held_out
+                                                               or p.ratio_after)))
         self.fit_parts.setRowCount(len(rows))
         for r, p in enumerate(rows):
             self.fit_parts.setItem(r, 0, _item(p.entry.part))
@@ -720,7 +956,8 @@ class TuningWindow(QDialog):
                 unseen.setForeground(QBrush(QColor(_err_colour(held))))
             self.fit_parts.setItem(r, 5, unseen)
         self.fit_parts.resizeColumnsToContents()
-        self.lbl_busy.setText("Fitted. Save tuning to use it.")
+        self.lbl_busy.setText(("Deep tune done" if deep else "Fitted")
+                              + ". Save tuning to use it.")
         self._update_buttons()
 
     def save_fit(self) -> None:
@@ -752,6 +989,25 @@ class TuningWindow(QDialog):
         if self._worker is not None:
             self._worker.cancel = True
         super().closeEvent(event)
+
+
+def _findings_html(result) -> str:
+    """The deep tune's findings, for the window."""
+    from html import escape
+
+    deep = result.deep
+    marks = {"suspect": ("Check this record", RED), "pattern": ("Pattern", AMBER),
+             "note": ("", GREY)}
+    out = []
+    for f in deep.findings:
+        title, colour = marks.get(f.kind, ("", GREY))
+        head = f"<b style='color:{colour}'>{title}:</b> " if title else ""
+        out.append(f"<p>{head}{escape(f.text)}</p>")
+    widths = f"x{deep.width:g}"
+    out.append(f"<p style='color:{GREY}'>Fitted {len(result.knobs)} settings, held to a "
+               f"prior {widths} their usual width (chosen on unseen parts). Too few parts "
+               f"touch: {escape(', '.join(deep.uninformed)) or 'none'}.</p>")
+    return "".join(out)
 
 
 class SaveToLibraryDialog(QDialog):

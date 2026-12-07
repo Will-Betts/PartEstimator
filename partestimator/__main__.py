@@ -40,6 +40,7 @@ examples:
   part-estimator calibrate training_table.csv
   part-estimator tune --add jobs\\*.step --material "Aluminum 6061-T6"
   part-estimator tune --save
+  part-estimator tune --deep --save
 
 Run `part-estimator COMMAND --help` for a command's options.
 """
@@ -99,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Shop tuning: fit the shop settings to the measured times of the "
                     "parts in the tuning library and report. Nothing is used until you "
                     "add --save. The library is the tuning folder beside the launcher "
-                    "(or $PE_TUNING_DIR); it keeps what the estimate needs from each "
+                    "(or $PE_TUNING_DIR); --import brings in an older copy's. It keeps what the estimate needs from each "
                     "part, not the STEP files. Edit its parts.csv in Excel or in the "
                     "window's Shop tuning.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -113,12 +114,23 @@ def build_parser() -> argparse.ArgumentParser:
                    help="operations per part for the parts added (default 1)")
     t.add_argument("--save", action="store_true",
                    help="use the fitted values from now on (writes shop_tuning.csv)")
+    t.add_argument("--deep", action="store_true",
+                   help="deep tune: search every setting your parts can inform, keep the "
+                        "ones that improve estimates of parts the fit has not seen, and "
+                        "report the records and patterns behind the remaining misses "
+                        "(takes minutes; --fit then sets where the search starts)")
     t.add_argument("--fit", metavar="KEYS",
                    help="comma-separated shop-profile settings to fit "
                         "(default: the ones ticked by default in the window)")
     t.add_argument("--workers", type=int, default=None, metavar="N",
                    help="files analysed at once with --add (default: about half the "
                         "cores, max 3)")
+    t.add_argument("--import", dest="import_from", type=Path, metavar="FOLDER",
+                   help="merge the tuning library in FOLDER (another copy of the tool's "
+                        "tuning folder, or a colleague's) into this one")
+    t.add_argument("--refresh", action="store_true",
+                   help="capture again, with today's analysis, the parts an older version "
+                        "captured (from their STEP files, where they are still there)")
     t.add_argument("--dir", type=Path, default=None,
                    help="library folder (default: $PE_TUNING_DIR, else the tuning folder "
                         "beside the launcher)")

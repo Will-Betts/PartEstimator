@@ -167,6 +167,30 @@ class TestBodies(unittest.TestCase):
         with self.assertRaises(IndexError):
             bodies.extract_body(self.f["stl"], 2, "in")
 
+    def test_previews_sit_where_the_file_puts_them(self):
+        from partestimator.cadio import bodies
+
+        found =bodies.list_bodies(self.f["asm"], preview=True)
+        self.assertEqual(len(found), 3)
+        plate, bolt1, bolt2 = (np.asarray(b.preview[0]) for b in found)
+        np.testing.assert_allclose(plate.min(axis=0), [0, 0, 0], atol=1e-3)
+        np.testing.assert_allclose(plate.max(axis=0), [100, 60, 10], atol=1e-3)
+        self.assertAlmostEqual(float(bolt1[:, 0].mean()) + float(bolt2[:, 0].mean()), 60.0,
+                               delta=1.0)
+        self.assertGreaterEqual(float(bolt1[:, 2].min()), 10.0 - 1e-3)
+        for b in found:
+            t = np.asarray(b.preview[1])
+            self.assertGreater(len(t), 0)
+            self.assertLess(int(t.max()), len(b.preview[0]))
+        d = bodies.list_bodies_to_dicts(self.f["named"])
+        self.assertEqual(d[0]["preview_points"].dtype, np.float32)
+        self.assertNotIn("preview", d[0])
+        # One body: nothing to choose, so no mesh is made.
+        self.assertIsNone(bodies.list_bodies(self.f["single"], preview=True)[0].preview)
+        self.assertNotIn("preview_points", bodies.list_bodies_to_dicts(self.f["single"])[0])
+        stl = bodies.list_bodies(self.f["stl"], "in", preview=True)
+        self.assertTrue(all(b.preview is not None for b in stl))
+
     def test_fallbacks(self):
         from partestimator.cadio import bodies
 
@@ -182,6 +206,29 @@ class TestBodies(unittest.TestCase):
         self.assertEqual(bodies._safe("..."), "body")
         with mock.patch.dict(os.environ, {"PE_BODIES_DIR": ""}):
             self.assertEqual(bodies.bodies_dir().name, "bodies")
+
+
+class TestSimplify(unittest.TestCase):
+    """The preview's light mesh (numpy only)."""
+
+    def test_a_dense_mesh_comes_down_to_its_budget(self):
+        from partestimator.cadio.bodies import simplify
+
+        n = 120
+        u, v = np.meshgrid(np.linspace(0, 2 * np.pi, n), np.linspace(0, np.pi, n))
+        pts = np.c_[(np.sin(v) * np.cos(u)).ravel(), (np.sin(v) * np.sin(u)).ravel(),
+                    np.cos(v).ravel()] * 50.0
+        i = np.arange(n - 1)
+        a = (i[:, None] * n + i[None, :]).ravel()
+        tris = np.vstack([np.c_[a, a + 1, a + n], np.c_[a + 1, a + n + 1, a + n]])
+        p, t = simplify(pts, tris, 2000)
+        self.assertLessEqual(len(t), 2000)
+        self.assertGreater(len(t), 200)
+        self.assertEqual((p.dtype, t.dtype), (np.float32, np.int32))
+        self.assertLess(int(t.max()), len(p))
+        self.assertAlmostEqual(float(np.ptp(p[:, 2])), 100.0, delta=5.0)
+        p2, t2 = simplify(pts, tris, 10 ** 6)
+        self.assertEqual(len(t2), len(tris))
 
 
 @unittest.skipUnless(HAVE_QT, "needs the CAD kernel and Qt")
@@ -273,6 +320,33 @@ class TestChoosingInTheWindow(unittest.TestCase):
         self.assertEqual(w.path, self.f["named"])
         self.assertIn("whole file is used", w.banner.text())
         self.assertEqual(w.body_combo.currentIndex(), 0)
+
+    def test_the_dialog_shows_every_body_in_3d(self):
+        from partestimator.cadio import bodies as bodies_mod
+
+        found = bodies_mod.list_bodies_to_dicts(self.f["asm"])
+        dlg = self.mod.BodyDialog("asm.step", found)
+        self.addCleanup(dlg.close)
+        self.assertIsNotNone(dlg.preview)
+        self.assertEqual(len(dlg.preview.meshes), 3)
+        self.assertEqual(dlg.preview.selected, 0)                 # the plate, the biggest
+        self.assertFalse(dlg.list.item(1).icon().isNull())
+        dlg.list.setCurrentRow(0)
+        self.assertIsNone(dlg.preview.selected)
+        dlg.list.setCurrentRow(3)
+        self.assertEqual(dlg.preview.selected, 2)
+        dlg.preview.bodyClicked.emit(1)                           # a click in the view
+        self.assertEqual(dlg.chosen(), 1)
+        self.assertEqual(dlg.preview.selected, 1)
+        dlg.show()
+        self.app.processEvents()
+        self.assertEqual(dlg.preview.body_at_centre(), 0)         # the plate fills the middle
+        dlg.reject()
+
+    def test_without_meshes_the_list_alone(self):
+        bodies = [{"name": "A", "volume_mm3": 1.0, "extents_mm": (25.4, 25.4, 25.4)},
+                  {"name": "B", "volume_mm3": 9.0, "extents_mm": (50.8, 25.4, 1.0)}]
+        self.assertIsNone(self.mod.BodyDialog("x.step", bodies).preview)
 
     def test_the_dialog(self):
         bodies = [{"name": "A", "volume_mm3": 1.0, "extents_mm": (25.4, 25.4, 25.4)},

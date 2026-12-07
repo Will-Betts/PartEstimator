@@ -33,9 +33,13 @@ WHERE
         last_fit.json      a summary of the fit that is in use
 
 It is in .gitignore: your shop's data never goes into the repository, and a
-new shop starts from the published values and builds its own. Point
-PE_TUNING_DIR at a shared folder to share one library and one tuning between
-the people in a shop.
+new shop starts from the published values and builds its own. It stays in
+the tool's folder (the tool writes nothing outside it), so a new version
+unzipped elsewhere starts empty: it finds the library of a copy of the tool
+beside it (other_libraries) and merges it in (import_library), and parts
+captured by an older analysis are brought up to date from their STEP files
+with refresh_entries. Point PE_TUNING_DIR at a shared folder to share one
+library and one tuning between the people in a shop.
 
 shop_tuning.csv can hold ANY shop_profile.csv key -- spindle_hp, operations,
 deburr_enabled. Rows marked `fit` are written by the fit; any other row is
@@ -96,6 +100,15 @@ CAPTURED_DIR = "captured"
 # for being old -- the STEP file may be long gone -- so readers must cope
 # with every format written so far.
 CAPTURE_FORMAT = 1
+# Bump when the analysis captures something new the estimate reads (as tool
+# access and the planar/curved split did). A record from an older analysis
+# still estimates -- the estimate falls back where a feature is missing --
+# but not as a part captured today would, so the library offers to capture
+# it again from its STEP file (refresh_entries).
+ANALYSIS_VERSION = 2
+# What a record written before ANALYSIS_VERSION was recorded must carry to
+# count as current.
+CURRENT_FEATURES = ("area_planar_in2", "access_checked")
 
 # The analysis the Machining window runs on every file. Kept here, the one
 # place both it and the library read, so a captured part is always what the
@@ -135,7 +148,7 @@ parts.csv        One row per part. Edit it here in Excel (keep the header
   material       as named in the tool, e.g. Aluminum 6061-T6
   process        mill, lathe or auto
   finish_uin     target surface finish, micro-inches Ra
-  tolerance_in   tightest tolerance, inches (recorded, not yet used)
+  tolerance_in   tightest tolerance, inches; picks the tolerance factor
   operations     machine operations (setups) per part
   tapped_holes   blank = detect from tap-drill sizes
   stock_type     plate, round or extrusion
@@ -173,6 +186,35 @@ def tuning_dir() -> Path:
     if env:
         return Path(env).expanduser()
     return tool_dir() / FOLDER_NAME
+
+
+def other_libraries(current: Path | None = None, limit: int = 300) -> list[Path]:
+    """Tuning libraries kept by other copies of the tool beside this one in
+    the same parent folder (an older version unzipped next to a newer one,
+    or a copy kept under another name): the ones worth offering for import.
+    Most recently changed first. Only looks; nothing is read or written
+    outside those folders' parts.csv."""
+    current = Path(current) if current is not None else tuning_dir()
+    seen, out = set(), []
+
+    def consider(folder: Path):
+        try:
+            key = folder.resolve()
+            if key in seen or key == current.resolve():
+                return
+            seen.add(key)
+            if (folder / LIBRARY_FILE).is_file():
+                out.append(folder)
+        except OSError:
+            pass
+
+    try:
+        siblings = [d for d in tool_dir().parent.iterdir() if d.is_dir()][:limit]
+    except OSError:
+        siblings = []
+    for d in siblings:
+        consider(d / FOLDER_NAME)
+    return sorted(out, key=lambda f: -(f / LIBRARY_FILE).stat().st_mtime)
 
 
 # ---------------------------------------------------------------------------
@@ -457,6 +499,7 @@ def capture(results: dict, stock, material: str = "") -> dict:
                if tg is not None else None)
     return {
         "format": CAPTURE_FORMAT,
+        "analysis": ANALYSIS_VERSION,
         "tool_version": __version__,
         "captured": datetime.now().isoformat(timespec="seconds"),
         "features": _plain(dict(feats)),
@@ -791,6 +834,139 @@ def add_files(library: Library, paths, material: str = "", finish_uin: float = 6
 
 
 # ---------------------------------------------------------------------------
+# bringing a library across: other folders, older versions
+# ---------------------------------------------------------------------------
+
+
+def is_outdated(snap: dict | None) -> bool:
+    """Was this record captured by an older analysis than today's? It still
+    estimates, but not as a part captured today would."""
+    if not snap:
+        return False
+    if "analysis" in snap:
+        return int(snap.get("analysis") or 0) < ANALYSIS_VERSION
+    feats = snap.get("features") or {}
+    return not all(k in feats for k in CURRENT_FEATURES)
+
+
+@dataclass
+class ImportResult:
+    added: list = field(default_factory=list)        # part names
+    already: list = field(default_factory=list)      # same id already here
+    missing: list = field(default_factory=list)      # no captured geometry to bring
+    settings: list = field(default_factory=list)     # what came across of shop_tuning.csv
+    errors: list = field(default_factory=list)       # rows of its parts.csv not read
+    outdated: int = 0                                # brought, from an older analysis
+
+    def text(self) -> str:
+        bits = [f"Imported {len(self.added)} part{'s' if len(self.added) != 1 else ''}"]
+        if self.already:
+            bits.append(f"{len(self.already)} already here")
+        if self.missing:
+            bits.append(f"{len(self.missing)} without captured geometry left behind")
+        if self.errors:
+            bits.append(f"{len(self.errors)} unreadable row"
+                        f"{'s' if len(self.errors) != 1 else ''}")
+        out = ", ".join(bits) + "."
+        if self.settings:
+            out += " Settings: " + "; ".join(self.settings) + "."
+        if self.outdated:
+            out += (f" {self.outdated} were captured by an older version: Refresh "
+                    f"geometry brings them up to date where their STEP files are still "
+                    f"there.")
+        return out
+
+
+def import_library(src, dest: Library) -> ImportResult:
+    """Merge the library in folder `src` (or the folder of a parts.csv) into
+    `dest`: every part with its inputs, measured time and captured geometry.
+    A part already in `dest` (the same file) is left as it is there. Of
+    shop_tuning.csv: everything when `dest` has no tuning yet (so the
+    estimates carry on where they were), else only the hand-set rows `dest`
+    lacks; fitted values belong to the library they were fitted on, so fit
+    again after merging."""
+    src = Path(src)
+    if src.is_file():
+        src = src.parent
+    other = Library.load(src)
+    if not other.csv_path.is_file():
+        raise ValueError(f"there is no {LIBRARY_FILE} in {src}")
+    if other.folder.resolve() == dest.folder.resolve():
+        raise ValueError("that is the library in use")
+    res = ImportResult(errors=list(other.errors))
+    for e in other.entries:
+        snap = other.load_snapshot(e)
+        if snap is None:
+            res.missing.append(e.part)
+            continue
+        if dest.find(e.id) is not None:
+            res.already.append(e.part)
+            continue
+        dest.add(Entry(**{f.name: getattr(e, f.name) for f in fields(Entry)}), snap)
+        res.added.append(e.part)
+        res.outdated += is_outdated(snap)
+    dest.save()
+
+    theirs, _errs = read_overrides(other.folder)
+    ours, _errs = read_overrides(dest.folder)
+    if theirs and not ours:
+        write_overrides(theirs, dest.folder)
+        summary = other.folder / SUMMARY_FILE
+        if summary.is_file():
+            (dest.folder / SUMMARY_FILE).write_text(summary.read_text(encoding="utf-8"),
+                                                    encoding="utf-8")
+        res.settings.append(f"the tuning in use there ({len(theirs)} values)")
+    elif theirs:
+        manual = {k: o for k, o in theirs.items() if o.source != "fit" and k not in ours}
+        if manual:
+            write_overrides({**ours, **manual}, dest.folder)
+            res.settings.append("hand-set " + ", ".join(sorted(manual)))
+        if any(o.source == "fit" for o in theirs.values()):
+            res.settings.append("its fitted values were not taken: fit again on the "
+                                "merged library")
+    return res
+
+
+def refresh_entries(library: Library, entries, workers=None, progress=None,
+                    cancelled=None) -> tuple[list, dict]:
+    """Capture `entries` again with today's analysis, from their STEP files,
+    keeping everything entered (inputs, stock, measured time). Returns
+    (refreshed part names, {part: why not}). A part whose file is gone, or
+    has changed since it was added (it is a different part now), is left as
+    it was."""
+    todo, skipped = {}, {}
+    for e in entries:
+        src = Path(e.source_file) if e.source_file else None
+        if src is None or not src.is_file():
+            skipped[e.part] = "its STEP file is no longer there"
+            continue
+        try:
+            same = file_id(src) == e.id
+        except OSError as exc:
+            skipped[e.part] = str(exc)
+            continue
+        if not same:
+            skipped[e.part] = "its STEP file has changed since it was added"
+            continue
+        todo.setdefault(src.resolve(), []).append(e)
+    done = []
+    captured = capture_files(list(todo), workers=workers, progress=progress,
+                             cancelled=cancelled) if todo else {}
+    for path, value in captured.items():
+        for e in todo.get(Path(path).resolve(), []):
+            if isinstance(value, dict):
+                library.save_snapshot(e, value["snapshot"])
+                done.append(e.part)
+            else:
+                skipped[e.part] = str(value)
+    for path, group in todo.items():
+        for e in group:
+            if e.part not in done and e.part not in skipped:
+                skipped[e.part] = "stopped"
+    return done, skipped
+
+
+# ---------------------------------------------------------------------------
 # turning an entry into an estimate
 # ---------------------------------------------------------------------------
 
@@ -808,6 +984,7 @@ class Prepared:
     operations: int
     tapped: int | None
     measured: float | None
+    tolerance: float | None = None
 
 
 def prepare(e: Entry, snap: dict, profile=None) -> Prepared:
@@ -835,14 +1012,14 @@ def prepare(e: Entry, snap: dict, profile=None) -> Prepared:
     return Prepared(entry=e, features=feats, results=results, material=e.material,
                     finish_uin=float(e.finish_uin), removal=removal,
                     operations=int(e.operations), tapped=e.tapped_holes,
-                    measured=e.measured_min)
+                    measured=e.measured_min, tolerance=e.tolerance_in)
 
 
 def estimate(p: Prepared, table, profile):
     return cycle_time.estimate_cycle_time(
         p.features, p.results, table, material=p.material, finish_uin=p.finish_uin,
         removal_type=p.removal, profile=profile, operations=p.operations,
-        tapped_override=p.tapped)
+        tapped_override=p.tapped, tolerance_in=p.tolerance)
 
 
 def problems(e: Entry, table=None) -> list[str]:
@@ -1015,16 +1192,60 @@ SIGMA_PRIOR = math.log(3.0)  # a setting moving 3x from shipped is one "sigma"
 HUBER = 1.5                  # residuals past this many sigma count linearly
 BOUND = 10.0                 # no setting moves more than 10x either way
 
+GROUPS = ("Calibration", "Material", "Tolerance", "Roughing", "Finishing", "Holes",
+          "Handling and overheads", "Lathe")
+
 
 @dataclass(frozen=True)
 class Knob:
+    """A shop-profile setting the fit can move.
+
+    Most settings are fitted as a RATIO of their shipped value (u = ln of
+    it), with a prior of `prior` in ln units. An `additive` one starts from
+    0 as shipped, so a ratio cannot move it: it is fitted in its own units,
+    with `prior` in those units. Fractions (shop.FRACTION_KEYS) cannot pass
+    1. `neutral` is the value when the profile does not carry the key (the
+    per-material machinability factors)."""
     key: str
     label: str
     tip: str
-    default: bool = True
+    default: bool = True          # ticked for the standard fit
+    group: str = "Calibration"
+    additive: bool = False
+    neutral: float = 1.0
+    prior: float = SIGMA_PRIOR
+
+    def baseline(self, base) -> float:
+        return float(base.values.get(self.key, self.neutral))
+
+    def usable(self, base) -> bool:
+        """index_time_s = 0 means a 3-axis machine, which a ratio cannot move."""
+        return self.additive or self.baseline(base) > 0.0
+
+    def bounds(self, base) -> tuple[float, float]:
+        """Limits on u."""
+        b = self.baseline(base)
+        if self.additive:
+            return -b, 10.0 * self.prior
+        lo, hi = -math.log(BOUND), math.log(BOUND)
+        if self.key in shop.FRACTION_KEYS and b > 0:
+            hi = min(hi, math.log(1.0 / b))
+        return lo, hi
+
+    def value(self, base, u: float) -> float:
+        b = self.baseline(base)
+        return max(b + u, 0.0) if self.additive else b * math.exp(u)
+
+
+def _family_tip(family: str) -> str:
+    return (f"Multiplies every cutting term (roughing, finishing, holes, tapping;\n"
+            f"milled and turned) on {family.lower()} parts. Above 1: your shop cuts it\n"
+            f"slower than the published speeds and feeds. Handling, tool changes\n"
+            f"and hand work are not scaled. Only {family.lower()} parts can move it.")
 
 
 KNOBS = (
+    # --- the standard set ------------------------------------------------
     Knob("calibrate_roughing", "Roughing time ×",
          "Multiplies every roughing term, milled and turned.\n"
          "Above 1: your roughing takes longer than the published rates allow."),
@@ -1038,27 +1259,142 @@ KNOBS = (
     Knob("calibrate_holes", "Hole and tapping time ×",
          "Multiplies drilling and tapping, cycle overheads included."),
     Knob("tool_change_s", "Tool change (s)",
-         "Seconds per tool change, chip to chip. Repeats per operation."),
+         "Seconds per tool change, chip to chip. Repeats per operation.",
+         group="Handling and overheads"),
     Knob("load_unload_base_min", "Load / unload, mill (min)",
          "Minutes to load and unload a part, per operation, before the\n"
-         "allowance for its weight."),
+         "allowance for its weight.", group="Handling and overheads"),
     Knob("lathe_load_unload_min", "Load / unload, lathe (min)",
          "Minutes per lathe operation to load and unload. Only lathe parts\n"
-         "can move it."),
-    Knob("deburr_rate_ipm", "Hand deburr rate (in/min)",
-         "Inches of edge broken per minute at the machine. Higher = faster.", False),
-    Knob("turret_index_s", "Turret index, lathe (s)",
-         "Seconds per lathe tool change.", False),
-    Knob("index_time_s", "5-axis index (s)",
-         "Seconds per rotary index between tool orientations.", False),
+         "can move it.", group="Lathe"),
+    Knob("calibrate_overall", "Whole estimate ×",
+         "Multiplies the door-to-door total. Only for what no other setting\n"
+         "explains: a uniform offset across every kind of part.", False),
+    # --- material ----------------------------------------------------------
+    *(Knob(cycle_time.machinability_family_key(f), f"Machinability, {f} ×",
+           _family_tip(f), False, "Material")
+      for f in cycle_time.MACHINABILITY_FAMILIES),
+    # --- tolerance ---------------------------------------------------------
+    Knob("tolerance_factor_002in", "Tolerance ±0.002 in ×",
+         "Multiplies finishing, the spring pass and holes on parts whose\n"
+         "tightest tolerance is 0.002 in or tighter (to 0.0011). Needs the\n"
+         "tolerance filled in on the parts.", False, "Tolerance"),
+    Knob("tolerance_factor_001in", "Tolerance ±0.001 in ×",
+         "As above, for 0.001 in or tighter (to 0.0006).", False, "Tolerance"),
+    Knob("tolerance_factor_0005in", "Tolerance ±0.0005 in ×",
+         "As above, for 0.0005 in or tighter.", False, "Tolerance"),
+    # --- roughing ------------------------------------------------------------
+    Knob("rough_pocket_duty", "Pocket roughing efficiency",
+         "Share of pocket-roughing time the tool is fully engaged. Separates\n"
+         "pocketed parts from open ones: Roughing time × moves both alike.",
+         False, "Roughing"),
+    Knob("rest_rough_rate_fraction", "Rest-roughing rate",
+         "Rate of the smaller rest-roughing tool against the main rougher.",
+         False, "Roughing"),
+    Knob("fixture_channel_mrr_fraction", "Tab channel rate",
+         "Rate of the slot round a tabbed part against open roughing. Only\n"
+         "tabbed parts can move it.", False, "Roughing"),
+    # --- finishing -----------------------------------------------------------
+    Knob("semi_finish_stepover_fraction", "Semi-finish stepover",
+         "Semi-finish stepover as a share of the tool. Higher = faster.",
+         False, "Finishing"),
+    Knob("long_reach_rate_fraction", "Long-reach finishing rate",
+         "Finishing rate of a long-reach end mill (faces deeper than 3\n"
+         "diameters, from the tool-access check) against the standard one.",
+         False, "Finishing"),
+    Knob("thin_wall_feed_derate", "Thin-wall feed",
+         "Feed over thin walls as a share of normal. Higher = faster.",
+         False, "Finishing"),
+    Knob("spring_pass_fraction", "Spring pass cost",
+         "A spring pass as a share of a full finish pass (32 µin and finer).",
+         False, "Finishing"),
     Knob("finish_ra_factor_63uin", "63 µin finish ×",
-         "Extra cost of a 63 µin finish on flat-tool surfaces, against 125.", False),
+         "Extra cost of a 63 µin finish on flat-tool surfaces, against 125.",
+         False, "Finishing"),
     Knob("finish_ra_factor_32uin", "32 µin finish ×",
-         "Extra cost of a 32 µin finish on flat-tool surfaces, against 125.", False),
+         "Extra cost of a 32 µin finish on flat-tool surfaces, against 125.",
+         False, "Finishing"),
     Knob("finish_ra_factor_16uin", "16 µin finish ×",
-         "Extra cost of a 16 µin finish on flat-tool surfaces, against 125.", False),
+         "Extra cost of a 16 µin finish on flat-tool surfaces, against 125.",
+         False, "Finishing"),
+    # --- holes -----------------------------------------------------------------
+    Knob("hole_position_s", "Per-hole positioning (s)",
+         "Seconds to move to each hole. Separates many-hole parts from\n"
+         "deep-hole ones: Hole and tapping time × moves both alike.", False, "Holes"),
+    Knob("tap_overhead_s", "Per tapped hole (s)",
+         "Seconds of cycle overhead per tapped hole, on top of the thread.",
+         False, "Holes"),
+    # --- handling and overheads -------------------------------------------------
+    Knob("part_overhead_min", "Per-part overhead (min)",
+         "Fixed minutes per part at the machine beyond load/unload: in-process\n"
+         "inspection, marking, paperwork. 0 as shipped; fitted in minutes.",
+         False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0),
+    Knob("load_unload_per_lb_min", "Load / unload per lb (min)",
+         "Minutes added per pound of stock. Separates heavy parts from light.",
+         False, "Handling and overheads"),
+    Knob("rapid_fraction", "Rapids and approach",
+         "Rapids, approach and retract as a share of cut time.",
+         False, "Handling and overheads"),
+    Knob("deburr_rate_ipm", "Hand deburr rate (in/min)",
+         "Inches of edge broken per minute at the machine. Higher = faster.",
+         False, "Handling and overheads"),
+    Knob("index_time_s", "5-axis index (s)",
+         "Seconds per rotary index between tool orientations.",
+         False, "Handling and overheads"),
+    Knob("tab_breakoff_s", "Tab break-off (s)",
+         "Seconds to break out and file one tab. Only tabbed parts can move it.",
+         False, "Handling and overheads"),
+    Knob("fixture_turn_s", "Turn between sides (s)",
+         "Tabbed parts, vertical procedure: turning the blank between sides.",
+         False, "Handling and overheads"),
+    # --- lathe -------------------------------------------------------------------
+    Knob("turn_rough_duty", "Turned roughing efficiency",
+         "Share of OD/ID roughing time the insert is cutting. Separates the\n"
+         "lathe from the mill: Roughing time × moves both alike.", False, "Lathe"),
+    Knob("turret_index_s", "Turret index, lathe (s)",
+         "Seconds per lathe tool change.", False, "Lathe"),
+    Knob("c_axis_index_s", "C-axis index (s)",
+         "Seconds per C-axis index on the turn-mill.", False, "Lathe"),
 )
 KNOB_BY_KEY = {k.key: k for k in KNOBS}
+
+#: A material needs this many parts in the library before it gets its own
+#: machinability factor on top of its family's.
+MIN_PARTS_PER_MATERIAL = 3
+#: The per-material factor refines the family's, so it is held closer.
+MATERIAL_PRIOR = math.log(1.5)
+
+
+def material_knob(material: str) -> Knob:
+    from partestimator.materials_db import canonical
+
+    name = canonical(material) or material
+    return Knob(cycle_time.machinability_material_key(name), f"Machinability, {name} ×",
+                f"{name} alone, on top of its family's factor. Only {name} parts\n"
+                f"can move it.", False, "Material", prior=MATERIAL_PRIOR)
+
+
+def material_knobs(parts) -> list[Knob]:
+    """A per-material machinability knob for each material with enough parts."""
+    from partestimator.materials_db import canonical
+
+    counts: dict[str, int] = {}
+    for p in parts:
+        name = canonical(p.material) or p.material
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+    return [material_knob(m) for m, c in sorted(counts.items()) if c >= MIN_PARTS_PER_MATERIAL]
+
+
+def knob_for(key: str) -> Knob:
+    """The Knob for any shop-profile key: a listed one, a per-material
+    machinability factor, or any other setting fitted as a ratio."""
+    if key in KNOB_BY_KEY:
+        return KNOB_BY_KEY[key]
+    if key.startswith("machinability_material_"):
+        return Knob(key, "Machinability, " + key[len("machinability_material_"):]
+                    .replace("_", " ") + " ×", "", False, "Material", prior=MATERIAL_PRIOR)
+    return Knob(key, key, "", False, "Other")
 
 
 @dataclass
@@ -1067,24 +1403,36 @@ class Stats:
     median_error_pct: float = 0.0     # median |estimate/measured - 1|
     bias_pct: float = 0.0             # geometric-mean estimate/measured - 1
     within_20_pct: float = 0.0        # share of parts within 20%
+    mean_pct: float = 0.0             # average estimate/measured - 1
+    std_dev: float = 0.0              # standard deviation of estimate/measured - 1
+    log_sd: float = 0.0               # standard deviation of ln(estimate/measured)
+    relative_sd: float = 0.0          # std_dev / average estimate/measured
+
 
     @classmethod
     def of(cls, ratios) -> "Stats":
         r = np.asarray([x for x in ratios if x and x > 0 and math.isfinite(x)], dtype=float)
         if not len(r):
             return cls()
+        e = r - 1.0
         return cls(n=len(r),
-                   median_error_pct=float(np.median(np.abs(r - 1.0)) * 100.0),
+                   median_error_pct=float(np.median(np.abs(e)) * 100.0),
                    bias_pct=float((np.exp(np.mean(np.log(r))) - 1.0) * 100.0),
-                   within_20_pct=float(np.mean(np.abs(r - 1.0) <= 0.20) * 100.0))
+                   within_20_pct=float(np.mean(np.abs(e) <= 0.20) * 100.0),
+                   mean_pct=float(np.mean(e) * 100.0),
+                   std_dev=float(np.std(e, ddof=1)) if len(r) > 1 else 0.0,
+                   log_sd=float(np.std(np.log(r), ddof=1)) if len(r) > 1 else 0.0,
+                   relative_sd=(float(np.std(e, ddof=1) / np.mean(r)) if len(r) > 1
+                                else 0.0))
 
     def text(self) -> str:
         if not self.n:
             return "—"
-        side = "high" if self.bias_pct > 0 else "low"
-        return (f"typical error {self.median_error_pct:.0f}%, "
-                f"{self.within_20_pct:.0f}% of parts within ±20%, "
-                f"{abs(self.bias_pct):.0f}% {side} on average")
+        side = "high" if self.mean_pct > 0 else "low"
+        return (f"{abs(self.mean_pct):.0f}% {side} on average, std dev {self.std_dev:.2f} "
+                f"({self.relative_sd:.2f} relative), "
+                f"typical error {self.median_error_pct:.0f}%, "
+                f"{self.within_20_pct:.0f}% of parts within ±20%")
 
 
 @dataclass
@@ -1093,9 +1441,15 @@ class KnobResult:
     label: str
     baseline: float
     fitted: float
-    spread: float          # 1-sigma factor, e.g. 1.15 = about ±15%
+    spread: float          # 1-sigma factor, e.g. 1.15 = about ±15% (additive: ± in units)
     pinned: bool           # did the parts decide it (vs. the shipped value)?
     used: float            # mean share of a part's estimate it touches
+    additive: bool = False
+
+    def spread_text(self) -> str:
+        if self.additive:
+            return f"±{self.spread:.2g}"
+        return f"{(self.spread - 1) * 100:.0f}%"
 
 
 @dataclass
@@ -1114,6 +1468,30 @@ class PartResult:
     def ratio_after(self) -> float:
         return self.after / self.measured
 
+    @property
+    def ratio_held_out(self) -> float | None:
+        return self.held_out / self.measured if self.held_out else None
+
+
+@dataclass
+class Finding:
+    kind: str              # "suspect", "pattern" or "note"
+    text: str
+    part: str = ""
+
+
+@dataclass
+class DeepInfo:
+    """What the deep tune searched and found (see deep_fit)."""
+    selected: list[str]               # keys fitted
+    width: float                      # the prior width chosen, x each setting's own
+    candidates: list[str]             # labels of the settings the parts could inform
+    uninformed: list[str]             # labels of those too few parts touch
+    standard: Stats | None            # the standard settings, each part unseen
+    log: list[str]
+    findings: list[Finding]
+    seconds: float = 0.0
+
 
 @dataclass
 class Fit:
@@ -1124,6 +1502,7 @@ class Fit:
     cross_checked: Stats | None
     warnings: list[str]
     when: str = ""
+    deep: DeepInfo | None = None
 
     def values(self) -> dict:
         return {k.key: k.fitted for k in self.knobs}
@@ -1135,61 +1514,87 @@ def _profile_with(base, values: dict):
 
 def usable_knobs(base, keys) -> list[str]:
     """Settings that can be fitted: present and above zero in the profile
-    (index_time_s = 0 means a 3-axis machine, which a ratio cannot move)."""
-    return [k for k in keys if base.get(k, 0.0) > 0.0]
+    (index_time_s = 0 means a 3-axis machine, which a ratio cannot move),
+    or additive."""
+    return [k for k in keys if knob_for(k).usable(base)]
 
 
-def _estimates(parts, table, base, keys, u) -> np.ndarray:
-    prof = _profile_with(base, {k: base.get(k) * math.exp(x) for k, x in zip(keys, u)})
+def _as_knobs(knobs) -> list[Knob]:
+    return [k if isinstance(k, Knob) else knob_for(k) for k in knobs]
+
+
+def _values(base, knobs, u) -> dict:
+    return {k.key: k.value(base, float(x)) for k, x in zip(knobs, u)}
+
+
+def _estimates(parts, table, base, knobs, u) -> np.ndarray:
+    knobs = _as_knobs(knobs)
+    prof = _profile_with(base, _values(base, knobs, u))
     return np.array([max(estimate(p, table, prof).door_to_door_minutes, 1e-6)
                      for p in parts])
 
 
-def _solve(parts, table, base, keys, max_iter: int = 40, cancelled=None):
-    """Levenberg-Marquardt on u = ln(value / baseline), with Huber weights
-    (iteratively reweighted). Returns (u, J_part, residual_part)."""
-    n, k = len(parts), len(keys)
+def _rho(r):
+    a = np.abs(r)
+    return np.where(a <= HUBER, 0.5 * a * a, HUBER * a - 0.5 * HUBER * HUBER)
+
+
+def _huber_weights(r):
+    a = np.abs(r)
+    return np.where(a <= HUBER, 1.0, HUBER / np.maximum(a, 1e-12))
+
+
+def _residuals(parts, table, base, knobs, u, y) -> np.ndarray:
+    return (np.log(_estimates(parts, table, base, knobs, u)) - y) / SIGMA_PART
+
+
+def _jacobian(parts, table, base, knobs, u, r0, y, bounds) -> np.ndarray:
+    n, k = len(parts), len(knobs)
+    J = np.empty((n, k))
+    for j, kn in enumerate(knobs):
+        h = 1e-3 if kn.additive else 1e-4
+        du = np.array(u, dtype=float)
+        if du[j] + h > bounds[j][1]:
+            h = -h
+        du[j] += h
+        J[:, j] = (_residuals(parts, table, base, knobs, du, y) - r0) / h
+    return J
+
+
+def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
+           scale: float = 1.0, u0=None):
+    """Levenberg-Marquardt on u (ln of value / baseline, or the value's own
+    units for an additive knob), with Huber weights (iteratively
+    reweighted) and each knob's prior widened by `scale`. Returns
+    (u, J_part, residual_part)."""
+    knobs = _as_knobs(knobs)
+    n, k = len(parts), len(knobs)
     y = np.log([p.measured for p in parts])
-    lo, hi = -math.log(BOUND), math.log(BOUND)
-    step = 1e-4
-
-    def part_res(u):
-        return (np.log(_estimates(parts, table, base, keys, u)) - y) / SIGMA_PART
-
-    def jac(u, r0):
-        J = np.empty((n, k))
-        for j in range(k):
-            du = np.array(u, dtype=float)
-            h = step if du[j] + step <= hi else -step
-            du[j] += h
-            J[:, j] = (part_res(du) - r0) / h
-        return J
-
-    def weights(r):
-        a = np.abs(r)
-        return np.where(a <= HUBER, 1.0, HUBER / np.maximum(a, 1e-12))
+    bounds = [kn.bounds(base) for kn in knobs]
+    lo = np.array([b[0] for b in bounds])
+    hi = np.array([b[1] for b in bounds])
+    sig = np.array([kn.prior for kn in knobs]) * scale
 
     def cost(u, r):
-        a = np.abs(r)
-        rho = np.where(a <= HUBER, 0.5 * a * a, HUBER * a - 0.5 * HUBER * HUBER)
-        return float(np.sum(rho) + 0.5 * np.sum((u / SIGMA_PRIOR) ** 2))
+        return float(np.sum(_rho(r)) + 0.5 * np.sum((u / sig) ** 2)) if k else \
+            float(np.sum(_rho(r)))
 
-    u = np.zeros(k)
-    r = part_res(u)
+    u = np.zeros(k) if u0 is None else np.clip(np.asarray(u0, dtype=float), lo, hi)
+    r = _residuals(parts, table, base, knobs, u, y)
     c = cost(u, r)
     lam = 1e-2
-    J = jac(u, r) if k else np.zeros((n, 0))
+    J = _jacobian(parts, table, base, knobs, u, r, y, bounds) if k else np.zeros((n, 0))
     for _ in range(max_iter):
         if k == 0 or (cancelled is not None and cancelled()):
             break
-        w = weights(r)
-        A = J.T @ (J * w[:, None]) + np.eye(k) / SIGMA_PRIOR ** 2
-        g = J.T @ (w * r) + u / SIGMA_PRIOR ** 2
+        w = _huber_weights(r)
+        A = J.T @ (J * w[:, None]) + np.diag(1.0 / sig ** 2)
+        g = J.T @ (w * r) + u / sig ** 2
         improved = False
         for _try in range(8):
             delta = np.linalg.solve(A + lam * np.diag(np.diag(A)), -g)
             u_new = np.clip(u + delta, lo, hi)
-            r_new = part_res(u_new)
+            r_new = _residuals(parts, table, base, knobs, u_new, y)
             c_new = cost(u_new, r_new)
             if c_new < c - 1e-12:
                 improved = True
@@ -1202,8 +1607,31 @@ def _solve(parts, table, base, keys, max_iter: int = 40, cancelled=None):
         lam = max(lam / 3.0, 1e-7)
         if moved < 1e-5:
             break
-        J = jac(u, r)
+        J = _jacobian(parts, table, base, knobs, u, r, y, bounds)
     return u, J, r
+
+
+def _knob_results(knobs, base, u, J, r, scale: float = 1.0) -> list[KnobResult]:
+    """Fitted values with their uncertainty from the curvature at the
+    answer, scaled by how scattered the parts really are (not just the
+    assumed 25%)."""
+    n, k = J.shape
+    sig = np.array([kn.prior for kn in knobs]) * scale
+    w = _huber_weights(r)
+    A = J.T @ (J * w[:, None]) + np.diag(1.0 / sig ** 2) if k else np.zeros((0, 0))
+    scatter = float(np.sum(w * r * r) / max(n - min(k, n - 1), 1))
+    cov = np.linalg.inv(A) * max(scatter, 1.0) if k else np.zeros((0, 0))
+    sd = np.sqrt(np.clip(np.diag(cov), 0.0, None)) if k else np.zeros(0)
+    used = (np.mean(np.abs(J), axis=0) * SIGMA_PART * sig) if k else np.zeros(0)
+    out = []
+    for j, kn in enumerate(knobs):
+        out.append(KnobResult(
+            key=kn.key, label=kn.label, baseline=kn.baseline(base),
+            fitted=kn.value(base, u[j]),
+            spread=float(sd[j]) if kn.additive else math.exp(sd[j]),
+            pinned=bool(sd[j] < 0.5 * sig[j] and used[j] > 0.01),
+            used=float(used[j]), additive=kn.additive))
+    return out
 
 
 def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
@@ -1213,33 +1641,15 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     parts = [p for p in parts if p.measured and p.measured > 0]
     if not parts:
         raise ValueError("no parts with a measured time to fit to")
-    keys = usable_knobs(base, keys)
+    knobs = [kn for kn in _as_knobs(keys) if kn.usable(base)]
     if progress:
         progress("Fitting…")
-    u, J, r = _solve(parts, table, base, keys, cancelled=cancelled)
-    n, k = len(parts), len(keys)
+    u, J, r = _solve(parts, table, base, knobs, cancelled=cancelled)
+    n, k = len(parts), len(knobs)
+    results_k = _knob_results(knobs, base, u, J, r)
 
-    # Uncertainty from the curvature at the answer, scaled by how scattered
-    # the parts really are (not just the assumed 25%).
-    w = np.where(np.abs(r) <= HUBER, 1.0, HUBER / np.maximum(np.abs(r), 1e-12))
-    A = J.T @ (J * w[:, None]) + np.eye(k) / SIGMA_PRIOR ** 2
-    scatter = float(np.sum(w * r * r) / max(n - min(k, n - 1), 1))
-    cov = np.linalg.inv(A) * max(scatter, 1.0) if k else np.zeros((0, 0))
-    sd = np.sqrt(np.clip(np.diag(cov), 0.0, None)) if k else np.zeros(0)
-    used = (np.mean(np.abs(J), axis=0) * SIGMA_PART) if k else np.zeros(0)
-
-    knobs = []
-    for j, key in enumerate(keys):
-        knob = KNOB_BY_KEY.get(key)
-        b = base.get(key)
-        knobs.append(KnobResult(
-            key=key, label=knob.label if knob else key, baseline=b,
-            fitted=b * math.exp(u[j]), spread=math.exp(sd[j]),
-            pinned=bool(sd[j] < 0.5 * SIGMA_PRIOR and used[j] > 0.01),
-            used=float(used[j])))
-
-    before = _estimates(parts, table, base, keys, np.zeros(k))
-    after = _estimates(parts, table, base, keys, u)
+    before = _estimates(parts, table, base, knobs, np.zeros(k))
+    after = _estimates(parts, table, base, knobs, u)
     results = [PartResult(p.entry, p.measured, float(b), float(a))
                for p, b, a in zip(parts, before, after)]
 
@@ -1254,8 +1664,8 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
                 progress(f"Cross-checking… {f + 1} / {folds}")
             test = order[f::folds]
             train = [parts[i] for i in order if i not in set(test)]
-            u_f, _J, _r = _solve(train, table, base, keys, max_iter=25, cancelled=cancelled)
-            est = _estimates([parts[i] for i in test], table, base, keys, u_f)
+            u_f, _J, _r = _solve(train, table, base, knobs, max_iter=25, cancelled=cancelled)
+            est = _estimates([parts[i] for i in test], table, base, knobs, u_f)
             for i, e in zip(test, est):
                 results[i].held_out = float(e)
         held = [p.held_out / p.measured for p in results if p.held_out]
@@ -1263,8 +1673,8 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
 
     stats_before = Stats.of([p.ratio_before for p in results])
     stats_after = Stats.of([p.ratio_after for p in results])
-    warnings = _warnings(results, knobs, stats_before, stats_after, cv)
-    return Fit(knobs=knobs, parts=results, before=stats_before, after=stats_after,
+    warnings = _warnings(results, results_k, stats_before, stats_after, cv)
+    return Fit(knobs=results_k, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
                when=datetime.now().isoformat(timespec="seconds"))
 
@@ -1299,6 +1709,551 @@ def _warnings(parts, knobs, before, after, cv) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# the deep tune: every setting the parts can inform, each held as firmly as
+# parts it has not seen say it should be
+# ---------------------------------------------------------------------------
+#
+# The standard fit moves the settings you tick, each held near its shipped
+# value by the same prior. With 30-odd parts and 40 settings that could move,
+# ticking more is not simply better: each one fitted freely is one more way
+# to chase the noise in a few parts, and the estimate of the NEXT part gets
+# worse even as the fitted parts look better. Ticking fewer throws away what
+# the parts do say. The deep tune settles it the only honest way: by how
+# well each choice estimates parts it was not fitted to.
+#
+#   1. Every setting your parts could inform is fitted: one that moves the
+#      estimate of at least MIN_PARTS_PER_KNOB parts by MIN_EFFECT or more.
+#      A setting identical in effect to another (a material whose family has
+#      no other material in the library) is dropped.
+#   2. What is chosen is how FIRMLY each group of settings (calibration,
+#      material, tolerance, roughing, ...) is held to its shipped value: the
+#      width of its prior, from 1/8 of the usual to 4x it, or held exactly
+#      (off). A tight prior lets a setting move only as far as many parts
+#      agree; a loose one lets a few parts move it. Around the current answer
+#      the estimate is linearised, and on that linear model leave-one-out
+#      cross-validation is exact and costs one small matrix solve (the
+#      hat-matrix identity e_-i = e_i / (1 - h_ii)), so every width for every
+#      group can be scored, group by group, until none improves.
+#   3. The settings are fitted properly at those widths (the full nonlinear
+#      estimate), the estimate is linearised again at the new answer, and 2
+#      repeats until the widths settle.
+#   4. The whole search is then run again with each part left out in turn,
+#      and that part estimated by the result: the honest figure for a new
+#      part, search and all. The standard settings get the same treatment,
+#      so the two can be compared fairly; if the search did not beat them,
+#      it says so.
+#   5. The unseen errors are examined: parts far outside the rest (a record
+#      to check), and errors that follow something about the part (material,
+#      tolerance, size, holes...) that the settings do not yet capture.
+#
+# Tried and not kept, on a synthetic shop with known settings, noise and bad
+# records (35 parts fitted, 300 held back, 8 draws): choosing settings one at
+# a time (forward/backward stepwise on the same cross-validation) left the
+# held-back log std dev at 0.28 against 0.25 for this, because which
+# settings it picked swung with the draw; averaging it over resamplings
+# (bagging) gained little and biased the estimates 15-20% low. The standard
+# fit gave 0.33, fitting exactly the true settings 0.23, and the noise floor
+# was 0.20.
+
+MIN_PARTS_PER_KNOB = 3
+MIN_EFFECT = 0.05            # a one-sigma move changes the part's estimate by 5%
+WIDTHS = (0.125, 0.25, 0.5, 1.0, 2.0, 4.0)   # prior widths tried, x the knob's own
+DEEP_ROUNDS = 4
+MIN_DEEP_PARTS = 8
+
+
+class Cancelled(RuntimeError):
+    pass
+
+
+def candidate_knobs(parts, base) -> list[Knob]:
+    """Everything the deep tune may move, for these parts."""
+    seen, out = set(), []
+    for kn in list(KNOBS) + material_knobs(parts):
+        if kn.key not in seen and kn.usable(base):
+            seen.add(kn.key)
+            out.append(kn)
+    return out
+
+
+def _informed(J, knobs) -> np.ndarray:
+    """Which knobs move enough parts' estimates to be fitted from them, with
+    any whose effect duplicates an earlier knob's removed."""
+    sig = np.array([kn.prior for kn in knobs])
+    effect = np.abs(J) * SIGMA_PART * sig[None, :]
+    ok = (effect >= MIN_EFFECT).sum(axis=0) >= MIN_PARTS_PER_KNOB
+    norms = np.linalg.norm(J, axis=0)
+    kept: list[int] = []
+    for j in range(J.shape[1]):
+        if not ok[j]:
+            continue
+        for i in kept:
+            cos = abs(float(J[:, i] @ J[:, j])) / max(norms[i] * norms[j], 1e-300)
+            if cos > 0.999:
+                ok[j] = False
+                break
+        if ok[j]:
+            kept.append(j)
+    return ok
+
+
+def _loo_linear(J, z, w, sig, S) -> float:
+    """Mean Huber loss of the leave-one-out residuals of the linearised fit
+    on the knobs in S, each with prior sig[j] (exact for the linear model)."""
+    if not S:
+        return float(np.mean(_rho(-z)))
+    idx = sorted(S)
+    Js = J[:, idx]
+    A = Js.T @ (Js * w[:, None]) + np.diag(1.0 / sig[idx] ** 2)
+    try:
+        Ainv = np.linalg.inv(A)
+    except np.linalg.LinAlgError:
+        return float("inf")
+    u = Ainv @ (Js.T @ (w * z))
+    r = Js @ u - z
+    h = w * np.einsum("ij,jk,ik->i", Js, Ainv, Js)
+    e = r / np.maximum(1.0 - h, 1e-6)
+    return float(np.mean(_rho(e)))
+
+
+#: Not shrunk like the rest, as a regression's intercept is not: the shipped
+#: values can be off by a shop-wide factor (40% low is common) and holding
+#: this near 1 would make every other setting lean to cover it.
+INTERCEPT_KEY = "calibrate_overall"
+INTERCEPT_WIDTH = 4.0
+
+
+def _choose_width(J, z, w, sig, allowed, free, cancelled=None):
+    """(loss, width): the one prior width, x each knob's own, under which
+    the linearised fit of the `allowed` knobs best estimates each part left
+    out. `free` knobs keep INTERCEPT_WIDTH whatever the width."""
+    best = None
+    for s in WIDTHS:
+        if cancelled is not None and cancelled():
+            raise Cancelled("Stopped.")
+        eff = sig * np.where(free, INTERCEPT_WIDTH, s)
+        loss = _loo_linear(J, z, w, eff, allowed)
+        if best is None or loss < best[0] - 1e-12:
+            best = (loss, s)
+    return best
+
+
+def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUNDS,
+                 cancelled=None, log=None):
+    """The search (steps 1-3 above) on `parts`. Returns (indices of the
+    knobs fitted, the prior width of every knob, u over all knobs, informed
+    mask, the width chosen)."""
+    K = len(knobs)
+    y = np.log([p.measured for p in parts])
+    sig = np.array([kn.prior for kn in knobs])
+    free = np.array([kn.key == INTERCEPT_KEY for kn in knobs])
+    bounds = [kn.bounds(base) for kn in knobs]
+    u = np.zeros(K) if u_init is None else np.array(u_init, dtype=float)
+    allowed = None
+    width = None
+    idx, per_knob = [], np.zeros(K)
+    for rnd in range(rounds):
+        if cancelled is not None and cancelled():
+            raise Cancelled("Stopped.")
+        r = _residuals(parts, table, base, knobs, u, y)
+        J = _jacobian(parts, table, base, knobs, u, r, y, bounds)
+        if allowed is None:
+            ok = _informed(J, knobs)
+            allowed = [j for j in range(K) if ok[j]]
+        prev = width
+        # On the linear model a residual is J u - z, so z = J u - r here.
+        loss, width = _choose_width(J, J @ u - r, _huber_weights(r), sig, allowed, free,
+                                    cancelled)
+        idx = list(allowed)
+        per_knob = np.zeros(K)
+        per_knob[idx] = np.where(free[idx], INTERCEPT_WIDTH, width)
+        sub = [knobs[i] for i in idx]
+        u_sub, _J, _r = _solve(parts, table, base, sub, max_iter=30, cancelled=cancelled,
+                               scale=per_knob[idx], u0=u[idx])
+        u = np.zeros(K)
+        u[idx] = u_sub
+        if log is not None:
+            log.append(f"Round {rnd + 1}: prior width x{width:g}, linearised unseen loss "
+                       f"{loss:.3f}")
+        if prev == width:
+            break
+    ok = np.zeros(K, dtype=bool)
+    ok[allowed or []] = True
+    return idx, per_knob, u, ok, (width or 1.0)
+
+
+def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = True,
+             progress=None, cancelled=None) -> Fit:
+    """The deep tune (see above). Slow by design: minutes for 30-odd parts.
+    `seed_keys` are the standard settings it is compared against (default:
+    the ones ticked by default)."""
+    t0 = time.perf_counter()
+    parts = [p for p in parts if p.measured and p.measured > 0]
+    n = len(parts)
+    if n < MIN_DEEP_PARTS:
+        raise ValueError(f"the deep tune needs at least {MIN_DEEP_PARTS} measured parts "
+                         f"(it judges every setting on parts it has not seen); "
+                         f"there are {n}")
+    seed = set(seed_keys or [k.key for k in KNOBS if k.default])
+    knobs = candidate_knobs(parts, base)
+    K = len(knobs)
+    say = progress or (lambda _m: None)
+
+    def stop():
+        return cancelled is not None and cancelled()
+
+    log: list[str] = []
+    say(f"Searching {K} settings…")
+    idx, per_knob, u, informed, width = _deep_select(parts, table, base, knobs,
+                                                     cancelled=cancelled, log=log)
+    chosen = [knobs[i] for i in idx]
+    y = np.log([p.measured for p in parts])
+    r = _residuals(parts, table, base, knobs, u, y)
+    bounds = [kn.bounds(base) for kn in chosen]
+    J = _jacobian(parts, table, base, chosen, u[idx], r, y, bounds) if idx else np.zeros((n, 0))
+    knob_results = _knob_results(chosen, base, u[idx], J, r, per_knob[idx])
+
+    before = _estimates(parts, table, base, knobs, np.zeros(K))
+    after = _estimates(parts, table, base, knobs, u)
+    results = [PartResult(p.entry, p.measured, float(b), float(a))
+               for p, b, a in zip(parts, before, after)]
+    measured = np.array([p.measured for p in parts])
+
+    # The standard settings, each part unseen, for comparison.
+    std = [kn for kn in _as_knobs(sorted(seed)) if kn.usable(base)]
+    standard = None
+    if std:
+        std_held = np.full(n, np.nan)
+        u_std, _J, _r = _solve(parts, table, base, std, cancelled=cancelled)
+        for i in range(n):
+            if stop():
+                raise Cancelled("Stopped.")
+            say(f"Standard settings on unseen parts… {i + 1} / {n}")
+            train = parts[:i] + parts[i + 1:]
+            u_i, _J, _r = _solve(train, table, base, std, max_iter=20, cancelled=cancelled,
+                                 u0=u_std)
+            std_held[i] = _estimates([parts[i]], table, base, std, u_i)[0]
+        standard = Stats.of(list(std_held / measured))
+
+    cv = None
+    if nested:
+        for i in range(n):
+            if stop():
+                raise Cancelled("Stopped.")
+            say(f"Repeating the search with each part unseen… {i + 1} / {n}")
+            train = parts[:i] + parts[i + 1:]
+            _idx, _w, u_i, _ok, _g = _deep_select(train, table, base, knobs, u_init=u,
+                                                  rounds=2, cancelled=cancelled)
+            results[i].held_out = float(_estimates([parts[i]], table, base, knobs, u_i)[0])
+        cv = Stats.of([p.ratio_held_out for p in results])
+
+    say("Looking for patterns in what is left…")
+    tuned = _profile_with(base, _values(base, knobs, u))
+    findings = diagnose(parts, results, table, tuned, chosen,
+                        [knobs[j] for j in range(K) if informed[j]],
+                        [knobs[j] for j in range(K) if not informed[j]])
+    if cv is not None and standard is not None and standard.n:
+        if cv.log_sd >= standard.log_sd * 0.98:
+            findings.insert(0, Finding("note", (
+                f"The deep tune did not beat the standard settings on parts it had not "
+                f"seen (relative std dev {cv.relative_sd:.2f} against "
+                f"{standard.relative_sd:.2f}): these parts do not say enough to move more "
+                f"settings. Use the standard Fit, or add parts.")))
+        else:
+            findings.insert(0, Finding("note", (
+                f"On parts it had not seen, the deep tune's relative std dev is "
+                f"{cv.relative_sd:.2f}, against {standard.relative_sd:.2f} for the "
+                f"standard settings.")))
+
+    stats_before = Stats.of([p.ratio_before for p in results])
+    stats_after = Stats.of([p.ratio_after for p in results])
+    warnings = _warnings(results, knob_results, stats_before, stats_after, None)
+    warnings = [w for w in warnings
+                if not w.startswith(("Still far off", "Loosely set"))]
+    info = DeepInfo(selected=[kn.key for kn in chosen], width=width,
+                    candidates=[knobs[j].label for j in range(K) if informed[j]],
+                    uninformed=[knobs[j].label for j in range(K) if not informed[j]],
+                    standard=standard, log=log, findings=findings,
+                    seconds=time.perf_counter() - t0)
+    return Fit(knobs=knob_results, parts=results, before=stats_before, after=stats_after,
+               cross_checked=cv, warnings=warnings,
+               when=datetime.now().isoformat(timespec="seconds"), deep=info)
+
+
+# ---------------------------------------------------------------------------
+# diagnosis: what the remaining misses have in common
+# ---------------------------------------------------------------------------
+
+SUSPECT_Z = 3.0              # robust z-score of a part's unseen error
+SUSPECT_MIN = math.log(1.5)  # ...and at least 50% off
+PATTERN_T = 2.5              # how clearly a group or trend stands out
+PATTERN_MIN = math.log(1.15) # ...and by at least 15%
+
+
+def term_shares(est) -> dict[str, float]:
+    """Where an estimate's minutes go, by kind, as shares of the total."""
+    groups: dict[str, float] = {}
+
+    def add(k, m):
+        if m > 0:
+            groups[k] = groups.get(k, 0.0) + m
+
+    for t in est.terms:
+        name = t.name.lower()
+        if t.name in cycle_time.HAND_TERMS:
+            add("hand work", t.minutes)
+        elif t.name in ("Holes", "Tapping", "ID boring"):
+            add("holes", t.minutes)
+        elif "index" in name or name.startswith("turn 180"):
+            add("indexing", t.minutes)
+        elif ("rough" in name or t.name in ("Tab channel", "Facing", "Part-off",
+                                             "Live-tool milling", "Grooving")):
+            add("roughing", t.minutes)
+        else:
+            add("finishing", t.minutes)
+    add("rapids", est.rapid_minutes)
+    add("tool changes", est.tool_change_minutes)
+    add("load/unload", est.load_unload_minutes)
+    add("per-part overhead", est.part_overhead_minutes)
+    total = sum(groups.values()) or 1.0
+    return {k: v / total for k, v in sorted(groups.items(), key=lambda kv: -kv[1])}
+
+
+def _tolerance_group(t) -> str:
+    if t is None or t <= 0:
+        return "not entered"
+    for limit, text in ((0.0005, "±0.0005 in or tighter"), (0.001, "±0.001 in"),
+                        (0.002, "±0.002 in")):
+        if t <= limit * (1 + 1e-6):
+            return text
+    return "looser than ±0.002 in"
+
+
+def _attributes(p: Prepared, est):
+    """({attribute: group}, {quantity: value}) describing one part."""
+    f = p.features
+    family = cycle_time.material_family(p.material) or "other"
+    areas = cycle_time.finishing_areas(f, p.results)
+    total_area = areas.planar + areas.curved + areas.freeform + areas.hole_walls
+    contoured = (areas.curved + areas.freeform) / total_area if total_area > 0 else 0.0
+    from partestimator.materials_db import canonical
+
+    cats = {
+        "Material family": family,
+        "Material": canonical(p.material) or p.material,
+        "Process": p.removal,
+        "Operations": str(p.operations) if p.operations < 3 else "3 or more",
+        "Finish": ("32 µin or finer" if p.finish_uin <= 32 else
+                   "63 µin" if p.finish_uin <= 63 else "125 µin or rougher"),
+        "Tolerance": _tolerance_group(p.tolerance),
+        "Stock": p.entry.stock_type or "plate",
+        "Fixturing": "tabbed" if p.results.get("fixture") is not None else "vise",
+        "Tapped holes": ("tapped" if any(t.name == "Tapping" and t.minutes > 0
+                                         for t in est.terms) else "none tapped"),
+        "Surface": "contoured" if contoured >= 0.15 else "mostly flat",
+    }
+    stock_vol = float(f.get("stock_volume_in3") or 0.0)
+    nums = {
+        "stock size": stock_vol,
+        "material removed": max(stock_vol - float(f.get("volume_in3") or 0.0), 0.0),
+        "hole count": float(f.get("hole_count") or 0.0),
+        "finished area": total_area,
+        "edge length": float(f.get("convex_edge_length_in") or 0.0),
+        "estimated time": est.door_to_door_minutes,
+    }
+    return cats, nums
+
+
+#: What could absorb a pattern in each attribute: knob keys, in order.
+def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
+    if attr == "Material family":
+        fam = next((f for f in cycle_time.MACHINABILITY_FAMILIES if f.lower() == group.lower()),
+                   None)
+        return [cycle_time.machinability_family_key(fam)] if fam else []
+    if attr == "Material":
+        fam = cycle_time.material_family(group)
+        out = [cycle_time.machinability_material_key(group)]
+        if fam:
+            out.append(cycle_time.machinability_family_key(fam))
+        return out
+    if attr == "Process":
+        return (["lathe_load_unload_min", "turn_rough_duty", "turret_index_s"]
+                if group == "lathe" else ["calibrate_roughing", "load_unload_base_min"])
+    if attr == "Operations":
+        return ["load_unload_base_min", "tool_change_s", "part_overhead_min"]
+    if attr == "Finish":
+        return {"32 µin or finer": ["finish_ra_factor_32uin", "finish_ra_factor_16uin",
+                                    "spring_pass_fraction"],
+                "63 µin": ["finish_ra_factor_63uin"]}.get(group, ["calibrate_finishing"])
+    if attr == "Tolerance":
+        return {"±0.0005 in or tighter": ["tolerance_factor_0005in"],
+                "±0.001 in": ["tolerance_factor_001in"],
+                "±0.002 in": ["tolerance_factor_002in"]}.get(group, [])
+    if attr == "Fixturing":
+        return ["tab_breakoff_s", "fixture_channel_mrr_fraction", "fixture_turn_s"]
+    if attr == "Tapped holes":
+        return ["tap_overhead_s", "calibrate_holes"]
+    if attr == "Surface":
+        return ["calibrate_freeform"] if group == "contoured" else ["calibrate_finishing"]
+    if attr == "Stock":
+        return []
+    return {
+        "stock size": ["load_unload_per_lb_min", "calibrate_roughing"],
+        "material removed": ["calibrate_roughing", "rough_pocket_duty"],
+        "hole count": ["hole_position_s", "calibrate_holes"],
+        "finished area": ["calibrate_finishing", "calibrate_freeform"],
+        "edge length": ["deburr_rate_ipm"],
+        "estimated time": ["part_overhead_min", "load_unload_base_min"],
+    }.get(attr, [])
+
+
+def _remedy_text(keys, chosen, informed, uninformed) -> str:
+    chosen_k = {k.key for k in chosen}
+    informed_k = {k.key for k in informed}
+    uninformed_k = {k.key for k in uninformed}
+    label = lambda key: knob_for(key).label  # noqa: E731
+    for key in keys:
+        if key in chosen_k:
+            return (f"{label(key)} is fitted and it remains: these parts disagree with "
+                    f"each other here, so check their inputs.")
+    for key in keys:
+        if key in informed_k:
+            return (f"{label(key)} was tried and did not help parts it had not seen: "
+                    f"more parts like these would settle it.")
+    for key in keys:
+        if key in uninformed_k or key.startswith("machinability_material_"):
+            return f"Too few parts touch {label(key)} to fit it: add more parts like these."
+    if keys:
+        return f"Look at {label(keys[0])}."
+    return "Nothing in the estimate models this yet."
+
+
+def _welch(a, b) -> float:
+    a, b = np.asarray(a), np.asarray(b)
+    va = np.var(a, ddof=1) / len(a) if len(a) > 1 else 0.0
+    vb = np.var(b, ddof=1) / len(b) if len(b) > 1 else 0.0
+    se = math.sqrt(va + vb)
+    return float((np.mean(a) - np.mean(b)) / se) if se > 0 else 0.0
+
+
+def _spearman(x, y) -> float:
+    rx = np.argsort(np.argsort(x)).astype(float)
+    ry = np.argsort(np.argsort(y)).astype(float)
+    if np.std(rx) == 0 or np.std(ry) == 0:
+        return 0.0
+    return float(np.corrcoef(rx, ry)[0, 1])
+
+
+def _pct(log_ratio: float) -> str:
+    return f"{math.exp(log_ratio) - 1:+.0%}"
+
+
+def diagnose(parts, results, table, profile, chosen=(), informed=(), uninformed=()) -> list:
+    """Findings on the unseen errors (held_out, else the fitted ones).
+
+    Patterns are looked for first, over every part: a whole material that
+    runs long is a pattern, not a handful of bad records. A part is then a
+    record to check only if it is far off even against the other parts of
+    its pattern."""
+    out: list[Finding] = []
+    n = len(parts)
+    ratios = [(r.ratio_held_out or r.ratio_after) for r in results]
+    e = np.log(np.asarray(ratios, dtype=float))
+    ests = [estimate(p, table, profile) for p in parts]
+    attrs = [_attributes(p, est) for p, est in zip(parts, ests)]
+
+    # --- patterns ----------------------------------------------------------------
+    patterns = []                    # (|t|, text)
+    shift = np.zeros(n)              # each part's share of the strongest group pattern
+    strength = np.zeros(n)
+    if n >= 6:
+        for attr in attrs[0][0]:
+            groups: dict[str, list[int]] = {}
+            for i, (cats, _nums) in enumerate(attrs):
+                groups.setdefault(cats[attr], []).append(i)
+            if len(groups) < 2:
+                continue
+            for g, members in groups.items():
+                others = [i for i in range(n) if i not in members]
+                if len(members) < 3 or len(others) < 3:
+                    continue
+                t = _welch(e[members], e[others])
+                m_in, m_out = float(np.median(e[members])), float(np.median(e[others]))
+                if abs(t) >= PATTERN_T and abs(m_in - m_out) >= PATTERN_MIN:
+                    side = "high" if m_in > m_out else "low"
+                    text = (f"{attr} {g}: these {len(members)} parts come out "
+                            f"{_pct(m_in)} (median), against {_pct(m_out)} for the rest "
+                            f"(estimate {side}). "
+                            + _remedy_text(_remedies(attr, g), chosen, informed, uninformed))
+                    patterns.append((abs(t), text))
+                    for i in members:
+                        if abs(t) > strength[i]:
+                            strength[i], shift[i] = abs(t), m_in - m_out
+        for attr in attrs[0][1]:
+            x = np.array([nums[attr] for _c, nums in attrs], dtype=float)
+            if np.ptp(x) <= 0:
+                continue
+            rho = _spearman(x, e)
+            t = rho * math.sqrt((n - 2) / max(1.0 - rho * rho, 1e-9))
+            order = np.argsort(x)
+            third = max(n // 3, 2)
+            lo = float(np.median(e[order[:third]]))
+            hi = float(np.median(e[order[-third:]]))
+            if abs(t) >= PATTERN_T and abs(hi - lo) >= PATTERN_MIN:
+                text = (f"The error follows {attr}: the smallest third come out {_pct(lo)}, "
+                        f"the largest third {_pct(hi)} (medians; rank correlation "
+                        f"{rho:+.2f}). "
+                        + _remedy_text(_remedies(attr, ""), chosen, informed, uninformed))
+                patterns.append((abs(t), text))
+
+    # --- records to check ----------------------------------------------------
+    adj = e - shift
+    med = float(np.median(adj))
+    mad = max(float(np.median(np.abs(adj - med))) * 1.4826, 0.02)
+    z = (adj - med) / mad
+    suspects = [i for i in range(n)
+                if abs(z[i]) >= SUSPECT_Z and abs(adj[i] - med) >= SUSPECT_MIN]
+    for i in sorted(suspects, key=lambda i: -abs(z[i])):
+        p, est = parts[i], ests[i]
+        shares = term_shares(est)
+        top = ", ".join(f"{k} {v:.0%}" for k, v in list(shares.items())[:3])
+        if adj[i] > med:
+            why = ("The estimate is far ABOVE the measured time. Is the measured time per "
+                   "part, not per lot? Fewer operations, a smaller stock or a looser finish "
+                   "than entered?")
+        else:
+            why = ("The estimate is far BELOW the measured time. Does the measured time "
+                   "include setup, first-article inspection or rework? Is there work the "
+                   "estimate does not model (EDM, grinding, hand fitting, a 4th axis)? A "
+                   "harder material or tighter tolerance than entered?")
+        shown = results[i].held_out or results[i].after
+        out.append(Finding("suspect", (
+            f"{p.entry.part}: {ratios[i] - 1:+.0%} on a part the fit had not seen "
+            f"(measured {p.measured:,.1f} min, estimated {shown:,.1f}); "
+            f"{abs(z[i]):.1f}x the usual scatter. Its estimate is {top}. {why}"),
+            part=p.entry.part))
+    if suspects and n - len(suspects) >= 3:
+        rest = [ratios[i] for i in range(n) if i not in suspects]
+        everything, cleaner = Stats.of(ratios), Stats.of(rest)
+        out.append(Finding("note", (
+            f"Without the {len(suspects)} part{'s' if len(suspects) != 1 else ''} flagged "
+            f"above, the relative std dev on unseen parts would be "
+            f"{cleaner.relative_sd:.2f} instead of {everything.relative_sd:.2f}. If their "
+            f"records are wrong, fix or untick them and tune again.")))
+
+    for _t, text in sorted(patterns, key=lambda x: -x[0]):
+        out.append(Finding("pattern", text))
+    if not patterns:
+        out.append(Finding("note", (
+            "No pattern stands out in what is left: the remaining scatter does not follow "
+            "material, process, operations, finish, tolerance, stock, fixturing, holes, "
+            "surface, size or time. It is part to part -- in the measured times as much as "
+            "in the estimate. Better records (the same clock rules for every part) are now "
+            "the way to lower it.")))
+    return out
+
+
 def save_fit(result: Fit, folder: Path | None = None) -> Path:
     """Write the fitted values into shop_tuning.csv (replacing any earlier
     fit, keeping hand-set rows) and the summary beside it."""
@@ -1319,9 +2274,17 @@ def save_fit(result: Fit, folder: Path | None = None) -> Path:
         "median_error_before_pct": round(result.before.median_error_pct, 1),
         "cross_checked_error_pct": (round(result.cross_checked.median_error_pct, 1)
                                     if result.cross_checked else None),
+        "std_dev": round(result.after.std_dev, 3),
+        "cross_checked_std_dev": (round(result.cross_checked.std_dev, 3)
+                                  if result.cross_checked else None),
         "values": {k.key: k.fitted for k in result.knobs},
         "tool_version": __version__,
     }
+    if result.deep is not None:
+        summary["deep"] = {"width": result.deep.width,
+                           "selected": result.deep.selected,
+                           "standard_std_dev": (round(result.deep.standard.std_dev, 3)
+                                                if result.deep.standard else None)}
     (folder / SUMMARY_FILE).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return path
 
@@ -1369,20 +2332,44 @@ def prepare_library(library: Library, table, base, entries=None):
 
 
 def format_report(result: Fit) -> str:
-    lines = [f"Fitted to {len(result.parts)} part(s).", ""]
+    deep = result.deep
+    head = "Deep tune" if deep else "Fitted to"
+    lines = [f"{head} {len(result.parts)} part(s)"
+             + (f", {deep.seconds:,.0f} s." if deep else "."), ""]
     lines.append(f"  Shipped values: {result.before.text()}")
     lines.append(f"  Tuned values:   {result.after.text()}")
     if result.cross_checked:
-        lines.append(f"  On parts the fit did not see: {result.cross_checked.text()}")
-    lines += ["", f"  {'setting':<30s} {'shipped':>10s} {'tuned':>10s}  {'± (1 sigma)':>12s}"]
+        what = ("the whole search repeated with each part left out"
+                if deep else "parts the fit did not see")
+        lines.append(f"  Unseen ({what}): {result.cross_checked.text()}")
+    if deep and deep.standard and deep.standard.n:
+        lines.append(f"  Standard settings, unseen: {deep.standard.text()}")
+    lines += ["", f"  {'setting':<34s} {'shipped':>10s} {'tuned':>10s}  {'± (1 sigma)':>12s}"]
     for k in result.knobs:
-        note = "" if k.pinned else "   (loosely set)"
-        lines.append(f"  {k.label:<30s} {k.baseline:10.4g} {k.fitted:10.4g}  "
-                     f"{(k.spread - 1) * 100:11.0f}%{note}")
-    lines += ["", f"  {'part':<28s} {'measured':>9s} {'shipped':>9s} {'tuned':>9s} {'error':>7s}"]
-    for p in sorted(result.parts, key=lambda p: -abs(math.log(p.ratio_after))):
+        note = "" if k.pinned or deep else "   (loosely set)"
+        lines.append(f"  {k.label[:34]:<34s} {k.baseline:10.4g} {k.fitted:10.4g}  "
+                     f"{k.spread_text():>12s}{note}")
+    if deep:
+        lines += ["", f"  Prior width chosen: x{deep.width:g} each setting's own "
+                      f"(how far the parts may pull a setting from shipped).",
+                  f"  Settings these parts could inform ({len(deep.candidates)}): "
+                  + ", ".join(deep.candidates)]
+        if deep.uninformed:
+            lines.append(f"  Too few parts touch ({len(deep.uninformed)}): "
+                         + ", ".join(deep.uninformed))
+        lines += [f"  {s}" for s in deep.log]
+    held = any(p.held_out for p in result.parts)
+    lines += ["", f"  {'part':<28s} {'measured':>9s} {'shipped':>9s} {'tuned':>9s} {'error':>7s}"
+              + (f" {'unseen':>7s}" if held else "")]
+    for p in sorted(result.parts, key=lambda p: -abs(math.log(p.ratio_held_out
+                                                              or p.ratio_after))):
+        unseen = f" {p.ratio_held_out - 1:+7.0%}" if p.held_out else ""
         lines.append(f"  {p.entry.part[:28]:<28s} {p.measured:9.2f} {p.before:9.2f} "
-                     f"{p.after:9.2f} {p.ratio_after - 1:+7.0%}")
+                     f"{p.after:9.2f} {p.ratio_after - 1:+7.0%}{unseen}")
+    if deep and deep.findings:
+        lines.append("")
+        marks = {"suspect": "? ", "pattern": "~ ", "note": "- "}
+        lines += [f"  {marks.get(f.kind, '- ')}{f.text}" for f in deep.findings]
     if result.warnings:
         lines.append("")
         lines += [f"  ! {w}" for w in result.warnings]
@@ -1397,6 +2384,32 @@ def run_cli(args) -> int:
     lib = Library.load(folder)
     for err in lib.errors:
         print(f"warning: {LIBRARY_FILE} {err}", file=sys.stderr)
+
+    if getattr(args, "import_from", None):
+        try:
+            res = import_library(args.import_from, lib)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(res.text())
+        print(f"Library: {lib.folder}")
+        return 0
+
+    if getattr(args, "refresh", False):
+        old = []
+        for e in lib.entries:
+            if is_outdated(lib.load_snapshot(e)):
+                old.append(e)
+        if not old:
+            print("Every part was captured by today's analysis; nothing to refresh.")
+            return 0
+        print(f"Capturing {len(old)} part(s) again from their STEP files…")
+        done, skipped = refresh_entries(lib, old, workers=args.workers,
+                                        progress=lambda d, n, m: print(f"  [{d}/{n}] {m}"))
+        for name, why in skipped.items():
+            print(f"  not refreshed: {name}: {why}")
+        print(f"{len(done)} part(s) brought up to date.")
+        return 0
 
     if args.add:
         from partestimator.__main__ import _expand
@@ -1438,12 +2451,16 @@ def run_cli(args) -> int:
         return 1
 
     keys = args.fit.split(",") if args.fit else [k.key for k in KNOBS if k.default]
-    unknown = [k for k in keys if k not in base.values]
+    unknown = [k for k in keys if k not in base.values and k not in KNOB_BY_KEY
+               and not k.startswith("machinability_material_")]
     if unknown:
         print(f"error: not shop-profile settings: {', '.join(unknown)}", file=sys.stderr)
         return 2
-    result = fit(ready, table, base, keys,
-                 progress=lambda m: print(m, file=sys.stderr))
+    say = (lambda m: print(m, file=sys.stderr))
+    if getattr(args, "deep", False):
+        result = deep_fit(ready, table, base, seed_keys=keys, progress=say)
+    else:
+        result = fit(ready, table, base, keys, progress=say)
     print()
     print(format_report(result))
     if args.save:

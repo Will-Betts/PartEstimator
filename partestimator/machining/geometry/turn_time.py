@@ -89,7 +89,8 @@ def _facing_minutes(radius_in, sfm, ipr, ceiling):
 
 def estimate_turning(features: dict, results: dict, table, material: str,
                      finish_uin: float, profile, operations=None,
-                     tapped_override=None, load_unload_min=None) -> ct.CycleEstimate:
+                     tapped_override=None, load_unload_min=None,
+                     tolerance_in=None) -> ct.CycleEstimate:
     est = ct.CycleEstimate(material=material, removal_type="lathe",
                            finish_uin=float(finish_uin))
 
@@ -103,7 +104,8 @@ def estimate_turning(features: dict, results: dict, table, material: str,
         return ct.estimate_cycle_time(features, results, table, material, finish_uin,
                                       removal_type="mill", profile=profile,
                                       operations=operations, tapped_override=tapped_override,
-                                      load_unload_min=load_unload_min)
+                                      load_unload_min=load_unload_min,
+                                      tolerance_in=tolerance_in)
 
     v = lambda op: table.value(material, "lathe", op)  # noqa: E731
     sfm, ipr, doc = v("turn_rough_sfm"), v("turn_rough_ipr"), v("turn_rough_doc_in")
@@ -296,6 +298,8 @@ def estimate_turning(features: dict, results: dict, table, material: str,
                 detail=f"{frac:.0%} of {convex:,.1f} in convex edge; the rest is "
                        f"chamfered in the turning program"))
 
+    ct.apply_shop_factors(est, profile, material, tolerance_in)
+
     # --- non-cutting ----------------------------------------------------------
     est.deburr_minutes = sum(t.minutes for t in est.terms if t.name == "Deburring")
     est.cut_minutes = sum(t.minutes for t in est.terms if t.name != "Deburring")
@@ -331,8 +335,9 @@ def estimate_turning(features: dict, results: dict, table, material: str,
         est.tool_change_minutes *= ops
         est.load_unload_minutes *= ops
         est.machine_cycle_minutes = est.cut_minutes + est.rapid_minutes + est.tool_change_minutes
+    est.part_overhead_minutes = ct.part_overhead_minutes(profile)
     est.door_to_door_minutes = (est.machine_cycle_minutes + est.load_unload_minutes
-                                + est.deburr_minutes)
+                                + est.deburr_minutes + est.part_overhead_minutes)
     overall = p("calibrate_overall", 1.0) or 1.0
     if overall != 1.0:
         est.door_to_door_minutes *= overall

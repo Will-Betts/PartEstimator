@@ -461,9 +461,12 @@ class MainWindow(QMainWindow):
         self.tolerance_value.setSuffix(" in")
         self.tolerance_value.setToolTip(
             "Tightest dimensional tolerance on the part. Exported with the feature "
-            "row; set to 0 if unknown."
+            "row, and it picks the shop's tolerance factor (fitted in Shop tuning) "
+            "for the finishing and hole time; set to 0 if unknown."
         )
         self.tolerance_value.valueChanged.connect(lambda _v: self._refresh_feature_table())
+        # The shop's tolerance factor (shop tuning) prices tight work.
+        self.tolerance_value.valueChanged.connect(lambda _v: self._refresh_cycle_time())
         layout.addRow("Tightest tolerance:", self.tolerance_value)
 
         self.finish_value.valueChanged.connect(lambda _v: self._refresh_cycle_time())
@@ -651,6 +654,7 @@ class MainWindow(QMainWindow):
                 profile=self._shop_profile,
                 operations=self.operations_spin.value(),
                 tapped_override=None if tapped < 0 else tapped,
+                tolerance_in=self.tolerance_value.value() or None,
             )
         except Exception as exc:  # noqa: BLE001 - never let the estimate break the UI
             self.statusBar().showMessage(f"Cycle estimate failed: {exc}", 6000)

@@ -1,0 +1,334 @@
+"""The shop factors (machinability, tolerance, per-part overhead) and the deep
+tune in machining/tuning.py.
+
+Pure Python and numpy, so it runs in the light CI environment.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import math
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from partestimator.machining import tuning
+from partestimator.machining.geometry import cycle_time as ct
+from partestimator.machining.geometry import shop
+from partestimator.machining.geometry.rates import RateTable
+
+from .support import FakeHole, make_table, prismatic_features
+
+AL, AL2, SS, ST = "Aluminum 6061-T6", "Aluminum 7075-T6", "Stainless 304", "Steel 1018"
+
+
+def table_for(*materials) -> RateTable:
+    rows = []
+    for m in materials:
+        rows += make_table(material=m).rows
+    return RateTable(rows)
+
+
+TABLE = table_for(AL, AL2, SS, ST)
+HOLES = [FakeHole.inches(0.25, 0.75) for _ in range(6)]
+
+
+def estimate(profile, material=SS, tolerance=None, operations=1, holes=HOLES, **feats):
+    return ct.estimate_cycle_time(prismatic_features(hole_count=len(holes), **feats),
+                                  {"holes": holes}, TABLE, material=material,
+                                  finish_uin=63.0, removal_type="mill", profile=profile,
+                                  operations=operations, tolerance_in=tolerance)
+
+
+def minutes(est, name):
+    return sum(t.minutes for t in est.terms if t.name == name)
+
+
+class TestShopFactors(unittest.TestCase):
+    def setUp(self):
+        self.base = shop.load_profile()
+
+    def with_(self, **values):
+        return tuning._profile_with(self.base, values)
+
+    def test_shipped_factors_are_neutral(self):
+        est = estimate(self.base, tolerance=0.0005)
+        self.assertEqual(est.machinability, 1.0)
+        self.assertEqual(est.tolerance_factor, 1.0)
+        self.assertEqual(est.part_overhead_minutes, 0.0)
+
+    def test_machinability_scales_cutting_not_handling(self):
+        plain = estimate(self.base)
+        slow = estimate(self.with_(machinability_stainless=2.0))
+        for name in ("Outside roughing", "Finishing, planar", "Holes"):
+            self.assertAlmostEqual(minutes(slow, name), 2.0 * minutes(plain, name), places=6)
+        self.assertAlmostEqual(slow.load_unload_minutes, plain.load_unload_minutes)
+        self.assertAlmostEqual(slow.tool_change_minutes, plain.tool_change_minutes)
+        self.assertAlmostEqual(slow.deburr_minutes, plain.deburr_minutes)
+        self.assertIn("machinability", next(t.detail for t in slow.terms if t.name == "Holes"))
+
+    def test_machinability_belongs_to_the_family(self):
+        prof = self.with_(machinability_stainless=2.0)
+        self.assertEqual(estimate(prof, material=AL).machinability, 1.0)
+        self.assertEqual(estimate(prof, material=SS).machinability, 2.0)
+
+    def test_a_material_refines_its_family(self):
+        key = ct.machinability_material_key(SS)
+        self.assertEqual(key, "machinability_material_stainless_304")
+        est = estimate(self.with_(machinability_stainless=2.0, **{key: 1.25}))
+        self.assertAlmostEqual(est.machinability, 2.5)
+
+    def test_tolerance_tiers(self):
+        prof = self.with_(tolerance_factor_002in=1.1, tolerance_factor_001in=1.3,
+                          tolerance_factor_0005in=1.7)
+        for tol, want in ((None, 1.0), (0.005, 1.0), (0.002, 1.1), (0.0015, 1.1),
+                          (0.001, 1.3), (0.0008, 1.3), (0.0005, 1.7), (0.0001, 1.7)):
+            self.assertAlmostEqual(ct.tolerance_factor(prof, tol)[0], want, msg=str(tol))
+
+    def test_tolerance_slows_finishing_and_holes_not_roughing(self):
+        plain = estimate(self.base, tolerance=0.001)
+        tight = estimate(self.with_(tolerance_factor_001in=1.5), tolerance=0.001)
+        self.assertAlmostEqual(minutes(tight, "Finishing, planar"),
+                               1.5 * minutes(plain, "Finishing, planar"))
+        self.assertAlmostEqual(minutes(tight, "Holes"), 1.5 * minutes(plain, "Holes"))
+        self.assertAlmostEqual(minutes(tight, "Outside roughing"),
+                               minutes(plain, "Outside roughing"))
+
+    def test_part_overhead_is_once_per_part(self):
+        one = estimate(self.with_(part_overhead_min=3.0), operations=1)
+        three = estimate(self.with_(part_overhead_min=3.0), operations=3)
+        self.assertEqual(one.part_overhead_minutes, 3.0)
+        self.assertEqual(three.part_overhead_minutes, 3.0)
+        base3 = estimate(self.base, operations=3)
+        self.assertAlmostEqual(three.door_to_door_minutes - base3.door_to_door_minutes, 3.0)
+        self.assertIn("Per-part overhead", [r[0] for r in one.as_rows()])
+
+    def test_every_family_has_a_shipped_row(self):
+        for family in ct.MACHINABILITY_FAMILIES:
+            self.assertEqual(self.base.get(ct.machinability_family_key(family), 0.0), 1.0)
+        for _limit, key in ct.TOLERANCE_TIERS:
+            self.assertEqual(self.base.get(key, 0.0), 1.0)
+
+
+class TestKnobs(unittest.TestCase):
+    def setUp(self):
+        self.base = shop.load_profile()
+
+    def test_a_fraction_cannot_pass_one(self):
+        k = tuning.KNOB_BY_KEY["rough_pocket_duty"]
+        lo, hi = k.bounds(self.base)
+        self.assertAlmostEqual(k.value(self.base, hi), 1.0)
+        self.assertLess(lo, 0)
+
+    def test_an_additive_knob_starts_from_zero(self):
+        k = tuning.KNOB_BY_KEY["part_overhead_min"]
+        self.assertTrue(k.usable(self.base))
+        self.assertEqual(k.value(self.base, 2.5), 2.5)
+        self.assertEqual(k.value(self.base, -1.0), 0.0)
+
+    def test_material_knobs_need_enough_parts(self):
+        parts = [type("P", (), {"material": m})() for m in [SS] * 3 + [AL] * 2]
+        keys = [k.key for k in tuning.material_knobs(parts)]
+        self.assertEqual(keys, ["machinability_material_stainless_304"])
+        k = tuning.knob_for(keys[0])
+        self.assertEqual(k.baseline(self.base), 1.0)
+        self.assertLess(k.prior, tuning.SIGMA_PRIOR)
+
+    def test_any_profile_key_can_be_fitted(self):
+        self.assertEqual(tuning.knob_for("spindle_hp").key, "spindle_hp")
+        self.assertIn("spindle_hp", tuning.usable_knobs(self.base, ["spindle_hp"]))
+
+
+class TestStats(unittest.TestCase):
+    def test_spread(self):
+        s = tuning.Stats.of([0.5, 0.6, 0.7])
+        self.assertAlmostEqual(s.mean_pct, -40.0)
+        self.assertAlmostEqual(s.std_dev, 0.1)
+        self.assertAlmostEqual(s.relative_sd, 0.1 / 0.6)
+        self.assertGreater(s.log_sd, 0)
+        self.assertIn("std dev 0.10", s.text())
+
+
+class TestLinearCrossCheck(unittest.TestCase):
+    def test_hat_matrix_leave_one_out_is_exact(self):
+        rng = np.random.default_rng(3)
+        n, k = 15, 4
+        J = rng.normal(size=(n, k))
+        z = rng.normal(size=n)
+        w = rng.uniform(0.3, 1.0, n)
+        sig = rng.uniform(0.5, 2.0, k)
+        brute = []
+        for i in range(n):
+            m = np.arange(n) != i
+            A = J[m].T @ (J[m] * w[m, None]) + np.diag(1 / sig ** 2)
+            u = np.linalg.solve(A, J[m].T @ (w[m] * z[m]))
+            brute.append(J[i] @ u - z[i])
+        want = float(np.mean(tuning._rho(np.array(brute))))
+        self.assertAlmostEqual(tuning._loo_linear(J, z, w, sig, list(range(k))), want)
+
+
+def shop_parts(truth, n, rng, noise=0.05, materials=(AL, AL, AL2, SS, SS, ST)):
+    """`n` varied milled parts whose measured times are `truth`'s estimates,
+    with a little lognormal scatter."""
+    out = []
+    for i in range(n):
+        vol = float(np.exp(rng.uniform(math.log(1.0), math.log(30.0))))
+        holes = [FakeHole.inches(0.25, float(rng.uniform(0.3, 1.2)))
+                 for _ in range(int(rng.integers(0, 12)))]
+        feats = prismatic_features(
+            volume_in3=vol, stock_volume_in3=vol * float(rng.uniform(1.5, 4.0)),
+            solidity=float(rng.uniform(0.4, 0.9)),
+            area_analytic_in2=6 * vol ** (2 / 3) * float(rng.uniform(1, 2.5)),
+            hole_count=len(holes), hole_distinct_diameters=1 if holes else 0,
+            hole_total_depth_in=sum(h.depth_mm for h in holes) / 25.4)
+        mat = materials[i % len(materials)]
+        e = tuning.Entry(part=f"p{i:02d}", id=f"id{i}", material=mat,
+                         operations=1 + i % 2, finish_uin=63.0)
+        p = tuning.Prepared(entry=e, features=feats, results={"holes": holes}, material=mat,
+                            finish_uin=63.0, removal="mill", operations=e.operations,
+                            tapped=None, measured=None)
+        p.measured = (tuning.estimate(p, TABLE, truth).door_to_door_minutes
+                      * float(np.exp(rng.normal(0, noise))))
+        e.measured_min = p.measured
+        out.append(p)
+    return out
+
+
+class TestDeepTune(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base = shop.load_profile()
+        cls.truth = tuning._profile_with(cls.base, {
+            "machinability_stainless": 2.2, "calibrate_roughing": 1.4})
+
+    def test_finds_a_slow_material(self):
+        parts = shop_parts(self.truth, 30, np.random.default_rng(1))
+        fit = tuning.deep_fit(parts, TABLE, self.base, nested=False)
+        got = fit.values()
+        self.assertIn("machinability_stainless", got)
+        self.assertGreater(got["machinability_stainless"], 1.6)
+        self.assertLess(fit.after.log_sd, 0.6 * fit.before.log_sd)
+        self.assertIsNotNone(fit.deep)
+        self.assertGreater(fit.deep.width, 0)
+        # Nothing here is lathe work, so the lathe cannot be fitted from it.
+        self.assertIn("Load / unload, lathe (min)", fit.deep.uninformed)
+        self.assertNotIn("lathe_load_unload_min", got)
+
+    def test_honest_check_and_comparison(self):
+        parts = shop_parts(self.truth, 12, np.random.default_rng(2))
+        steps = []
+        fit = tuning.deep_fit(parts, TABLE, self.base, progress=steps.append)
+        self.assertTrue(all(p.held_out for p in fit.parts))
+        self.assertIsNotNone(fit.cross_checked)
+        self.assertEqual(fit.cross_checked.n, 12)
+        self.assertIsNotNone(fit.deep.standard)
+        self.assertTrue(any("each part unseen" in s for s in steps))
+        self.assertTrue(any(f.kind == "note" for f in fit.deep.findings))
+        report = tuning.format_report(fit)
+        self.assertIn("Deep tune 12 part(s)", report)
+        self.assertIn("unseen", report)
+
+    def test_too_few_parts(self):
+        parts = shop_parts(self.truth, 5, np.random.default_rng(3))
+        with self.assertRaises(ValueError):
+            tuning.deep_fit(parts, TABLE, self.base)
+
+    def test_cancel(self):
+        parts = shop_parts(self.truth, 10, np.random.default_rng(4))
+        with self.assertRaises(tuning.Cancelled):
+            tuning.deep_fit(parts, TABLE, self.base, cancelled=lambda: True)
+
+
+class TestDiagnose(unittest.TestCase):
+    def setUp(self):
+        self.base = shop.load_profile()
+        self.parts = shop_parts(self.base, 24, np.random.default_rng(5), noise=0.03)
+
+    def results(self, factor):
+        out = []
+        for i, p in enumerate(self.parts):
+            est = tuning.estimate(p, TABLE, self.base).door_to_door_minutes
+            out.append(tuning.PartResult(p.entry, p.measured, est, est,
+                                         held_out=est * factor(i, p)))
+        return out
+
+    def test_a_record_far_off_is_flagged(self):
+        res = self.results(lambda i, p: 3.0 if i == 7 else 1.0)
+        found = tuning.diagnose(self.parts, res, TABLE, self.base)
+        suspects = [f for f in found if f.kind == "suspect"]
+        self.assertEqual([f.part for f in suspects], ["p07"])
+        self.assertIn("ABOVE", suspects[0].text)
+        self.assertTrue(any("Without the 1 part" in f.text for f in found))
+
+    def test_a_material_running_long_is_a_pattern(self):
+        rng = np.random.default_rng(6)
+        res = self.results(lambda i, p: (0.6 if p.material == SS else 1.0)
+                           * float(np.exp(rng.normal(0, 0.03))))
+        knob = tuning.KNOB_BY_KEY["machinability_stainless"]
+        found = tuning.diagnose(self.parts, res, TABLE, self.base, informed=[knob])
+        text = " ".join(f.text for f in found if f.kind == "pattern")
+        self.assertIn("Material family Stainless", text)
+        self.assertIn("Machinability, Stainless", text)
+
+    def test_nothing_to_find(self):
+        rng = np.random.default_rng(7)
+        res = self.results(lambda i, p: float(np.exp(rng.normal(0, 0.05))))
+        found = tuning.diagnose(self.parts, res, TABLE, self.base)
+        self.assertFalse([f for f in found if f.kind in ("suspect", "pattern")])
+        self.assertTrue(any("No pattern stands out" in f.text for f in found))
+
+    def test_term_shares_add_up(self):
+        est = tuning.estimate(self.parts[0], TABLE, self.base)
+        shares = tuning.term_shares(est)
+        self.assertAlmostEqual(sum(shares.values()), 1.0)
+        self.assertIn("load/unload", shares)
+
+
+class TestSaveAndCli(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def test_a_material_factor_round_trips(self):
+        base = shop.load_profile()
+        key = ct.machinability_material_key(SS)
+        knob = tuning.knob_for(key)
+        result = tuning.Fit(
+            knobs=[tuning.KnobResult(key, knob.label, 1.0, 1.3, 1.1, True, 0.5)],
+            parts=[], before=tuning.Stats(), after=tuning.Stats(), cross_checked=None,
+            warnings=[], when="2026-12-04T10:00:00",
+            deep=tuning.DeepInfo([key], 0.5, [], [], None, [], []))
+        tuning.save_fit(result, self.dir)
+        prof, state = tuning.load_tuned_profile(self.dir)
+        self.assertEqual(state.fitted[key], 1.3)
+        self.assertAlmostEqual(estimate(prof).machinability, 1.3)
+        self.assertAlmostEqual(estimate(base).machinability, 1.0)
+
+    def test_cli_deep(self):
+        from partestimator import __main__ as cli
+
+        lib = tuning.Library(self.dir / "lib")
+        for i in range(9):
+            lib.add(tuning.Entry(part=f"p{i}", id=f"id{i}", material=AL,
+                                 stock_size=f"{1 + i * 0.25} x 4 x 6", measured_min=8.0 + 2 * i,
+                                 tolerance_in=0.001 if i % 3 == 0 else None),
+                    {"format": tuning.CAPTURE_FORMAT,
+                     "features": prismatic_features(volume_in3=3.0 + i),
+                     "holes": [], "turning": None})
+        lib.save()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(["tune", "--dir", str(self.dir / "lib"), "--deep", "--save"])
+        self.assertEqual(rc, 0, out.getvalue() + err.getvalue())
+        self.assertIn("Deep tune 9 part(s)", out.getvalue())
+        _prof, state = tuning.load_tuned_profile(self.dir / "lib")
+        self.assertTrue(state.fitted)
+        summary = (self.dir / "lib" / tuning.SUMMARY_FILE).read_text(encoding="utf-8")
+        self.assertIn('"deep"', summary)
+
+
+if __name__ == "__main__":
+    unittest.main()
