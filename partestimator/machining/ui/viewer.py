@@ -151,6 +151,34 @@ def _cube_quad_faces() -> list[list[int]]:
     return faces
 
 
+def _ring_points(outer, inner):
+    """Both loops of a tube resampled at the same angles round the centre
+    (every point's angle, from either loop), so the ring between them fills
+    with quads that never overlap, whatever each loop's own point count:
+    (outer (n, 2), inner (n, 2)). Both loops must be star-shaped about the
+    centre, as tube sections are."""
+    o, i = np.asarray(outer, dtype=float), np.asarray(inner, dtype=float)
+    angles = np.unique(np.round(np.concatenate((np.arctan2(o[:, 1], o[:, 0]),
+                                                np.arctan2(i[:, 1], i[:, 0]))), 12))
+    return _on_rays(o, angles), _on_rays(i, angles)
+
+
+def _on_rays(loop: np.ndarray, angles: np.ndarray) -> np.ndarray:
+    """Where rays from the origin at `angles` cross a star-shaped loop."""
+    a = loop
+    e = np.roll(loop, -1, axis=0) - a
+    w = np.column_stack((np.cos(angles), np.sin(angles)))            # (m, 2)
+    # a + s e = lam w  ->  solve per ray and segment.
+    den = w[:, None, 0] * e[None, :, 1] - w[:, None, 1] * e[None, :, 0]
+    den = np.where(np.abs(den) < 1e-15, np.nan, den)
+    s_ = (a[None, :, 0] * w[:, None, 1] - a[None, :, 1] * w[:, None, 0]) / den
+    lam = (a[None, :, 0] * e[None, :, 1] - a[None, :, 1] * e[None, :, 0]) / den
+    ok = (s_ >= -1e-9) & (s_ <= 1 + 1e-9) & (lam > 0)
+    lam = np.where(ok, lam, np.inf)
+    r = lam.min(axis=1)
+    return w * r[:, None]
+
+
 def _box_corners(center: np.ndarray, axes: np.ndarray, extents: np.ndarray) -> np.ndarray:
     """Same corner ordering as bounding_box._box_corners, so the edge-pair
     and quad-face tables above apply to it too."""
@@ -468,12 +496,16 @@ class PartViewer:
             faces.append([n] + list(range(n)))
             faces.append([n] + list(range(n, 2 * n)))
         else:                                        # tube: ring between the loops
-            n = len(loops[0])
-            o, i = starts[0], starts[1]
-            for end in (0, n):
+            ro, ri = _ring_points(loops[0] / mm, loops[1] / mm)
+            ro, ri = ro * mm, ri * mm
+            n = len(ro)
+            for z in (-half, half):
+                base = sum(len(p) for p in points)
+                points.append(ring(ro, z))
+                points.append(ring(ri, z))
                 for k in range(n):
                     k2 = (k + 1) % n
-                    faces.append([4, o + end + k, o + end + k2, i + end + k2, i + end + k])
+                    faces.append([4, base + k, base + k2, base + n + k2, base + n + k])
         pts = np.vstack(points)
         body = pv.PolyData(pts, np.hstack(faces).astype(np.int64))
         actor = self.plotter.add_mesh(

@@ -19,7 +19,9 @@ So it is decided in two steps:
 
 The recommended stock adds cleanup allowance on every side, so nothing
 changes there; sheet (bought to gauge, its faces not machined), a minimum
-or custom size, and a bar the part's own diameter are where it applies.
+or custom size, and a bar the part's own diameter are where it applies. An
+extrusion is measured when it is placed on the part, from the part's mesh
+(extrusions.faces_on_profile): the faces the part shares with the profile.
 Edges are untouched: a machined wall meets a stock face at an edge that
 still has a burr.
 """
@@ -143,9 +145,15 @@ class StockSurface:
 def stock_surface(features: dict, stock) -> StockSurface | None:
     """Step 2: the area left as stock for `stock`, or None when there is
     none (or the part was captured before the envelope was measured)."""
-    if stock is None or getattr(stock, "is_extrusion", False):
+    if stock is None:
         return None
     out = StockSurface()
+    if getattr(stock, "is_extrusion", False):
+        # Measured when the profile was placed on the part (extrusions.py).
+        out.planar_in2 = float(getattr(stock, "face_planar_in2", 0.0) or 0.0)
+        out.curved_in2 = float(getattr(stock, "face_curved_in2", 0.0) or 0.0)
+        out.sides.append("the profile's own faces")
+        return out if out.total_in2 > 0 else None
     if getattr(stock, "is_round", False):
         env = float(features.get("envelope_od_in") or 0.0)
         area = float(features.get("envelope_face_od_in2") or 0.0)

@@ -374,7 +374,7 @@ overlay, feature row and export all follow it at once.
 |---|---|
 | **Plate / block** | Thickness, width, length |
 | **Round bar** | Diameter, length (needs the part's cylinder fit) |
-| **Extrusion profile** | A profile from the list, and its length |
+| **Extrusion profile** | A profile from the list or a size you enter, and its length |
 
 - A new part opens on the **recommended** stock: round bar for round work,
   otherwise plate, unless an extrusion profile holds the whole part with
@@ -417,6 +417,27 @@ or dash numbers in a submenu. Or type into it, e.g. `angle 2 x 2` or
 that holds the part with the least material, from both lists (one the part
 reaches across if there is one, by the same rule). Flat and
 square bar are not listed: that is plate stock, so use **Plate / block**.
+
+**Custom size.** Set **Profile** to **Custom size** to enter any size of a
+shape, rather than pick one from a list. Choose the shape. Every dimension
+then snaps to the smallest that holds the part: each leg as long as the
+part reaches, and each wall as thin as the part allows (at least 1/32").
+Adjust any dimension from there to a size you can buy. The fit, the stock
+weight and the estimate follow as you type.
+
+- On an off-centre part, the snap centres the profile where it has to be.
+  A tee whose flange runs 1.2" one side of the stem and 0.8" the other
+  snaps to a 2.4" flange, because the die's flange is symmetric about its
+  stem.
+- **Snap to minimum** snaps the shape again after you have adjusted it.
+- The root fillet starts at the wall thickness, up to 1/4". A rectangular
+  tube's inside corners start sharp.
+- An impossible size, such as a wall thicker than its flange, is flagged in
+  red and not used.
+- **Save to library…** keeps the size in your custom library under a name,
+  to pick for other parts.
+- In the tuning library, a custom size is written as its dimensions, e.g.
+  `extrusion tee a=2.4 b=1.5 t=0.25 t2=0.25 fillet=0.25 @ 7`.
 
 **Part orientation in stock.** For plate and extrusion stock, the part opens
 in the smallest-volume box that fits it. On a prismatic part that box lies
@@ -471,7 +492,9 @@ finds a die by either number: `AMS10134-1205` is `AND10134-1205`.
 | AND10141 / AMS10141 | Tee, bulb section | 7 |
 
 Stock volume and weight use the area the standard lists, which includes
-the radii. The drawn section has sharp corners. Each row was checked
+the radii. The drawn section includes the standard's root fillet in every
+inside corner. Toe radii are left out, which costs a few thousandths of an
+inch at the corners. Each row was checked
 against the AND drawings posted on everyspec.com. AND10141's table is not
 posted, so its seven dies come from the Aircraft Extrusion Co. catalog
 (aircraftextrusion.com), with areas computed from the section. The AND
@@ -489,8 +512,12 @@ them too.
 - One row per profile: a name, a shape and its dimensions in inches. The
   shapes and columns are those of the built-in lists, explained at the top
   of the file.
+- `fillet_in` is the root fillet in the inside corners (a rectangular
+  tube's inside corner radius). On shapes without a bulb, `r_in` is read as
+  the fillet too. A file from an older version gains the column the first
+  time you save a size to it.
 - `area_in2` is optional. Give the drawing's area and stock weight uses it;
-  leave it blank and the sharp-cornered section is used.
+  leave it blank and the drawn section is used, fillets included.
 - A row that cannot be used is skipped, and the panel says which line and
   why. A typo never stops the tool. A name that is already a built-in
   profile is refused, so a part number always means one die.
@@ -498,11 +525,33 @@ them too.
   everything else the tool keeps, it lives in the tool folder. Copy it
   between installs to share a library.
 
-- The profile is fitted to the part using its mesh. It is turned, flipped
-  and slid within the part's section to the pose that holds the most of the
-  part. It counts as holding the part when 98% of the part's vertices lie
-  inside its section, and the 3D view draws it in that pose.
-- It runs along whichever direction gives the shortest cut.
+- The profile is fitted to the part using points spread over the part's
+  surface. Along each axis of the part's box, the tool tries the profile
+  every way round:
+  - either side up;
+  - either way across the part, so the part's longer side can run along the
+    profile's shorter one;
+  - square to the part's box, and square to the tightest rectangle round
+    the part's section.
+- Each way round, the profile is slid to where it holds the most of the
+  part. First the profile's flat faces are lined up with the part's flat
+  faces, so an off-centre tee lines its stem up with the part's stem. If
+  that doesn't hold the part, a grid over every place the section can sit
+  is tried, then refined.
+- It counts as holding the part when 98% of the points lie inside its
+  section, and the 3D view draws it in that pose.
+- Of the ways that hold the part, the shortest cut wins (least material),
+  then the one sharing the most faces with the part. If none holds it, the
+  way that comes nearest is drawn and flagged.
+- **Next fit ▸** appears when there is more than one way to hold the part.
+  It steps through them, for when the programmer would hold the stock
+  another way.
+- **Faces left as extruded.** The part's faces that lie on the profile's
+  own faces (within 0.005") come as extruded and are not finished. The
+  estimate's **Left as stock** line shows their area. A face counts only
+  where the whole face lies on the profile. A part with a sharp inside
+  corner cut from a filleted die is machined across the fillet, so those
+  faces are still finished.
 - **Minimum length** is the part's length along the profile.
   **Recommended length** is that plus the length allowance (1.00" as
   shipped), rounded up to the next 1/4" (the same rule as L for plate).
@@ -512,10 +561,11 @@ them too.
 The profiles are in `partestimator/machining/data/extrusions.csv`: one row
 per size, with the shape and its nominal dimensions in inches (`a_in`,
 `b_in`, `t_in`, `t2_in`; the file's module docstring says which is which
-for each shape). Add the sizes your suppliers stock. A row with impossible
-dimensions stops the tool loading the file, so a typo cannot go unnoticed.
-Section areas are computed with **sharp corners**, so check the shipped
-sizes against your supplier's catalog.
+for each shape), plus `fillet_in`, the root fillet. Add the sizes your
+suppliers stock. A row with impossible dimensions stops the tool loading
+the file, so a typo cannot go unnoticed. The shipped sizes take the root
+fillet as the wall thickness, which is typical of structural shapes. Check
+them against your supplier's catalog.
 
 ---
 
@@ -706,6 +756,7 @@ like `1-1/4` are fine:
 plate 1 x 4 x 6                     thickness x width x length
 round 2 x 6                         diameter x length
 extrusion AND10133-2004 @ 6.5       profile @ length (or e.g. Angle 2 x 2 x 1/4 @ 12)
+extrusion tee a=2.4 b=1.5 t=0.25 t2=0.25 fillet=0.25 @ 7     a size entered by hand
 ```
 
 **What to enter as the measured time:** door-to-door minutes **per part**,
@@ -829,6 +880,8 @@ so it gets no finishing:
 - a ring or shaft with the same OD as its bar.
 
 A side counts when the stock is no more than 0.005" over the part there.
+On an extrusion, the faces the part shares with the profile count (see
+*Faces left as extruded* under Stock).
 This works with a **Minimum** or **Custom** stock size. The **Recommended**
 stock adds cleanup on every side, so with it every face is still finished.
 The estimate shows a **Left as stock** line with the area it skipped.
@@ -837,7 +890,9 @@ count for deburring.
 
 On the lathe this works for parts already in your library. Milled parts in
 the library need **Refresh geometry** first, because the analysis now records
-where the part's outer faces lie.
+where the part's outer faces lie. A part on an extrusion shows as captured by
+an older version until it is refreshed, which measures its faces in its own
+profile.
 
 **Reading the std dev.** The std dev of estimate/measured shrinks when the
 estimate runs low. An estimate 40% low has its std dev cut by 40% along with

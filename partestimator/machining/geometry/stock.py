@@ -162,6 +162,13 @@ class StockSize:
     fits: bool = True          # does the part's cross-section fit the profile?
     enough_material: bool = True   # can the profile's section hold the part's?
     section_inside: float | None = None   # share of the part's vertices inside it
+    # Which of the ways round the profile holds the part this is (0 the
+    # best), and how many there are to step through.
+    pose_index: int = 0
+    pose_count: int = 1
+    # Area of the part on the profile's own faces: left as extruded.
+    face_planar_in2: float = 0.0
+    face_curved_in2: float = 0.0
 
     @property
     def is_round(self) -> bool:

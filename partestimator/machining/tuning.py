@@ -79,7 +79,7 @@ import os
 import re
 import sys
 import time
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import date, datetime
 from pathlib import Path
 
@@ -498,6 +498,7 @@ def capture(results: dict, stock, material: str = "") -> dict:
     tg = results.get("turning")
     turning = ({f.name: _plain(getattr(tg, f.name)) for f in fields(tg)}
                if tg is not None else None)
+    faces = [rec for rec in (_faces_record(stock, results),) if rec is not None]
     return {
         "format": CAPTURE_FORMAT,
         "analysis": ANALYSIS_VERSION,
@@ -509,7 +510,49 @@ def capture(results: dict, stock, material: str = "") -> dict:
         # Tabbed fixturing (geometry/fixture.py): the layout the estimate
         # charges the frame, channel and tabs from, for this stock.
         "fixture": _fixture_dict(results.get("fixture")),
+        # Extrusion stock: the part's faces on the profile's own, for each
+        # profile it has been placed in (extrusions.faces_on_profile).
+        "extrusion_faces": faces,
     }
+
+
+def _faces_record(stock, results: dict) -> dict | None:
+    """The part's area on this extrusion's own faces, measured on the mesh
+    where the stock is placed; None for other stock or without a mesh."""
+    from .geometry import extrusions as ex
+
+    if stock is None or not stock.is_extrusion or stock.placement is None:
+        return None
+    pts, tris = results.get("render_points"), results.get("render_triangles")
+    if pts is None or tris is None or not len(pts):
+        return None
+    planar = curved = 0.0
+    if stock.fits and stock.enough_material:
+        planar, curved = ex.faces_on_profile(stock.profile, stock.placement, pts, tris)
+    return {"profile": stock.profile.key, "planar_in2": planar, "curved_in2": curved}
+
+
+def faces_for(snap: dict | None, profile) -> tuple[float, float] | None:
+    """(planar, curved) in² the part keeps as `profile`'s own faces, as
+    captured, or None when it was not measured in that profile."""
+    for rec in (snap or {}).get("extrusion_faces") or []:
+        if rec.get("profile") == profile.key:
+            return float(rec.get("planar_in2") or 0.0), float(rec.get("curved_in2") or 0.0)
+    return None
+
+
+def _placed(results: dict, profile):
+    """`profile` placed on the analysed part as the Machining window would."""
+    from .geometry import extrusions as ex
+
+    sp = results.get("shape_props")
+    pts, tris = results.get("render_points"), results.get("render_triangles")
+    have = pts is not None and tris is not None and len(pts)
+    return ex.extrusion_stock(
+        profile, results.get("rect_box"), results.get("cylinder"),
+        points_mm=ex._sample(ex.surface_samples(pts, tris)) if have else None,
+        mesh=(pts, tris) if have else None,
+        part_volume_in3=sp.volume_mm3 / st.MM_PER_INCH ** 3 if sp is not None else None)
 
 
 def _fixture_dict(plan):
@@ -565,6 +608,12 @@ def find_profile(text: str):
     s = (text or "").strip()
     if not s:
         return None
+    try:
+        sized = ex.parse_sized(s)
+    except ValueError:
+        return None
+    if sized is not None:
+        return sized
     if "|" in s:
         return ex.find(*[t.strip() for t in s.split("|", 1)])
     hit = ex.find_part_number(s)
@@ -580,7 +629,10 @@ def find_profile(text: str):
 
 
 def profile_text(p) -> str:
-    """How an extrusion profile is written into parts.csv."""
+    """How an extrusion profile is written into parts.csv: a size entered by
+    hand as its dimensions ('tee a=3 b=1.5 t=0.25 t2=0.25 fillet=0.25')."""
+    if getattr(p, "sized", False):
+        return p.spec_text()
     return p.name if (p.is_standard or p.custom) else f"{p.shape_label} {p.name}"
 
 
@@ -668,13 +720,7 @@ def auto_stock(results: dict):
     if found and not (primary == "cylindrical" and cyl is not None):
         prof = ex.find(*found)
         if prof is not None:
-            sp = results.get("shape_props")
-            pts, tris = results.get("render_points"), results.get("render_triangles")
-            samples = (ex._sample(ex.surface_samples(pts, tris))
-                       if pts is not None and tris is not None and len(pts) else None)
-            s = ex.extrusion_stock(
-                prof, rect, cyl, points_mm=samples,
-                part_volume_in3=sp.volume_mm3 / st.MM_PER_INCH ** 3 if sp is not None else None)
+            s = _placed(results, prof)
             if s is not None:
                 return s
     return results.get("stock") or st.compute_stock(primary, rect, cyl)
@@ -690,10 +736,11 @@ def default_workers() -> int:
 
 
 def _capture_worker(step_path: str, material: str, allowances: dict | None = None,
-                    fixture_standard: dict | None = None) -> dict:
+                    fixture_standard: dict | None = None, extrusions=()) -> dict:
     """Runs in a child process: analyse one file and capture it, with the
     parent's stock allowances and fixturing standard (a new process starts
-    on the shipped ones)."""
+    on the shipped ones). `extrusions`, profiles as parts.csv writes them,
+    are placed on the part too, for the faces it keeps as extruded."""
     from .geometry import fixture, pipeline
 
     results = pipeline.compute_analysis(
@@ -706,7 +753,15 @@ def _capture_worker(step_path: str, material: str, allowances: dict | None = Non
         if plan is not None:
             stock = fixture.grown_stock(plan)
             results["fixture"] = fixture.plan_for_results(results, stock, standard)
-    return {"snapshot": capture(results, stock, material), "stock": stock_fields(stock)}
+    snap = capture(results, stock, material)
+    for text in extrusions or ():
+        prof = find_profile(text)
+        if prof is None or faces_for(snap, prof) is not None:
+            continue
+        rec = _faces_record(_placed(results, prof), results)
+        if rec is not None:
+            snap["extrusion_faces"].append(rec)
+    return {"snapshot": snap, "stock": stock_fields(stock)}
 
 
 def _kill(pool: cf.ProcessPoolExecutor) -> None:
@@ -720,7 +775,7 @@ def _kill(pool: cf.ProcessPoolExecutor) -> None:
 
 
 def capture_files(paths, material: str = "", workers: int | None = None,
-                  progress=None, cancelled=None) -> dict:
+                  progress=None, cancelled=None, extrusions: dict | None = None) -> dict:
     """{path: captured or error string} for each STEP file.
 
     Runs `workers` files at a time, each in its own process, so a file that
@@ -749,7 +804,8 @@ def capture_files(paths, material: str = "", workers: int | None = None,
 
         allowances = st.allowances()
         standard = fixture.standard().to_dict()
-        futs = {pool.submit(_capture_worker, str(p), material, allowances, standard): p
+        futs = {pool.submit(_capture_worker, str(p), material, allowances, standard,
+                            tuple((extrusions or {}).get(p, ()))): p
                 for p in batch}
         pending = set(futs)
         try:
@@ -839,11 +895,17 @@ def add_files(library: Library, paths, material: str = "", finish_uin: float = 6
 # ---------------------------------------------------------------------------
 
 
-def is_outdated(snap: dict | None) -> bool:
+def is_outdated(snap: dict | None, entry=None) -> bool:
     """Was this record captured by an older analysis than today's? It still
-    estimates, but not as a part captured today would."""
+    estimates, but not as a part captured today would. With its `entry`, a
+    part on an extrusion whose faces were not measured in that profile
+    counts too."""
     if not snap:
         return False
+    if entry is not None and entry.stock_type == "extrusion":
+        prof = find_profile(entry.stock_profile)
+        if prof is not None and faces_for(snap, prof) is None:
+            return True
     if "analysis" in snap:
         return int(snap.get("analysis") or 0) < ANALYSIS_VERSION
     feats = snap.get("features") or {}
@@ -905,7 +967,7 @@ def import_library(src, dest: Library) -> ImportResult:
             continue
         dest.add(Entry(**{f.name: getattr(e, f.name) for f in fields(Entry)}), snap)
         res.added.append(e.part)
-        res.outdated += is_outdated(snap)
+        res.outdated += is_outdated(snap, e)
     dest.save()
 
     theirs, _errs = read_overrides(other.folder)
@@ -951,8 +1013,10 @@ def refresh_entries(library: Library, entries, workers=None, progress=None,
             continue
         todo.setdefault(src.resolve(), []).append(e)
     done = []
+    profiles = {p: [e.stock_profile for e in group if e.stock_type == "extrusion"]
+                for p, group in todo.items()}
     captured = capture_files(list(todo), workers=workers, progress=progress,
-                             cancelled=cancelled) if todo else {}
+                             cancelled=cancelled, extrusions=profiles) if todo else {}
     for path, value in captured.items():
         for e in todo.get(Path(path).resolve(), []):
             if isinstance(value, dict):
@@ -991,6 +1055,10 @@ class Prepared:
 def prepare(e: Entry, snap: dict, profile=None) -> Prepared:
     """The captured geometry with this entry's inputs applied."""
     stock = build_stock(e)
+    if stock.is_extrusion:
+        faces = faces_for(snap, stock.profile)
+        if faces is not None:
+            stock = replace(stock, face_planar_in2=faces[0], face_curved_in2=faces[1])
     feats = dict(snap["features"])
     feats.update(st.stock_features(stock, float(feats.get("volume_in3") or 0.0)))
     density = materials.density_lb_per_in3(e.material) if e.material else None
@@ -2420,7 +2488,7 @@ def run_cli(args) -> int:
     if getattr(args, "refresh", False):
         old = []
         for e in lib.entries:
-            if is_outdated(lib.load_snapshot(e)):
+            if is_outdated(lib.load_snapshot(e), e):
                 old.append(e)
         if not old:
             print("Every part was captured by today's analysis; nothing to refresh.")

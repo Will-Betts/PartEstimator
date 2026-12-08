@@ -1700,7 +1700,7 @@ class MainWindow(QMainWindow):
             p = stock.profile
             self.stock_table.setToolTip(
                 f'Extrusion: {p.describe()}, section {p.area_in2:.3f} in² '
-                f'({"as listed in the standard" if p.listed_area_in2 else "sharp corners"}). '
+                f'({"as listed in the standard" if p.listed_area_in2 else "the drawn section, root fillets included"}). '
                 f'OD/ST and W are the profile\'s outer envelope. '
                 f'L: minimum {stock.min_length_in:.3f}", recommended '
                 f'{stock.recommended_length_in:.3f}" (part + 1.00", rounded up to the '

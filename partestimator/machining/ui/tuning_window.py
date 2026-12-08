@@ -401,7 +401,7 @@ class TuningWindow(QDialog):
             return ", ".join(issues), AMBER
         if not e.include:
             return "left out", GREY
-        if tuning.is_outdated(self._snapshot(e)):
+        if tuning.is_outdated(self._snapshot(e), e):
             return "ready; captured by an older version (Refresh geometry)", GREEN
         return "ready", GREEN
 
@@ -489,7 +489,7 @@ class TuningWindow(QDialog):
     def _update_parts_summary(self) -> None:
         entries = self.library.entries
         ready = [e for e in entries if e.include and self._status(e)[0].startswith("ready")]
-        older = sum(1 for e in entries if tuning.is_outdated(self._snapshot(e)))
+        older = sum(1 for e in entries if tuning.is_outdated(self._snapshot(e), e))
         ratios = []
         for r, e in enumerate(entries):
             if e in ready:
@@ -795,7 +795,7 @@ class TuningWindow(QDialog):
         rows = self._selected_rows()
         entries = ([self.library.entries[r] for r in rows] if rows else
                    [e for e in self.library.entries
-                    if tuning.is_outdated(self._snapshot(e))])
+                    if tuning.is_outdated(self._snapshot(e), e)])
         if not entries:
             self.lbl_busy.setText("Every part was captured by today's analysis; select "
                                   "parts to capture them again anyway.")
