@@ -796,7 +796,12 @@ def build_html(L: Live) -> str:
         "ρ is a Huber-like loss (linear past 1.5σ): one bad record cannot drag the fit.",
         "The second sum keeps each setting near its published value unless the parts give a "
         "reason to move it; a setting the parts say nothing about stays put. Each setting "
-        "stays within 10x of shipped.",
+        "stays within 10x of shipped, and inside a realistic range of its own value (tool "
+        "change 3-30 s, mill load/unload 0.2-3 min, per-part overhead 0-5 min, the whole-"
+        "estimate factor 0.67-1.5, cutting multipliers 0.33-3). Without the ranges, parts "
+        "running longer than the model drag the handling settings to values no machine "
+        "takes; a setting that ends at its range is flagged instead, as a sign to check the "
+        "records.",
         "Solved by Levenberg–Marquardt on the log of each setting. With six or more parts it "
         "also reports a cross-validated error: each part estimated by a fit that never saw it, "
         "the honest figure for a new part.",
@@ -804,7 +809,8 @@ def build_html(L: Live) -> str:
         "multipliers, tool-change time, mill and lathe load/unload. Optional: deburr rate, "
         "turret index, 5-axis index, the finish factors.",
         "The result is saved as shop_tuning.csv over the shipped profile; the shop can add its "
-        "own manual overrides for any setting. Meshes are not accepted into the library.",
+        "own manual overrides for any setting. A manual row is held by the fit, which fits "
+        "the others around it. Meshes are not accepted into the library.",
     ]))
     add("<h3>10.1 The deep tune</h3>")
     add("<p>With 30-odd parts and some 40 settings that could move, ticking more is not "

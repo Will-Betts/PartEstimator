@@ -551,7 +551,9 @@ class TuningWindow(QDialog):
                     self.knobs.setItem(r, c, _item())
                 continue
             it = QTableWidgetItem("    " + k.label)
-            it.setToolTip(f"{k.tip}\n\nshop_profile key: {k.key}".strip())
+            span = (f"\nRealistic range: {k.range_text()}. The fit stays inside it."
+                    if k.limits else "")
+            it.setToolTip(f"{k.tip}\n{span}\nshop_profile key: {k.key}".strip())
             usable = k.usable(base)
             it.setFlags((Qt.ItemIsEnabled if usable else Qt.NoItemFlags) | Qt.ItemIsUserCheckable)
             it.setCheckState(Qt.Checked if k.key in self._ticked and usable else Qt.Unchecked)
@@ -567,19 +569,22 @@ class TuningWindow(QDialog):
             res = results.get(k.key)
             self.knobs.item(r, 4).setText(res.spread_text() if res else "")
             note = ""
+            end = k.at_limit(base, res.fitted) if res is not None else ""
             if not usable:
                 note = "off in the shop profile (0), so it cannot be fitted"
             elif res is not None and res.used <= 0.01:
                 note = "not used by these parts"
+            elif end:
+                note = f"at the {end} of its realistic range ({k.range_text()})"
             elif res is not None and not res.pinned and not deep:
                 note = "loosely set: more parts would settle it"
             elif k.key in self.state.manual:
-                note = f"set by hand in {tuning.TUNING_FILE}"
+                note = f"set by hand in {tuning.TUNING_FILE}: held, not fitted"
             elif deep and res is None and self._fit.deep is not None \
                     and k.label in self._fit.deep.uninformed:
                 note = "too few parts touch it"
             self.knobs.item(r, 5).setText(note)
-            colour = GREY if note and res is not None else "#111827"
+            colour = AMBER if end else GREY if note and res is not None else "#111827"
             fit_item.setForeground(QBrush(QColor(colour)))
         self._filling_knobs = False
         self.knobs.resizeColumnsToContents()
@@ -886,6 +891,7 @@ class TuningWindow(QDialog):
             return
         lib, table = self.library, self.table
         base = tuning.fit_baseline(lib.folder)
+        held = tuning.hand_set_keys(lib.folder)
 
         def work(w: _Worker):
             ready, skipped = tuning.prepare_library(lib, table, base)
@@ -893,7 +899,7 @@ class TuningWindow(QDialog):
                 raise ValueError("no part is ready to fit: each needs a material, a "
                                  "measured time and a valid stock (Parts tab)")
             return tuning.fit(ready, table, base, keys, progress=w.progress.emit,
-                              cancelled=lambda: w.cancel), skipped
+                              cancelled=lambda: w.cancel, held=held), skipped
 
         self._start(work, self._on_fitted, "Fitting…")
 
@@ -903,13 +909,14 @@ class TuningWindow(QDialog):
         lib, table = self.library, self.table
         base = tuning.fit_baseline(lib.folder)
         standard = [k.key for k in tuning.KNOBS if k.default]
+        held = tuning.hand_set_keys(lib.folder)
 
         def work(w: _Worker):
             ready, skipped = tuning.prepare_library(lib, table, base)
             if not ready:
                 raise ValueError("no part is ready to fit: each needs a material, a "
                                  "measured time and a valid stock (Parts tab)")
-            return tuning.deep_fit(ready, table, base, seed_keys=standard,
+            return tuning.deep_fit(ready, table, base, seed_keys=standard, held=held,
                                    progress=w.progress.emit,
                                    cancelled=lambda: w.cancel), skipped
 

@@ -141,6 +141,79 @@ class TestKnobs(unittest.TestCase):
         self.assertEqual(tuning.knob_for("spindle_hp").key, "spindle_hp")
         self.assertIn("spindle_hp", tuning.usable_knobs(self.base, ["spindle_hp"]))
 
+    def test_every_listed_setting_has_a_realistic_range(self):
+        for k in tuning.KNOBS:
+            self.assertIsNotNone(k.limits, k.key)
+            lo, hi = k.bounds(self.base)
+            if k.usable(self.base):
+                self.assertLessEqual(k.value(self.base, hi), k.limits[1] + 1e-9, k.key)
+                self.assertGreaterEqual(k.value(self.base, lo), k.limits[0] - 1e-9, k.key)
+
+    def test_a_baseline_set_outside_the_range_stays_reachable(self):
+        k = tuning.KNOB_BY_KEY["tool_change_s"]
+        lo, hi = k.bounds(tuning._profile_with(self.base, {"tool_change_s": 45.0}))
+        self.assertLessEqual(lo, 0.0)
+        self.assertGreaterEqual(hi, 0.0)
+
+    def test_at_limit(self):
+        k = tuning.KNOB_BY_KEY["calibrate_overall"]
+        self.assertEqual(k.at_limit(self.base, 1.5), "top")
+        self.assertEqual(k.at_limit(self.base, 0.67), "bottom")
+        self.assertEqual(k.at_limit(self.base, 1.2), "")
+
+
+def long_running(parts, factor):
+    for p in parts:
+        p.measured *= factor
+        p.entry.measured_min = p.measured
+    return parts
+
+
+class TestRealisticFit(unittest.TestCase):
+    """Parts that run far longer than the model says must not drag the
+    handling settings, or the whole-estimate factor, past what any machine
+    takes: the fit stays in range and says why it stopped."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = shop.load_profile()
+
+    def parts(self, seed=11):
+        truth = tuning._profile_with(self.base, {"calibrate_roughing": 1.8})
+        return long_running(shop_parts(truth, 24, np.random.default_rng(seed), noise=0.2), 2.5)
+
+    def test_standard_fit_stays_in_range_and_warns(self):
+        keys = [k.key for k in tuning.KNOBS if k.default] + ["calibrate_overall"]
+        fit = tuning.fit(self.parts(), TABLE, self.base, keys, cross_check=False)
+        got = fit.values()
+        for key, v in got.items():
+            lo, hi = tuning.KNOB_BY_KEY[key].limits
+            self.assertTrue(lo - 1e-6 <= v <= hi + 1e-6, (key, v))
+        self.assertLessEqual(got["calibrate_overall"], 1.5 + 1e-9)
+        self.assertTrue(any(w.startswith("At the top of a realistic range") for w in fit.warnings))
+
+    def test_deep_tune_overall_is_capped(self):
+        fit = tuning.deep_fit(self.parts(12), TABLE, self.base, nested=False)
+        self.assertLessEqual(fit.values().get("calibrate_overall", 1.0), 1.5 + 1e-9)
+        self.assertTrue(any("Whole estimate" in w for w in fit.warnings))
+
+    def test_a_hand_set_value_is_held(self):
+        keys = [k.key for k in tuning.KNOBS if k.default]
+        fit = tuning.fit(self.parts(), TABLE, self.base, keys, cross_check=False,
+                         held={"tool_change_s"})
+        self.assertNotIn("tool_change_s", fit.values())
+        deep = tuning.deep_fit(self.parts(13), TABLE, self.base, nested=False,
+                               held={"tool_change_s", "load_unload_base_min"})
+        self.assertFalse({"tool_change_s", "load_unload_base_min"} & set(deep.values()))
+
+    def test_hand_set_keys(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        tuning.write_overrides({
+            "tool_change_s": tuning.Override("tool_change_s", 8.0, "manual"),
+            "calibrate_roughing": tuning.Override("calibrate_roughing", 1.2, "fit")}, d)
+        self.assertEqual(tuning.hand_set_keys(d), {"tool_change_s"})
+
 
 class TestStats(unittest.TestCase):
     def test_spread(self):

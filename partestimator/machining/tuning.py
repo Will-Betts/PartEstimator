@@ -165,7 +165,8 @@ parts.csv        One row per part. Edit it here in Excel (keep the header
 shop_tuning.csv  The adjustments in use, over the tool's shop_profile.csv.
                  Rows with source "fit" come from the last saved fit. Add
                  your own rows (source "manual") for any shop_profile key,
-                 e.g. spindle_hp -- they are kept and fitted on top of.
+                 e.g. tool_change_s,8,manual,timed at the VF-2 -- the fit
+                 holds them as they are and fits the rest around them.
 
 Delete shop_tuning.csv (or press "Back to shipped values") to go back to the
 published values.
@@ -1274,7 +1275,9 @@ class Knob:
     0 as shipped, so a ratio cannot move it: it is fitted in its own units,
     with `prior` in those units. Fractions (shop.FRACTION_KEYS) cannot pass
     1. `neutral` is the value when the profile does not carry the key (the
-    per-material machinability factors)."""
+    per-material machinability factors). `limits` is the realistic range of
+    the setting's own value (seconds, minutes, a multiplier): the fit never
+    takes it outside, whatever the parts say."""
     key: str
     label: str
     tip: str
@@ -1283,6 +1286,7 @@ class Knob:
     additive: bool = False
     neutral: float = 1.0
     prior: float = SIGMA_PRIOR
+    limits: tuple[float, float] | None = None
 
     def baseline(self, base) -> float:
         return float(base.values.get(self.key, self.neutral))
@@ -1295,11 +1299,33 @@ class Knob:
         """Limits on u."""
         b = self.baseline(base)
         if self.additive:
-            return -b, 10.0 * self.prior
+            lo, hi = -b, 10.0 * self.prior
+            if self.limits:
+                lo, hi = max(lo, self.limits[0] - b), min(hi, self.limits[1] - b)
+            return lo, max(lo, hi)
         lo, hi = -math.log(BOUND), math.log(BOUND)
         if self.key in shop.FRACTION_KEYS and b > 0:
             hi = min(hi, math.log(1.0 / b))
+        if self.limits and b > 0:
+            # A baseline set outside the range (by hand) stays reachable.
+            lo = max(lo, min(math.log(self.limits[0] / b), 0.0))
+            hi = min(hi, max(math.log(self.limits[1] / b), 0.0))
         return lo, hi
+
+    def at_limit(self, base, value: float) -> str:
+        """'' or which end of its realistic range `value` sits at."""
+        if not self.limits:
+            return ""
+        lo, hi = self.limits
+        tol = 0.01 * max(abs(hi), 1e-9)
+        if value >= hi - tol and self.baseline(base) < hi - tol:
+            return "top"
+        if value <= lo + tol and self.baseline(base) > lo + tol:
+            return "bottom"
+        return ""
+
+    def range_text(self) -> str:
+        return f"{self.limits[0]:g} to {self.limits[1]:g}" if self.limits else ""
 
     def value(self, base, u: float) -> float:
         b = self.baseline(base)
@@ -1317,124 +1343,144 @@ KNOBS = (
     # --- the standard set ------------------------------------------------
     Knob("calibrate_roughing", "Roughing time ×",
          "Multiplies every roughing term, milled and turned.\n"
-         "Above 1: your roughing takes longer than the published rates allow."),
+         "Above 1: your roughing takes longer than the published rates allow.",
+         limits=(0.33, 3.0)),
     Knob("calibrate_finishing", "Flat-tool finishing ×",
          "Multiplies finishing of flat faces (floors and walls) with the\n"
-         "0.500\" flat end mill, the spring pass, and the turned finish pass."),
+         "0.500\" flat end mill, the spring pass, and the turned finish pass.",
+         limits=(0.33, 3.0)),
     Knob("calibrate_freeform", "Ball-nose finishing ×",
          "Multiplies ball-nose finishing: every curved face (cylinders,\n"
          "cones, spheres, tori), freeform surface and small radii.\n"
-         "Only parts with curved or freeform area can move it."),
+         "Only parts with curved or freeform area can move it.",
+         limits=(0.33, 3.0)),
     Knob("calibrate_holes", "Hole and tapping time ×",
-         "Multiplies drilling and tapping, cycle overheads included."),
+         "Multiplies drilling and tapping, cycle overheads included.",
+         limits=(0.33, 3.0)),
     Knob("tool_change_s", "Tool change (s)",
          "Seconds per tool change, chip to chip. Repeats per operation.",
-         group="Handling and overheads"),
+         group="Handling and overheads", limits=(3.0, 30.0)),
     Knob("load_unload_base_min", "Load / unload, mill (min)",
          "Minutes to load and unload a part, per operation, before the\n"
-         "allowance for its weight.", group="Handling and overheads"),
+         "allowance for its weight.", group="Handling and overheads",
+         limits=(0.2, 3.0)),
     Knob("lathe_load_unload_min", "Load / unload, lathe (min)",
          "Minutes per lathe operation to load and unload. Only lathe parts\n"
-         "can move it.", group="Lathe"),
+         "can move it.", group="Lathe", limits=(0.15, 3.0)),
     Knob("calibrate_overall", "Whole estimate ×",
          "Multiplies the door-to-door total. Only for what no other setting\n"
-         "explains: a uniform offset across every kind of part.", False),
+         "explains: a uniform offset across every kind of part.", False,
+         limits=(0.67, 1.5)),
     # --- material ----------------------------------------------------------
     *(Knob(cycle_time.machinability_family_key(f), f"Machinability, {f} ×",
-           _family_tip(f), False, "Material")
+           _family_tip(f), False, "Material", limits=(0.33, 3.0))
       for f in cycle_time.MACHINABILITY_FAMILIES),
     # --- tolerance ---------------------------------------------------------
     Knob("tolerance_factor_002in", "Tolerance ±0.002 in ×",
          "Multiplies finishing, the spring pass and holes on parts whose\n"
          "tightest tolerance is 0.002 in or tighter (to 0.0011). Needs the\n"
-         "tolerance filled in on the parts.", False, "Tolerance"),
+         "tolerance filled in on the parts.", False, "Tolerance", limits=(0.8, 3.0)),
     Knob("tolerance_factor_001in", "Tolerance ±0.001 in ×",
-         "As above, for 0.001 in or tighter (to 0.0006).", False, "Tolerance"),
+         "As above, for 0.001 in or tighter (to 0.0006).", False, "Tolerance", limits=(0.8, 3.0)),
     Knob("tolerance_factor_0005in", "Tolerance ±0.0005 in ×",
-         "As above, for 0.0005 in or tighter.", False, "Tolerance"),
+         "As above, for 0.0005 in or tighter.", False, "Tolerance", limits=(0.8, 4.0)),
     # --- roughing ------------------------------------------------------------
     Knob("rough_pocket_duty", "Pocket roughing efficiency",
          "Share of pocket-roughing time the tool is fully engaged. Separates\n"
          "pocketed parts from open ones: Roughing time × moves both alike.",
-         False, "Roughing"),
+         False, "Roughing", limits=(0.2, 1.0)),
     Knob("rest_rough_rate_fraction", "Rest-roughing rate",
          "Rate of the smaller rest-roughing tool against the main rougher.",
-         False, "Roughing"),
+         False, "Roughing", limits=(0.1, 1.0)),
     Knob("fixture_channel_mrr_fraction", "Tab channel rate",
          "Rate of the slot round a tabbed part against open roughing. Only\n"
-         "tabbed parts can move it.", False, "Roughing"),
+         "tabbed parts can move it.", False, "Roughing", limits=(0.1, 1.0)),
     # --- finishing -----------------------------------------------------------
     Knob("semi_finish_stepover_fraction", "Semi-finish stepover",
          "Semi-finish stepover as a share of the tool. Higher = faster.",
-         False, "Finishing"),
+         False, "Finishing", limits=(0.1, 0.9)),
     Knob("long_reach_rate_fraction", "Long-reach finishing rate",
          "Finishing rate of a long-reach end mill (faces deeper than 3\n"
          "diameters, from the tool-access check) against the standard one.",
-         False, "Finishing"),
+         False, "Finishing", limits=(0.15, 1.0)),
     Knob("thin_wall_feed_derate", "Thin-wall feed",
          "Feed over thin walls as a share of normal. Higher = faster.",
-         False, "Finishing"),
+         False, "Finishing", limits=(0.15, 1.0)),
     Knob("spring_pass_fraction", "Spring pass cost",
          "A spring pass as a share of a full finish pass (32 µin and finer).",
-         False, "Finishing"),
+         False, "Finishing", limits=(0.2, 1.0)),
     Knob("detail_edge_s_per_in", "Detail, per inch of sharp edge (s)",
          "Seconds per inch of sharp (non-tangent) edge, holes left out: the\n"
          "pass each small face takes along its length, which area-based\n"
          "finishing misses. 0 as shipped; fitted in seconds. Parts captured\n"
          "before this version need Refresh geometry to move it.",
-         False, "Finishing", additive=True, neutral=0.0, prior=1.0),
+         False, "Finishing", additive=True, neutral=0.0, prior=1.0, limits=(0.0, 3.0)),
     Knob("detail_face_s", "Detail, per face region (s)",
          "Seconds per face region (faces joined across tangent edges count\n"
          "once), for the move in and out each takes. 0 as shipped; fitted in\n"
          "seconds. Needs parts captured by this version.",
-         False, "Finishing", additive=True, neutral=0.0, prior=5.0),
+         False, "Finishing", additive=True, neutral=0.0, prior=5.0, limits=(0.0, 15.0)),
     Knob("finish_ra_factor_63uin", "63 µin finish ×",
          "Extra cost of a 63 µin finish on flat-tool surfaces, against 125.",
-         False, "Finishing"),
+         False, "Finishing",
+         limits=(1.0, 3.0)),
     Knob("finish_ra_factor_32uin", "32 µin finish ×",
          "Extra cost of a 32 µin finish on flat-tool surfaces, against 125.",
-         False, "Finishing"),
+         False, "Finishing",
+         limits=(1.0, 4.0)),
     Knob("finish_ra_factor_16uin", "16 µin finish ×",
          "Extra cost of a 16 µin finish on flat-tool surfaces, against 125.",
-         False, "Finishing"),
+         False, "Finishing",
+         limits=(1.0, 6.0)),
     # --- holes -----------------------------------------------------------------
     Knob("hole_position_s", "Per-hole positioning (s)",
          "Seconds to move to each hole. Separates many-hole parts from\n"
-         "deep-hole ones: Hole and tapping time × moves both alike.", False, "Holes"),
+         "deep-hole ones: Hole and tapping time × moves both alike.", False, "Holes",
+         limits=(0.5, 8.0)),
     Knob("tap_overhead_s", "Per tapped hole (s)",
          "Seconds of cycle overhead per tapped hole, on top of the thread.",
-         False, "Holes"),
+         False, "Holes",
+         limits=(1.0, 15.0)),
     # --- handling and overheads -------------------------------------------------
     Knob("part_overhead_min", "Per-part overhead (min)",
          "Fixed minutes per part at the machine beyond load/unload: in-process\n"
          "inspection, marking, paperwork. 0 as shipped; fitted in minutes.",
-         False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0),
+         False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0,
+         limits=(0.0, 5.0)),
     Knob("load_unload_per_lb_min", "Load / unload per lb (min)",
          "Minutes added per pound of stock. Separates heavy parts from light.",
-         False, "Handling and overheads"),
+         False, "Handling and overheads",
+         limits=(0.01, 0.4)),
     Knob("rapid_fraction", "Rapids and approach",
          "Rapids, approach and retract as a share of cut time.",
-         False, "Handling and overheads"),
+         False, "Handling and overheads",
+         limits=(0.05, 0.4)),
     Knob("deburr_rate_ipm", "Hand deburr rate (in/min)",
          "Inches of edge broken per minute at the machine. Higher = faster.",
-         False, "Handling and overheads"),
+         False, "Handling and overheads",
+         limits=(4.0, 60.0)),
     Knob("index_time_s", "5-axis index (s)",
          "Seconds per rotary index between tool orientations.",
-         False, "Handling and overheads"),
+         False, "Handling and overheads",
+         limits=(2.0, 30.0)),
     Knob("tab_breakoff_s", "Tab break-off (s)",
          "Seconds to break out and file one tab. Only tabbed parts can move it.",
-         False, "Handling and overheads"),
+         False, "Handling and overheads",
+         limits=(10.0, 180.0)),
     Knob("fixture_turn_s", "Turn between sides (s)",
          "Tabbed parts, vertical procedure: turning the blank between sides.",
-         False, "Handling and overheads"),
+         False, "Handling and overheads",
+         limits=(5.0, 60.0)),
     # --- lathe -------------------------------------------------------------------
     Knob("turn_rough_duty", "Turned roughing efficiency",
          "Share of OD/ID roughing time the insert is cutting. Separates the\n"
-         "lathe from the mill: Roughing time × moves both alike.", False, "Lathe"),
+         "lathe from the mill: Roughing time × moves both alike.", False, "Lathe",
+         limits=(0.3, 1.0)),
     Knob("turret_index_s", "Turret index, lathe (s)",
-         "Seconds per lathe tool change.", False, "Lathe"),
+         "Seconds per lathe tool change.", False, "Lathe", limits=(0.5, 5.0)),
     Knob("c_axis_index_s", "C-axis index (s)",
-         "Seconds per C-axis index on the turn-mill.", False, "Lathe"),
+         "Seconds per C-axis index on the turn-mill.", False, "Lathe",
+         limits=(0.5, 10.0)),
 )
 KNOB_BY_KEY = {k.key: k for k in KNOBS}
 
@@ -1451,7 +1497,8 @@ def material_knob(material: str) -> Knob:
     name = canonical(material) or material
     return Knob(cycle_time.machinability_material_key(name), f"Machinability, {name} ×",
                 f"{name} alone, on top of its family's factor. Only {name} parts\n"
-                f"can move it.", False, "Material", prior=MATERIAL_PRIOR)
+                f"can move it.", False, "Material", prior=MATERIAL_PRIOR,
+                limits=(0.5, 2.0))
 
 
 def material_knobs(parts) -> list[Knob]:
@@ -1473,7 +1520,8 @@ def knob_for(key: str) -> Knob:
         return KNOB_BY_KEY[key]
     if key.startswith("machinability_material_"):
         return Knob(key, "Machinability, " + key[len("machinability_material_"):]
-                    .replace("_", " ") + " ×", "", False, "Material", prior=MATERIAL_PRIOR)
+                    .replace("_", " ") + " ×", "", False, "Material", prior=MATERIAL_PRIOR,
+                    limits=(0.5, 2.0))
     return Knob(key, key, "", False, "Other")
 
 
@@ -1715,13 +1763,14 @@ def _knob_results(knobs, base, u, J, r, scale: float = 1.0) -> list[KnobResult]:
 
 
 def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
-        progress=None, cancelled=None) -> Fit:
+        progress=None, cancelled=None, held=()) -> Fit:
     """Fit `keys` (shop-profile settings) to the measured times of `parts`.
-    `base` is the profile to start from (see fit_baseline)."""
+    `base` is the profile to start from (see fit_baseline); `held` are keys
+    set by hand (see hand_set_keys), which stay as they are."""
     parts = [p for p in parts if p.measured and p.measured > 0]
     if not parts:
         raise ValueError("no parts with a measured time to fit to")
-    knobs = [kn for kn in _as_knobs(keys) if kn.usable(base)]
+    knobs = [kn for kn in _as_knobs(keys) if kn.usable(base) and kn.key not in held]
     if progress:
         progress("Fitting…")
     u, J, r = _solve(parts, table, base, knobs, cancelled=cancelled)
@@ -1754,6 +1803,7 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     stats_before = Stats.of([p.ratio_before for p in results])
     stats_after = Stats.of([p.ratio_after for p in results])
     warnings = _warnings(results, results_k, stats_before, stats_after, cv)
+    warnings += _limit_warnings(knobs, base, results_k)
     return Fit(knobs=results_k, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
                when=datetime.now().isoformat(timespec="seconds"))
@@ -1787,6 +1837,36 @@ def _warnings(parts, knobs, before, after, cv) -> list[str]:
                    f"({cv.median_error_pct:.0f}% vs {after.median_error_pct:.0f}%): it is "
                    f"fitting noise. Fit fewer settings or add parts.")
     return out
+
+
+def _limit_warnings(knobs, base, results) -> list[str]:
+    """Settings the fit pushed to the end of their realistic range: the
+    parts want time those settings cannot honestly explain."""
+    by_key = {kn.key: kn for kn in knobs}
+    top, bottom = [], []
+    for r in results:
+        kn = by_key.get(r.key)
+        end = kn.at_limit(base, r.fitted) if kn else ""
+        if end:
+            (top if end == "top" else bottom).append(f"{kn.label} ({kn.range_text()})")
+    out = []
+    if top:
+        out.append("At the top of a realistic range: " + ", ".join(top) + ". The parts "
+                   "take longer than these settings can account for. Check the measured "
+                   "times (per part, batch setup left out?) and the parts furthest off "
+                   "before trusting the rest of the fit.")
+    if bottom:
+        out.append("At the bottom of a realistic range: " + ", ".join(bottom) + ". The "
+                   "parts run quicker than these settings allow: check the measured times "
+                   "and each part's operations and stock.")
+    return out
+
+
+def hand_set_keys(folder: Path | None = None) -> set[str]:
+    """Settings set by hand in shop_tuning.csv. A fit holds them: a value
+    timed at the machine is better than one inferred from the parts."""
+    overrides, _errors = read_overrides(folder)
+    return {k for k, o in overrides.items() if o.source != "fit"}
 
 
 # ---------------------------------------------------------------------------
@@ -1847,9 +1927,9 @@ class Cancelled(RuntimeError):
     pass
 
 
-def candidate_knobs(parts, base) -> list[Knob]:
+def candidate_knobs(parts, base, held=()) -> list[Knob]:
     """Everything the deep tune may move, for these parts."""
-    seen, out = set(), []
+    seen, out = set(held), []
     for kn in list(KNOBS) + material_knobs(parts):
         if kn.key not in seen and kn.usable(base):
             seen.add(kn.key)
@@ -1899,7 +1979,9 @@ def _loo_linear(J, z, w, sig, S) -> float:
 
 #: Not shrunk like the rest, as a regression's intercept is not: the shipped
 #: values can be off by a shop-wide factor (40% low is common) and holding
-#: this near 1 would make every other setting lean to cover it.
+#: this near 1 would make every other setting lean to cover it. It stays
+#: inside its realistic range (Knob.limits) all the same: past 1.5x, a
+#: shortfall is in the cutting rates or the records, not shop-wide.
 INTERCEPT_KEY = "calibrate_overall"
 INTERCEPT_WIDTH = 4.0
 
@@ -1964,7 +2046,7 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
 
 
 def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = True,
-             progress=None, cancelled=None) -> Fit:
+             progress=None, cancelled=None, held=()) -> Fit:
     """The deep tune (see above). Slow by design: minutes for 30-odd parts.
     `seed_keys` are the standard settings it is compared against (default:
     the ones ticked by default)."""
@@ -1976,7 +2058,7 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
                          f"(it judges every setting on parts it has not seen); "
                          f"there are {n}")
     seed = set(seed_keys or [k.key for k in KNOBS if k.default])
-    knobs = candidate_knobs(parts, base)
+    knobs = candidate_knobs(parts, base, held)
     K = len(knobs)
     say = progress or (lambda _m: None)
 
@@ -2001,7 +2083,7 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     measured = np.array([p.measured for p in parts])
 
     # The standard settings, each part unseen, for comparison.
-    std = [kn for kn in _as_knobs(sorted(seed)) if kn.usable(base)]
+    std = [kn for kn in _as_knobs(sorted(seed)) if kn.usable(base) and kn.key not in held]
     standard = None
     if std:
         std_held = np.full(n, np.nan)
@@ -2051,6 +2133,7 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     warnings = _warnings(results, knob_results, stats_before, stats_after, None)
     warnings = [w for w in warnings
                 if not w.startswith(("Still far off", "Loosely set"))]
+    warnings += _limit_warnings(chosen, base, knob_results)
     info = DeepInfo(selected=[kn.key for kn in chosen], width=width,
                     candidates=[knobs[j].label for j in range(K) if informed[j]],
                     uninformed=[knobs[j].label for j in range(K) if not informed[j]],
@@ -2547,10 +2630,14 @@ def run_cli(args) -> int:
         print(f"error: not shop-profile settings: {', '.join(unknown)}", file=sys.stderr)
         return 2
     say = (lambda m: print(m, file=sys.stderr))
+    held = hand_set_keys(folder)
+    if held:
+        print(f"Held as set by hand in {TUNING_FILE}: {', '.join(sorted(held))}",
+              file=sys.stderr)
     if getattr(args, "deep", False):
-        result = deep_fit(ready, table, base, seed_keys=keys, progress=say)
+        result = deep_fit(ready, table, base, seed_keys=keys, progress=say, held=held)
     else:
-        result = fit(ready, table, base, keys, progress=say)
+        result = fit(ready, table, base, keys, progress=say, held=held)
     print()
     print(format_report(result))
     if args.save:

@@ -809,6 +809,18 @@ How the fit works:
 - It keeps each setting near its shipped value unless your parts give a reason
   to move it. A setting your parts say nothing about (lathe settings with no
   lathe parts) stays put.
+- It keeps every setting inside a realistic range: tool change 3 to 30 s,
+  mill load/unload 0.2 to 3 min, per-part overhead up to 5 min, Whole
+  estimate × 0.67 to 1.5, the cutting multipliers 0.33 to 3, and so on (the
+  setting's tooltip in the Tune tab gives its range). Parts that run longer
+  than the model says otherwise push the handling settings and the whole-estimate
+  factor to values no machine takes. A setting that ends at the edge of its
+  range is marked in amber, and the report warns: the parts need time the
+  settings cannot honestly explain, so check the measured times (per part,
+  batch setup left out) and the parts furthest off.
+- A setting you have timed yourself goes in `shop_tuning.csv` with the source
+  `manual` (`tool_change_s,8,manual,timed at the VF-2`). The fit holds it at
+  that value and fits the others around it.
 
 **Deep tune.** With 30-odd parts, ticking more settings in Fit does not simply
 help: each one fitted freely is another way to chase the noise in a few parts,
@@ -828,7 +840,7 @@ seen:
    the prior) by leave-one-out cross-validation on a linearised estimate.
    The cross-validation is exact on that model and cheap, so every width can
    be tried. The overall multiplier is left free, as a regression leaves its
-   intercept unshrunk.
+   intercept unshrunk, but within its realistic range like every setting.
 3. It repeats the whole search 35 times, each time with one part left out,
    and estimates that part with the result. The standard settings get the
    same check, and the window shows both figures side by side. If the deep
