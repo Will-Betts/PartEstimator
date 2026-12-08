@@ -520,3 +520,27 @@ def sheet_feature_bracket(out_dir: Path) -> Path:
 
     s = TopoDS.Solid_s(TopExp_Explorer(s, TopAbs_SOLID).Current())
     return _write(s, out_dir / "sheet_feature_bracket.step")
+
+
+def prism_part(out_dir: Path, section_in, length_in: float, name: str = "prism",
+               turn_deg: tuple = (0.0, 0.0, 0.0)) -> Path:
+    """A straight section (inches, a closed polygon in XY) run `length_in`
+    along +Z, then turned about X, Y and Z by `turn_deg` -- an extruded
+    part stored at an angle in its file."""
+    from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon,
+                                    BRepBuilderAPI_Transform)
+    from OCP.gp import gp_Ax1, gp_Trsf
+
+    o = _occ()
+    poly = BRepBuilderAPI_MakePolygon()
+    for x, y in section_in:
+        poly.Add(o["gp_Pnt"](x * IN, y * IN, 0.0))
+    poly.Close()
+    face = BRepBuilderAPI_MakeFace(poly.Wire()).Face()
+    shape = o["BRepPrimAPI_MakePrism"](face, o["gp_Vec"](0, 0, length_in * IN)).Shape()
+    for axis, deg in zip(((1, 0, 0), (0, 1, 0), (0, 0, 1)), turn_deg):
+        if deg:
+            t = gp_Trsf()
+            t.SetRotation(gp_Ax1(o["gp_Pnt"](0, 0, 0), o["gp_Dir"](*axis)), math.radians(deg))
+            shape = BRepBuilderAPI_Transform(shape, t, True).Shape()
+    return _write(shape, out_dir / f"{name}.step")

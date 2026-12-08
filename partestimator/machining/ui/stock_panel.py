@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -36,6 +37,9 @@ STEP_BAR = ("Click a <b>flat face of the part</b> to set square to the bar: it e
             "parallel to the bar's ends, and the bar runs along its normal.")
 
 CUSTOM_GROUP = "Custom library"
+LIBRARY, CUSTOM_SIZE = "Library profile", "Custom size"
+#: The most dimensions any shape is entered by (extrusions.DIMENSIONS).
+MAX_DIMS = max(len(d) for d in ex.DIMENSIONS.values())
 
 
 def _value(p) -> str:
@@ -152,6 +156,10 @@ class StockControls(QWidget):
         self._part_volume = None
         self._points = None
         self._all_points = None
+        self._mesh = None              # (points_mm, triangles): faces left as extruded
+        self._pose = 0                 # which way round the profile sits ("Next fit")
+        self._sized = None             # the custom size entered, an ExtrusionProfile
+        self._sized_hint = None        # where its snap to minimum placed it
         self._stock: st.StockSize | None = None
         self._updating = False
         # Orientation: the frame the angles turn from, and the face pair.
@@ -180,9 +188,24 @@ class StockControls(QWidget):
         row.addWidget(self.type_combo, 1)
         lay.addLayout(row)
 
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Profile:"))
+        self.source_combo = QComboBox()
+        self.source_combo.addItems([LIBRARY, CUSTOM_SIZE])
+        self.source_combo.setToolTip(
+            "Library profile: a catalog size, an AND / AMS standard or one of your own.\n"
+            "Custom size: any size of a shape, snapped to the smallest that holds\n"
+            "the part, to adjust from.")
+        row.addWidget(self.source_combo, 1)
+        self.source_row = QWidget()
+        self.source_row.setLayout(row)
+        row.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.source_row)
+
         library = ex.custom_library()
         self.profile = profile_picker(library.profiles)
         lay.addWidget(self.profile)
+        self._build_custom_size(lay)
 
         # The user's own profiles, kept in custom_extrusions.csv beside the
         # launcher: edit it in any spreadsheet or text editor, then reload.
@@ -240,8 +263,30 @@ class StockControls(QWidget):
         self.lbl_status.setVisible(False)
         lay.addWidget(self.lbl_status)
 
+        row = QHBoxLayout()
+        self.btn_next_fit = QPushButton("Next fit ▸")
+        self.btn_next_fit.setToolTip(
+            "Try the profile the next way round on the part: turned, flipped or\n"
+            "slid to another place that holds it.")
+        self.lbl_fit = QLabel()
+        self.lbl_fit.setStyleSheet("color: #555;")
+        row.addWidget(self.btn_next_fit)
+        row.addWidget(self.lbl_fit)
+        row.addStretch(1)
+        self.fit_row = QWidget()
+        self.fit_row.setLayout(row)
+        row.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.fit_row)
+
         self._build_orientation(lay)
 
+        self.source_combo.currentTextChanged.connect(lambda _v: self._on_source_changed())
+        self.size_shape.currentIndexChanged.connect(lambda _i: self._on_size_shape_changed())
+        for _lbl, spin in self.dim_spins:
+            spin.valueChanged.connect(lambda _v: self._on_size_edited())
+        self.btn_size_min.clicked.connect(self.snap_size_to_minimum)
+        self.btn_size_save.clicked.connect(self.save_size_to_library)
+        self.btn_next_fit.clicked.connect(self.next_fit)
         self.type_combo.currentTextChanged.connect(self._on_type_changed)
         self.profile.currentTextChanged.connect(lambda _v: self._on_profile_changed())
         for s in (self.spin_a, self.spin_b, self.spin_l):
@@ -253,6 +298,48 @@ class StockControls(QWidget):
 
         self._show_for_type()
         self.setEnabled(False)
+
+    def _build_custom_size(self, lay) -> None:
+        """Shape, its dimensions, and the buttons that snap and keep them."""
+        self.custom_size_box = QWidget()
+        box = QVBoxLayout(self.custom_size_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Shape:"))
+        self.size_shape = QComboBox()
+        for key, label in ex.SHAPES.items():
+            self.size_shape.addItem(label, key)
+        self.size_shape.setToolTip("Changing the shape snaps it to the smallest that "
+                                   "holds the part.")
+        row.addWidget(self.size_shape, 1)
+        box.addLayout(row)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        self.dim_spins = []
+        for k in range(MAX_DIMS):
+            lbl, spin = QLabel(), _spin("")
+            spin.setSingleStep(0.0625)
+            lbl.setAlignment(Qt.AlignCenter)
+            grid.addWidget(lbl, 2 * (k // 3), k % 3)
+            grid.addWidget(spin, 2 * (k // 3) + 1, k % 3)
+            self.dim_spins.append((lbl, spin))
+        box.addLayout(grid)
+        row = QHBoxLayout()
+        self.btn_size_min = QPushButton("Snap to minimum")
+        self.btn_size_min.setToolTip(
+            "The smallest of this shape that holds the part: each leg as long as the\n"
+            f"part reaches, each wall as thin as it allows (at least {ex.MIN_WALL_IN:.3f}\").\n"
+            "Then adjust any dimension to a size you can buy.")
+        self.btn_size_save = QPushButton("Save to library…")
+        self.btn_size_save.setToolTip(
+            f"Keep this size in {ex.CUSTOM_PATH.name} under a name, to pick again\n"
+            "for other parts.")
+        row.addWidget(self.btn_size_min)
+        row.addWidget(self.btn_size_save)
+        row.addStretch(1)
+        box.addLayout(row)
+        lay.addWidget(self.custom_size_box)
 
     def _build_orientation(self, lay) -> None:
         """One button; the controls live in a tool window beside the view."""
@@ -424,6 +511,10 @@ class StockControls(QWidget):
         self._cyl_how = ""
         self._part_volume = part_volume_in3
         self._points = ex._sample(ex.surface_samples(points_mm, triangles))
+        self._mesh = ((points_mm, triangles) if points_mm is not None and triangles is not None
+                      and len(points_mm) else None)
+        self._pose = 0
+        self._sized = self._sized_hint = None
         # Every vertex, not a sample: a re-oriented box must still enclose
         # the whole part. Without them only the automatic box is on offer.
         self._all_points = (np.asarray(points_mm, dtype=float).reshape(-1, 3)
@@ -443,6 +534,7 @@ class StockControls(QWidget):
         kind = ROUND if (primary == "cylindrical" and round_ok) else PLATE
         profile = ex.find(*extrusion) if extrusion and kind == PLATE else None
         self._updating = True
+        self.source_combo.setCurrentText(LIBRARY)
         self.type_combo.setCurrentText(EXTRUSION if profile is not None else kind)
         if profile is not None:
             self.profile.setCurrentText(_value(profile))
@@ -462,7 +554,14 @@ class StockControls(QWidget):
         self._updating = True
         self.type_combo.setCurrentText(kind)
         if stock.is_extrusion and stock.profile is not None:
-            self.profile.setCurrentText(_value(stock.profile))
+            self._pose = stock.pose_index
+            if stock.profile.sized:
+                self.source_combo.setCurrentText(CUSTOM_SIZE)
+                self._show_size(stock.profile)
+                self._sized = stock.profile
+            else:
+                self.source_combo.setCurrentText(LIBRARY)
+                self.profile.setCurrentText(_value(stock.profile))
         self._updating = False
         self._show_for_type()
         self._apply(stock, emit=emit)
@@ -482,6 +581,8 @@ class StockControls(QWidget):
 
     def clear(self) -> None:
         self._rect = self._cyl = self._stock = self._part_volume = self._points = None
+        self._mesh = self._sized = self._sized_hint = None
+        self._pose = 0
         self._auto_rect = self._all_points = self._base_axes = self._auto_cyl = None
         self._cyl_oriented = False
         self._part_normal = self._stock_axis = None
@@ -502,6 +603,126 @@ class StockControls(QWidget):
             self._apply(self._extrusion(length))
             return
         self._apply(self._snap(KIND_OF[kind], basis))
+
+    def next_fit(self) -> None:
+        """The profile the next way round on the part."""
+        s = self._stock
+        if s is None or not s.is_extrusion:
+            return
+        self._pose = s.pose_index + 1
+        self._apply(self._extrusion(s.length_in if self._length_kept() else None))
+
+    def _length_kept(self) -> bool:
+        s = self._stock
+        return (s is not None and s.is_extrusion
+                and abs(s.length_in - s.recommended_length_in) > st.SAME_SIZE_TOL_IN)
+
+    # -- custom size ---------------------------------------------------------
+
+    def _size_shape(self) -> str:
+        return self.size_shape.currentData() or "angle"
+
+    def _show_size(self, prof) -> None:
+        """Show a size's shape and dimensions in the custom-size controls."""
+        was, self._updating = self._updating, True
+        self.size_shape.setCurrentIndex(max(self.size_shape.findData(prof.shape), 0))
+        self._label_dims(prof.shape)
+        for (field_, _label), (_lbl, spin) in zip(ex.DIMENSIONS[prof.shape], self.dim_spins):
+            spin.setValue(getattr(prof, field_))
+        self._updating = was
+
+    def _label_dims(self, shape: str) -> None:
+        dims = ex.DIMENSIONS[shape]
+        for k, (lbl, spin) in enumerate(self.dim_spins):
+            on = k < len(dims)
+            lbl.setVisible(on)
+            spin.setVisible(on)
+            if on:
+                lbl.setText(dims[k][1])
+                spin.setToolTip(f"{dims[k][1]} (inches).")
+                spin.setMinimum(0.0)
+
+    def snap_size_to_minimum(self) -> None:
+        """The smallest of the chosen shape that holds the part."""
+        shape = self._size_shape()
+        prof, hint = ex.minimum_profile(shape, self._rect, self._cyl, self._points)
+        if prof is None:
+            self._label_dims(shape)
+            self._sized = self._sized_hint = None
+            why = ("the part's surface is not to hand" if self._points is None
+                   else f"no {ex.SHAPES[shape].lower()} holds this part")
+            self._show_problem(f"Cannot snap to minimum: {why}. Enter a size.")
+            return
+        self._sized, self._sized_hint = prof, hint
+        self._show_size(prof)
+        self._pose = 0
+        self._apply(self._extrusion(None))
+
+    def save_size_to_library(self) -> None:
+        """Keep the custom size in the custom library under a name."""
+        prof = self._sized
+        if prof is None:
+            return
+        name, ok = QInputDialog.getText(
+            self, "Save to library", f"Name for this {prof.shape_label.lower()}\n"
+            f"({prof.size_text}{prof.fillet_text}):")
+        if not ok:
+            return
+        try:
+            saved = ex.add_to_custom(prof, name, notes="Saved from the stock panel")
+        except (ValueError, OSError) as exc:
+            self._show_problem(f"Not saved: {exc}")
+            return
+        self.reload_custom_library()
+        self._updating = True
+        self.source_combo.setCurrentText(LIBRARY)
+        self.profile.setCurrentText(_value(saved))
+        self._updating = False
+        self._show_for_type()
+        self._apply(self._extrusion(None))
+
+    def _on_source_changed(self) -> None:
+        if self._updating:
+            return
+        self._show_for_type()
+        if self.type_combo.currentText() != EXTRUSION:
+            return
+        self._pose = 0
+        if self.source_combo.currentText() == CUSTOM_SIZE:
+            current = self._stock.profile if (self._stock is not None
+                                              and self._stock.is_extrusion) else None
+            was, self._updating = self._updating, True
+            self.size_shape.setCurrentIndex(
+                max(self.size_shape.findData(current.shape if current else "angle"), 0))
+            self._updating = was
+            self.snap_size_to_minimum()
+        else:
+            self._apply(self._extrusion(None))
+
+    def _on_size_shape_changed(self) -> None:
+        if self._updating:
+            return
+        self.snap_size_to_minimum()
+
+    def _on_size_edited(self) -> None:
+        if self._updating or self.source_combo.currentText() != CUSTOM_SIZE:
+            return
+        shape = self._size_shape()
+        dims = {field_: spin.value()
+                for (field_, _label), (_lbl, spin) in zip(ex.DIMENSIONS[shape], self.dim_spins)}
+        try:
+            prof = ex.sized_profile(shape, **dims)
+        except ValueError as exc:
+            self._show_problem(str(exc).lstrip(": "))
+            return
+        self._sized = prof
+        self._pose = 0
+        keep = self._length_kept()
+        self._apply(self._extrusion(self._stock.length_in if keep else None))
+
+    def _show_problem(self, text: str) -> None:
+        self.lbl_status.setText(f"<span style='color:#b91c1c'>&#9888; {text}</span>")
+        self.lbl_status.setVisible(True)
 
     def edit_custom_library(self) -> None:
         """Open the custom library in the system's editor for .csv files,
@@ -593,6 +814,7 @@ class StockControls(QWidget):
         """The same kind and basis of stock, sized for the box as it now is."""
         kind = self.type_combo.currentText()
         if kind == EXTRUSION:
+            self._pose = 0
             self._apply(self._extrusion(None))
         else:
             # Same kind and basis; a size typed in by hand is kept as typed.
@@ -627,6 +849,10 @@ class StockControls(QWidget):
             return
         self._show_for_type()
         if kind == EXTRUSION:
+            self._pose = 0
+            if self.source_combo.currentText() == CUSTOM_SIZE:
+                self.snap_size_to_minimum()
+                return
             best = self._best_profile()
             if best is not None:
                 self._updating = True
@@ -637,8 +863,10 @@ class StockControls(QWidget):
             self._apply(self._snap(KIND_OF[kind], st.RECOMMENDED))
 
     def _on_profile_changed(self) -> None:
-        if self._updating or self.type_combo.currentText() != EXTRUSION:
+        if (self._updating or self.type_combo.currentText() != EXTRUSION
+                or self.source_combo.currentText() != LIBRARY):
             return
+        self._pose = 0
         self._apply(self._extrusion(None))
 
     def _on_dims_edited(self) -> None:
@@ -682,6 +910,8 @@ class StockControls(QWidget):
         return replace(stock, basis=st.CUSTOM)
 
     def _current_profile(self):
+        if self.source_combo.currentText() == CUSTOM_SIZE:
+            return self._sized
         value = self.profile.currentText()
         if "|" not in value:
             return None
@@ -694,9 +924,12 @@ class StockControls(QWidget):
         return self.extrusion_for(prof, length_in)
 
     def extrusion_for(self, profile, length_in):
-        """`profile` cut to `length_in` and placed on the current part."""
+        """`profile` cut to `length_in` and placed on the current part (the
+        way round "Next fit" has got to)."""
+        hint = self._sized_hint if (profile is not None and profile.sized) else None
         return ex.extrusion_stock(profile, self._rect, self._cyl, length_in=length_in,
-                                  part_volume_in3=self._part_volume, points_mm=self._points)
+                                  part_volume_in3=self._part_volume, points_mm=self._points,
+                                  mesh=self._mesh, pose=self._pose, hint=hint)
 
     def _best_profile(self):
         """The profile that fits this part with the least material, from the
@@ -713,9 +946,17 @@ class StockControls(QWidget):
 
     def _show_for_type(self) -> None:
         kind = self.type_combo.currentText()
-        self.profile.setVisible(kind == EXTRUSION)
-        self.custom_row.setVisible(kind == EXTRUSION)
-        self.lbl_custom.setVisible(kind == EXTRUSION and bool(self.lbl_custom.text()))
+        sized = self.source_combo.currentText() == CUSTOM_SIZE
+        self.source_row.setVisible(kind == EXTRUSION)
+        self.profile.setVisible(kind == EXTRUSION and not sized)
+        self.custom_row.setVisible(kind == EXTRUSION and not sized)
+        self.lbl_custom.setVisible(kind == EXTRUSION and not sized
+                                   and bool(self.lbl_custom.text()))
+        self.custom_size_box.setVisible(kind == EXTRUSION and sized)
+        if sized:
+            self._label_dims(self._size_shape())
+        self.fit_row.setVisible(kind == EXTRUSION and self._stock is not None
+                                and self._stock.is_extrusion and self._stock.pose_count > 1)
         if kind == ROUND:
             self.lbl_a.setText("Diameter")
             self.lbl_b.setText("")
@@ -758,12 +999,15 @@ class StockControls(QWidget):
             return
         if s.is_extrusion:
             p = s.profile
-            basis = "per the standard" if p.listed_area_in2 else "sharp corners"
+            basis = "per the standard" if p.listed_area_in2 else "the drawn section"
             self.profile.setToolTip(f"{p.describe()}\nSection {p.area_in2:.3f} in² ({basis}).")
             self.spin_l.setToolTip(f'Length. Minimum {s.min_length_in:.3f}", '
                                    f'recommended {s.recommended_length_in:.3f}".')
+            self.lbl_fit.setText(f"fit {s.pose_index + 1} of {s.pose_count}")
+            self.fit_row.setVisible(s.pose_count > 1)
         else:
             self.spin_l.setToolTip("Length.")
+            self.fit_row.setVisible(False)
         warnings = st.fit_warnings(s, self._rect, self._cyl)
         self.lbl_status.setText("<br>".join(
             f"<span style='color:#b91c1c'>&#9888; {w}</span>" for w in warnings))
