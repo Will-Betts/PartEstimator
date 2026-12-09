@@ -480,6 +480,36 @@ class TestShippedFindings(unittest.TestCase):
         self.assertFalse([f for f in found if "error follows material removed" in f.text
                           or "error follows stock size" in f.text])
 
+    def split(self, **truth):
+        parts = shop_parts(tuning._profile_with(self.base, truth), 40,
+                           np.random.default_rng(5), noise=0.15)
+        return {t.label: t for t in tuning.time_split(parts, TABLE, self.base,
+                                                     resamples=60).terms}
+
+    def test_split_finds_slow_tool_changes(self):
+        tool = self.split(tool_change_s=40.0)["Per tool, mill"]
+        self.assertEqual(tool.unit, "s")
+        self.assertEqual(tool.shipped, 12.0)
+        self.assertGreater(tool.low, 18.0)
+        self.assertLess(tool.low, 40.0)
+        self.assertGreater(tool.high, 40.0)
+
+    def test_split_puts_slow_cutting_in_cutting(self):
+        got = self.split(calibrate_roughing=1.6)
+        self.assertGreater(got["Milled cutting and rapids"].low, 1.1)
+        self.assertLess(got["Per operation, mill"].fitted, 0.5)
+
+    def test_split_of_a_shop_like_the_model(self):
+        cut = self.split()["Milled cutting and rapids"]
+        self.assertLess(cut.low, 1.0)
+        self.assertGreater(cut.high, 0.95)
+
+    def test_split_is_reported(self):
+        found = tuning.shipped_findings(self.shop(), TABLE, self.base)
+        texts = [f.text for f in found if f.text.startswith("Where your door-to-door")]
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Per tool, mill: shipped 12 s", texts[0])
+
     def test_deep_tune_reports_them_first(self):
         fit = tuning.deep_fit(self.shop(part_overhead_min=6.0), TABLE, self.base,
                               nested=False)

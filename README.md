@@ -886,7 +886,15 @@ seen:
      fit stretches load/unload, tool changes, deburr and hole cycles to
      the tops of their ranges and speeds roughing up. Time the handling
      with a stopwatch and set it by hand; what is left is what is missing.
-     The other patterns are checked here too, before the fit hides them;
+     The other patterns are checked here too, before the fit hides them.
+     Then **where the door-to-door time goes**: each kind of time fitted
+     straight to the measured times with no shipped value or range to hold
+     it (milled and turned cutting x, holes x, deburr x, minutes per
+     operation, seconds per tool and per face region), each with a 90%
+     range from resampling the parts. A per-operation time far above your
+     load and unload is probing, cleaning, measuring or waiting; a per-tool
+     time far above your tool change is approach, entry and retract. A wide
+     range means the parts cannot tell that kind of time from the others;
    - **records to check**: parts far outside the rest even against similar
      parts, with where their estimate's minutes go and what to look at;
    - **patterns**: errors that follow material, tolerance, operations,

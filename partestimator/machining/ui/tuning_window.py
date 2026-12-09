@@ -1009,7 +1009,7 @@ def _findings_html(result) -> str:
     for f in deep.findings:
         title, colour = marks.get(f.kind, ("", GREY))
         head = f"<b style='color:{colour}'>{title}:</b> " if title else ""
-        out.append(f"<p>{head}{escape(f.text)}</p>")
+        out.append(f"<p>{head}{escape(f.text).replace(chr(10), '<br>')}</p>")
     widths = f"x{deep.width:g}"
     out.append(f"<p style='color:{GREY}'>Fitted {len(result.knobs)} settings, held to a "
                f"prior {widths} their usual width (chosen on unseen parts). Too few parts "
