@@ -839,8 +839,20 @@ seen:
 2. It chooses how firmly to hold them to their shipped values (the width of
    the prior) by leave-one-out cross-validation on a linearised estimate.
    The cross-validation is exact on that model and cheap, so every width can
-   be tried. The overall multiplier is left free, as a regression leaves its
-   intercept unshrunk, but within its realistic range like every setting.
+   be tried.
+
+   It never fits **Whole estimate ×**. A blanket factor takes up a miss
+   before the setting for the time that is really off can, so it hides where
+   the error is. On a test shop whose roughing ran 1.8× slow, a blanket factor
+   took 1.18× and left roughing at only 1.2×, and parts the fit had not seen
+   were estimated worse. Without it, the miss has to land on a kind of time:
+   roughing, finishing, holes, tool changes, a material.
+
+   The material factors are kept to what tells materials apart. Your most
+   common material family is the reference, held at 1, and the others are
+   measured against it (within a family, likewise its most common material).
+   A slowdown shared by every material then shows up as roughing or
+   finishing time, not as every material being "harder".
 3. It repeats the whole search 35 times, each time with one part left out,
    and estimates that part with the result. The standard settings get the
    same check, and the window shows both figures side by side. If the deep

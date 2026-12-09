@@ -1368,8 +1368,10 @@ KNOBS = (
          "Minutes per lathe operation to load and unload. Only lathe parts\n"
          "can move it.", group="Lathe", limits=(0.15, 3.0)),
     Knob("calibrate_overall", "Whole estimate ×",
-         "Multiplies the door-to-door total. Only for what no other setting\n"
-         "explains: a uniform offset across every kind of part.", False,
+         "Multiplies the door-to-door total, handling included. A blanket\n"
+         "correction: it takes up a miss before the setting for the time that\n"
+         "is really off can, so it hides where the error is. Deep tune never\n"
+         "fits it. Tick it only for an offset no other setting explains.", False,
          limits=(0.67, 1.5)),
     # --- material ----------------------------------------------------------
     *(Knob(cycle_time.machinability_family_key(f), f"Machinability, {f} ×",
@@ -1690,13 +1692,16 @@ def _jacobian(parts, table, base, knobs, u, r0, y, bounds) -> np.ndarray:
 
 
 def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
-           scale: float = 1.0, u0=None):
+           scale: float = 1.0, u0=None, ties=None):
     """Levenberg-Marquardt on u (ln of value / baseline, or the value's own
     units for an additive knob), with Huber weights (iteratively
-    reweighted) and each knob's prior widened by `scale`. Returns
-    (u, J_part, residual_part)."""
+    reweighted), each knob's prior widened by `scale` and the soft
+    constraints `ties` (rows T: the cost adds |T u|^2 / 2; see _ties).
+    Returns (u, J_part, residual_part)."""
     knobs = _as_knobs(knobs)
     n, k = len(parts), len(knobs)
+    T = np.zeros((0, k)) if ties is None else np.asarray(ties, dtype=float)
+    TT = T.T @ T
     y = np.log([p.measured for p in parts])
     bounds = [kn.bounds(base) for kn in knobs]
     lo = np.array([b[0] for b in bounds])
@@ -1704,8 +1709,8 @@ def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
     sig = np.array([kn.prior for kn in knobs]) * scale
 
     def cost(u, r):
-        return float(np.sum(_rho(r)) + 0.5 * np.sum((u / sig) ** 2)) if k else \
-            float(np.sum(_rho(r)))
+        return float(np.sum(_rho(r)) + 0.5 * np.sum((u / sig) ** 2)
+                     + 0.5 * np.sum((T @ u) ** 2)) if k else float(np.sum(_rho(r)))
 
     u = np.zeros(k) if u0 is None else np.clip(np.asarray(u0, dtype=float), lo, hi)
     r = _residuals(parts, table, base, knobs, u, y)
@@ -1716,8 +1721,8 @@ def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
         if k == 0 or (cancelled is not None and cancelled()):
             break
         w = _huber_weights(r)
-        A = J.T @ (J * w[:, None]) + np.diag(1.0 / sig ** 2)
-        g = J.T @ (w * r) + u / sig ** 2
+        A = J.T @ (J * w[:, None]) + np.diag(1.0 / sig ** 2) + TT
+        g = J.T @ (w * r) + u / sig ** 2 + TT @ u
         improved = False
         for _try in range(8):
             delta = np.linalg.solve(A + lam * np.diag(np.diag(A)), -g)
@@ -1739,7 +1744,7 @@ def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
     return u, J, r
 
 
-def _knob_results(knobs, base, u, J, r, scale: float = 1.0) -> list[KnobResult]:
+def _knob_results(knobs, base, u, J, r, scale: float = 1.0, ties=None) -> list[KnobResult]:
     """Fitted values with their uncertainty from the curvature at the
     answer, scaled by how scattered the parts really are (not just the
     assumed 25%)."""
@@ -1747,6 +1752,8 @@ def _knob_results(knobs, base, u, J, r, scale: float = 1.0) -> list[KnobResult]:
     sig = np.array([kn.prior for kn in knobs]) * scale
     w = _huber_weights(r)
     A = J.T @ (J * w[:, None]) + np.diag(1.0 / sig ** 2) if k else np.zeros((0, 0))
+    if k and ties is not None and len(ties):
+        A = A + np.asarray(ties).T @ np.asarray(ties)
     scatter = float(np.sum(w * r * r) / max(n - min(k, n - 1), 1))
     cov = np.linalg.inv(A) * max(scatter, 1.0) if k else np.zeros((0, 0))
     sd = np.sqrt(np.clip(np.diag(cov), 0.0, None)) if k else np.zeros(0)
@@ -1804,6 +1811,13 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     stats_after = Stats.of([p.ratio_after for p in results])
     warnings = _warnings(results, results_k, stats_before, stats_after, cv)
     warnings += _limit_warnings(knobs, base, results_k)
+    blanket = next((k for k in results_k if k.key == INTERCEPT_KEY), None)
+    if blanket is not None and abs(math.log(max(blanket.fitted, 1e-9) / blanket.baseline)) \
+            > math.log(1.1):
+        warnings.append(f"Whole estimate × moved to {blanket.fitted:.2f}: a blanket correction "
+                        f"that hides which kind of time is off. Untick it (or use Deep tune, "
+                        f"which leaves it out) to see the miss land on the setting it "
+                        f"belongs to.")
     return Fit(knobs=results_k, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
                when=datetime.now().isoformat(timespec="seconds"))
@@ -1928,8 +1942,11 @@ class Cancelled(RuntimeError):
 
 
 def candidate_knobs(parts, base, held=()) -> list[Knob]:
-    """Everything the deep tune may move, for these parts."""
-    seen, out = set(held), []
+    """Everything the deep tune may move, for these parts. Not the
+    whole-estimate factor: a blanket multiplier would take up the miss
+    before the settings for the time that is really off could (roughing,
+    holes, a material...), and the deep tune is there to find those."""
+    seen, out = set(held) | {INTERCEPT_KEY}, []
     for kn in list(KNOBS) + material_knobs(parts):
         if kn.key not in seen and kn.usable(base):
             seen.add(kn.key)
@@ -1958,7 +1975,7 @@ def _informed(J, knobs) -> np.ndarray:
     return ok
 
 
-def _loo_linear(J, z, w, sig, S) -> float:
+def _loo_linear(J, z, w, sig, S, T=None) -> float:
     """Mean Huber loss of the leave-one-out residuals of the linearised fit
     on the knobs in S, each with prior sig[j] (exact for the linear model)."""
     if not S:
@@ -1966,6 +1983,8 @@ def _loo_linear(J, z, w, sig, S) -> float:
     idx = sorted(S)
     Js = J[:, idx]
     A = Js.T @ (Js * w[:, None]) + np.diag(1.0 / sig[idx] ** 2)
+    if T is not None and len(T):
+        A = A + T[:, idx].T @ T[:, idx]
     try:
         Ainv = np.linalg.inv(A)
     except np.linalg.LinAlgError:
@@ -1977,16 +1996,66 @@ def _loo_linear(J, z, w, sig, S) -> float:
     return float(np.mean(_rho(e)))
 
 
-#: Not shrunk like the rest, as a regression's intercept is not: the shipped
-#: values can be off by a shop-wide factor (40% low is common) and holding
-#: this near 1 would make every other setting lean to cover it. It stays
-#: inside its realistic range (Knob.limits) all the same: past 1.5x, a
-#: shortfall is in the cutting rates or the records, not shop-wide.
+#: The whole-estimate factor. The deep tune leaves it out (candidate_knobs).
+#: Fitted freely as a regression's intercept, it took up a shop-wide miss
+#: before the settings that cause it could: on a synthetic shop whose
+#: roughing ran 1.8x, roughing came out 1.2x and the blanket 1.18x, and
+#: parts it had not seen were estimated worse than without it. If the
+#: standard Fit is given it by hand, it is not shrunk differently from the
+#: rest (INTERCEPT_WIDTH applies only should it be a deep candidate).
 INTERCEPT_KEY = "calibrate_overall"
 INTERCEPT_WIDTH = 4.0
 
 
-def _choose_width(J, z, w, sig, allowed, free, cancelled=None):
+#: How firmly the machinability factors are tied to average 1 (ln units).
+TIE_SIGMA = 0.05
+
+
+def _ties(knobs, parts) -> np.ndarray:
+    """Soft constraints (rows T, so |T u|^2 / 2 joins the cost) that keep
+    the material factors to what tells materials APART.
+
+    A shop that cuts everything slowly could be told so by roughing x, by
+    finishing x, or by raising every material's machinability alike. Left
+    to the priors the fit spreads the miss over all of them, which says
+    nothing about where it is. So the family with the most parts is the
+    reference, its factor held at 1, and the other families are measured
+    against it; within a family, likewise its most common material. A
+    slowdown common to every material then has to go to the setting for
+    the kind of time that is slow. (Tying the families to a part-weighted
+    average of 1 instead split a slow material: stainless at 2x came out
+    1.6x, with roughing raised 1.4x on every material.)"""
+    knobs = _as_knobs(knobs)
+    K = len(knobs)
+    rows = []
+
+    def anchor(cols_by_name: dict[str, int], counts: dict[str, int]) -> None:
+        present = [n for n in cols_by_name if counts.get(n, 0)]
+        if present:
+            main = max(counts, key=lambda n: (counts[n], n))
+            if main in cols_by_name:
+                row = np.zeros(K)
+                row[cols_by_name[main]] = 1.0
+                rows.append(row)
+
+    fam_key = {cycle_time.machinability_family_key(f): f
+               for f in cycle_time.MACHINABILITY_FAMILIES}
+    fam_count: dict[str, int] = {}
+    mat_count: dict[str, dict[str, int]] = {}
+    for p in parts:
+        fam = cycle_time.material_family(p.material) if p.material else ""
+        fam_count[fam] = fam_count.get(fam, 0) + 1
+        if p.material:
+            key = cycle_time.machinability_material_key(p.material)
+            per = mat_count.setdefault(fam, {})
+            per[key] = per.get(key, 0) + 1
+    anchor({fam_key[k.key]: j for j, k in enumerate(knobs) if k.key in fam_key}, fam_count)
+    for fam, counts in mat_count.items():
+        anchor({k.key: j for j, k in enumerate(knobs) if k.key in counts}, counts)
+    return np.array(rows).reshape(-1, K) / TIE_SIGMA
+
+
+def _choose_width(J, z, w, sig, allowed, free, cancelled=None, T=None):
     """(loss, width): the one prior width, x each knob's own, under which
     the linearised fit of the `allowed` knobs best estimates each part left
     out. `free` knobs keep INTERCEPT_WIDTH whatever the width."""
@@ -1995,7 +2064,7 @@ def _choose_width(J, z, w, sig, allowed, free, cancelled=None):
         if cancelled is not None and cancelled():
             raise Cancelled("Stopped.")
         eff = sig * np.where(free, INTERCEPT_WIDTH, s)
-        loss = _loo_linear(J, z, w, eff, allowed)
+        loss = _loo_linear(J, z, w, eff, allowed, T)
         if best is None or loss < best[0] - 1e-12:
             best = (loss, s)
     return best
@@ -2011,6 +2080,7 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
     sig = np.array([kn.prior for kn in knobs])
     free = np.array([kn.key == INTERCEPT_KEY for kn in knobs])
     bounds = [kn.bounds(base) for kn in knobs]
+    T = _ties(knobs, parts)
     u = np.zeros(K) if u_init is None else np.array(u_init, dtype=float)
     allowed = None
     width = None
@@ -2026,13 +2096,13 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
         prev = width
         # On the linear model a residual is J u - z, so z = J u - r here.
         loss, width = _choose_width(J, J @ u - r, _huber_weights(r), sig, allowed, free,
-                                    cancelled)
+                                    cancelled, T)
         idx = list(allowed)
         per_knob = np.zeros(K)
         per_knob[idx] = np.where(free[idx], INTERCEPT_WIDTH, width)
         sub = [knobs[i] for i in idx]
         u_sub, _J, _r = _solve(parts, table, base, sub, max_iter=30, cancelled=cancelled,
-                               scale=per_knob[idx], u0=u[idx])
+                               scale=per_knob[idx], u0=u[idx], ties=T[:, idx])
         u = np.zeros(K)
         u[idx] = u_sub
         if log is not None:
@@ -2074,7 +2144,8 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     r = _residuals(parts, table, base, knobs, u, y)
     bounds = [kn.bounds(base) for kn in chosen]
     J = _jacobian(parts, table, base, chosen, u[idx], r, y, bounds) if idx else np.zeros((n, 0))
-    knob_results = _knob_results(chosen, base, u[idx], J, r, per_knob[idx])
+    knob_results = _knob_results(chosen, base, u[idx], J, r, per_knob[idx],
+                                 _ties(knobs, parts)[:, idx])
 
     before = _estimates(parts, table, base, knobs, np.zeros(K))
     after = _estimates(parts, table, base, knobs, u)
