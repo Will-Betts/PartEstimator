@@ -1451,6 +1451,15 @@ KNOBS = (
          "tune never fits it; better set by hand from a stopwatch.",
          False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0,
          limits=(0.0, 5.0)),
+    Knob("between_operations_min", "Between operations, mill (min)",
+         "Milled parts: minutes between one operation and the next, beyond\n"
+         "load/unload: turning the part over, blowing out the chips,\n"
+         "re-clamping, re-indicating. Once per operation after the first.\n"
+         "0 as shipped. Set it by hand from your own practice: the deep\n"
+         "tune never fits it, since it would stand in for any time that\n"
+         "comes with more operations.",
+         False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0,
+         limits=(0.0, 15.0)),
     Knob("load_unload_per_lb_min", "Load / unload per lb (min)",
          "Minutes added per pound of stock. Separates heavy parts from light.",
          False, "Handling and overheads",
@@ -1888,6 +1897,22 @@ def hand_set_keys(folder: Path | None = None) -> set[str]:
     return {k for k, o in overrides.items() if o.source != "fit"}
 
 
+def set_by_hand(key: str, value: float | None, folder: Path | None = None) -> Path:
+    """Set a shop-profile setting by hand in shop_tuning.csv (replacing a
+    fitted value for it), or with None take the hand-set value away, back to
+    the fitted or shipped one. A fit then holds it (hand_set_keys)."""
+    if value is not None and (not math.isfinite(value) or value < 0):
+        raise ValueError(f"{value:g} is not a usable value: it must be 0 or more")
+    overrides, _errors = read_overrides(folder)
+    if value is None:
+        if key in overrides and overrides[key].source != "fit":
+            del overrides[key]
+    else:
+        overrides[key] = Override(key, float(value), "manual",
+                                  f"set by hand {date.today().isoformat()}")
+    return write_overrides(overrides, folder)
+
+
 # ---------------------------------------------------------------------------
 # the deep tune: every setting the parts can inform, each held as firmly as
 # parts it has not seen say it should be
@@ -1952,7 +1977,7 @@ def candidate_knobs(parts, base, held=()) -> list[Knob]:
     added to every part, would take up the miss before the settings for the
     time that is really off could (roughing, holes, a material...), and the
     deep tune is there to find those."""
-    seen, out = set(held) | set(BLANKET_KEYS), []
+    seen, out = set(held) | set(BLANKET_KEYS) | set(HAND_ONLY_KEYS), []
     for kn in list(KNOBS) + material_knobs(parts):
         if kn.key not in seen and kn.usable(base):
             seen.add(kn.key)
@@ -2016,6 +2041,10 @@ INTERCEPT_WIDTH = 4.0
 #: Per-part overhead is the additive twin of the whole-estimate factor:
 #: fitted, it pads small parts by minutes no machine spends on them.
 BLANKET_KEYS = (INTERCEPT_KEY, "part_overhead_min")
+#: Settings a shop sets by hand from its own practice. The deep tune never
+#: fits them: the time between operations would take up whatever comes with
+#: more operations (tool changes, load/unload, the cutting split over setups).
+HAND_ONLY_KEYS = ("between_operations_min",)
 
 
 #: How firmly the machinability factors are tied to average 1 (ln units).
@@ -2291,6 +2320,7 @@ def term_shares(est) -> dict[str, float]:
     add("rapids", est.rapid_minutes)
     add("tool changes", est.tool_change_minutes)
     add("load/unload", est.load_unload_minutes)
+    add("between operations", est.between_ops_minutes)
     add("per-part overhead", est.part_overhead_minutes)
     total = sum(groups.values()) or 1.0
     return {k: v / total for k, v in sorted(groups.items(), key=lambda kv: -kv[1])}
@@ -2360,7 +2390,7 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
         return (["lathe_load_unload_min", "turn_rough_duty", "turret_index_s"]
                 if group == "lathe" else ["calibrate_roughing", "load_unload_base_min"])
     if attr == "Operations":
-        return ["load_unload_base_min", "tool_change_s", "part_overhead_min"]
+        return ["between_operations_min", "load_unload_base_min", "tool_change_s"]
     if attr == "Finish":
         return {"32 µin or finer": ["finish_ra_factor_32uin", "finish_ra_factor_16uin",
                                     "spring_pass_fraction"],

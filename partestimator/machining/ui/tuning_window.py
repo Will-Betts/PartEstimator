@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -257,7 +257,9 @@ class TuningWindow(QDialog):
         self.knobs.setHorizontalHeaderLabels(["Setting", "Shipped", "In use", "Fitted",
                                               "±", "Note"])
         self.knobs.verticalHeader().setVisible(False)
-        self.knobs.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        # "In use" can be typed into: a value set by hand, which fits hold.
+        self.knobs.setEditTriggers(QAbstractItemView.DoubleClicked
+                                   | QAbstractItemView.EditKeyPressed)
         make_copyable(self.knobs)
         self.knobs.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.knobs.setWordWrap(False)
@@ -563,7 +565,12 @@ class TuningWindow(QDialog):
             shipped = k.baseline(base)
             in_use = float(self.profile.values.get(k.key, k.neutral))
             self.knobs.item(r, 1).setText(f"{shipped:.4g}")
-            self.knobs.item(r, 2).setText(f"{in_use:.4g}")
+            use_item = self.knobs.item(r, 2)
+            use_item.setText(f"{in_use:.4g}")
+            use_item.setFlags(use_item.flags() | Qt.ItemIsEditable)
+            use_item.setToolTip("Double-click to set it by hand (from a stopwatch, or your own "
+                                "practice). Fits then hold it. Clear the cell to take the "
+                                "hand-set value away.")
             fit_item = self.knobs.item(r, 3)
             fit_item.setText(f"{fitted[k.key]:.4g}" if k.key in fitted else "")
             res = results.get(k.key)
@@ -590,15 +597,39 @@ class TuningWindow(QDialog):
         self.knobs.resizeColumnsToContents()
 
     def _on_knob_ticked(self, item: QTableWidgetItem) -> None:
-        if getattr(self, "_filling_knobs", False) or item.column() != 0:
+        if getattr(self, "_filling_knobs", False) or item.column() not in (0, 2):
             return
         k = self._knob_rows[item.row()] if item.row() < len(self._knob_rows) else None
         if k is None or isinstance(k, str):
+            return
+        if item.column() == 2:
+            # After the edit has finished: setting it refills the table.
+            text = item.text()
+            QTimer.singleShot(0, lambda: self._set_by_hand(k, text))
             return
         if item.checkState() == Qt.Checked:
             self._ticked.add(k.key)
         else:
             self._ticked.discard(k.key)
+
+    def _set_by_hand(self, k, text: str) -> None:
+        """A value typed into "In use": written to shop_tuning.csv as set
+        by hand, or, for an empty cell, the hand-set value taken away."""
+        text = text.strip()
+        try:
+            value = None if not text else float(text)
+            tuning.set_by_hand(k.key, value, self.library.folder)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Shop tuning", f"{k.label} was not set:\n{exc}")
+            self._fill_knobs()
+            return
+        self.profile, self.state = tuning.load_tuned_profile(self.library.folder)
+        self.lbl_busy.setText(
+            f"{k.label} set by hand to {value:g}: estimates use it now, and fits hold it."
+            if value is not None else
+            f"{k.label} is no longer set by hand.")
+        self.tuningChanged.emit()
+        self.refresh()
 
     def _update_buttons(self) -> None:
         busy = self._thread is not None

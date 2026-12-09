@@ -264,6 +264,15 @@ def part_overhead_minutes(profile) -> float:
     return max(profile.get("part_overhead_min", 0.0), 0.0) if profile else 0.0
 
 
+def between_operations_minutes(profile, operations: int) -> float:
+    """A milled part's time at the machine between one operation and the
+    next, beyond load/unload: turning it over, blowing out the chips,
+    re-clamping and re-indicating. Once per operation after the first; 0 as
+    shipped (between_operations_min)."""
+    per = max(profile.get("between_operations_min", 0.0), 0.0) if profile else 0.0
+    return per * max(int(operations) - 1, 0)
+
+
 def fixture_plan(results: dict | None):
     """The tabbed-fixturing plan in `results` (geometry/fixture.py), as a
     FixturePlan, or None when the part is not tabbed."""
@@ -356,6 +365,7 @@ class CycleEstimate:
     index_minutes: float = 0.0
     deburr_minutes: float = 0.0
     part_overhead_minutes: float = 0.0
+    between_ops_minutes: float = 0.0  # milled parts: per operation after the first
     machinability: float = 1.0       # shop factor applied to the cutting terms
     tolerance_factor: float = 1.0    # shop factor applied to the size-holding passes
     tool_count: int = 0
@@ -387,6 +397,10 @@ class CycleEstimate:
                 rows.append((t.name, f"{t.minutes:,.2f} min",
                              "hand work at the open door — outside the machine cycle"
                              + (f"; {t.detail}" if t.name != "Deburring" else "")))
+        if self.between_ops_minutes > 0:
+            rows.append(("Between operations", f"{self.between_ops_minutes:,.2f} min",
+                         f"{self.operations - 1} x between_operations_min: flip, clear "
+                         f"chips, re-clamp"))
         if self.part_overhead_minutes > 0:
             rows.append(("Per-part overhead", f"{self.part_overhead_minutes:,.2f} min",
                          "inspection and handling per part (part_overhead_min)"))
@@ -1188,9 +1202,11 @@ def estimate_cycle_time(features: dict, results: dict, table,
             f"repeat per setup ({extra_cycles} extra).")
 
     est.part_overhead_minutes = part_overhead_minutes(profile)
+    est.between_ops_minutes = between_operations_minutes(profile, operations)
     est.door_to_door_minutes = (est.machine_cycle_minutes
                                  + est.load_unload_minutes
                                  + est.deburr_minutes
+                                 + est.between_ops_minutes
                                  + est.part_overhead_minutes)
 
     overall = p("calibrate_overall", 1.0) or 1.0
