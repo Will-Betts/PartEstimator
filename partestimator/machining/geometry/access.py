@@ -64,6 +64,14 @@ PARALLEL_DEG = 2.0
 HEIGHT_TOL_MM = 0.02
 #: A concave radius under the standard ball's radius needs a smaller ball.
 SMALL_RADIUS_MM = 6.35
+#: Rounds and fillets up to this radius are BLENDS: edges, not surfaces. A
+#: shop cuts a fillet between a floor and a wall with the corner radius of
+#: the end mill in the same passes, and an edge round with a corner-rounding
+#: tool in one pass along the edge: time by length, not by scallop area.
+BLEND_RADIUS_MM = 6.35
+#: The cross-section a blend is taken to sweep (a quarter round), for its
+#: length along the edge: area / (radius x this).
+BLEND_SWEEP_RAD = math.pi / 2.0
 #: More distinct heights than this are thinned (curved tops).
 MAX_LEVELS = 48
 
@@ -126,6 +134,12 @@ class AccessResult:
     wall_long: float = 0.0
     ball_small: float = 0.0
     side_only: float = 0.0
+    # Blends no end mill finishes as a wall (see BLEND_RADIUS_MM): mm², mm.
+    blend_concave: float = 0.0
+    blend_convex: float = 0.0
+    blend_concave_len: float = 0.0
+    blend_convex_len: float = 0.0
+    blend_corner: float = 0.0        # small spheres where blends meet: mm²
 
     def features(self) -> dict:
         """The derived-feature columns (in², scalars)."""
@@ -140,6 +154,11 @@ class AccessResult:
             "access_wall_long_in2": self.wall_long / MM2_PER_IN2,
             "access_ball_small_in2": self.ball_small / MM2_PER_IN2,
             "access_side_only_in2": self.side_only / MM2_PER_IN2,
+            "access_blend_concave_in2": self.blend_concave / MM2_PER_IN2,
+            "access_blend_convex_in2": self.blend_convex / MM2_PER_IN2,
+            "access_blend_concave_length_in": self.blend_concave_len / MM_PER_IN,
+            "access_blend_convex_length_in": self.blend_convex_len / MM_PER_IN,
+            "access_blend_corner_in2": self.blend_corner / MM2_PER_IN2,
         }
         for dia in TOOLS_IN[1:]:
             tag = small_key(dia)
@@ -465,6 +484,11 @@ def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(
     qn = normal[tri]
     qplane = plane[tri]
     qaxis = axis[tri]
+    # Blends (see BLEND_RADIUS_MM) are edges: from the top or bottom a
+    # vertical one is profiled with the walls, but no side setup is made
+    # for a horizontal one.
+    q_blend = ((faces.radius > 0) & (faces.radius <= BLEND_RADIUS_MM)
+               & (faces.kind == KIND_CYLINDER))[tri_face][tri]
 
     cos_p = math.cos(math.radians(PARALLEL_DEG))
     sin_p = math.sin(math.radians(PARALLEL_DEG))
@@ -479,7 +503,7 @@ def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(
         test = floor | wall
         if not direction.primary:
             # A side setup only matters for what top and bottom cannot finish.
-            test &= primary >= BLOCKED
+            test &= (primary >= BLOCKED) & ~q_blend
             if not test.any():
                 continue
         res = _outcomes(direction, surface, q, qn, test, cell, cancelled, lenient=qplane)
@@ -520,6 +544,31 @@ def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(
     out.ball_small = float(area[ball_tris].sum())
     axial_q = ~qplane & tri_small[tri] & (final >= BLOCKED)
     out.ball_small += float(weight[axial_q].sum())
+
+    # Blends: small-radius cylinders and tori, concave (fillets) or convex
+    # (edge rounds), that no end mill profiles as a wall.
+    blend_face = ((faces.radius > 0) & (faces.radius <= BLEND_RADIUS_MM)
+                  & ((faces.kind == KIND_CYLINDER) | (faces.kind == KIND_TORUS)))
+    tri_blend = blend_face[tri_face] & ~in_hole & good
+    tri_r = faces.radius[tri_face]
+    tri_concave = faces.concave[tri_face]
+    torus_t = tri_blend & (kind == KIND_TORUS)
+    cyl_q = tri_blend[tri] & (kind[tri] == KIND_CYLINDER) & (final >= BLOCKED)
+    for concave_side in (True, False):
+        ta = area[torus_t & (tri_concave == concave_side)]
+        tr = tri_r[torus_t & (tri_concave == concave_side)]
+        qm = cyl_q & (tri_concave[tri] == concave_side)
+        qa, qr = weight[qm], tri_r[tri][qm]
+        a_sum = float(ta.sum() + qa.sum())
+        length = float((ta / tr).sum() + (qa / qr).sum()) / BLEND_SWEEP_RAD
+        if concave_side:
+            out.blend_concave, out.blend_concave_len = a_sum, length
+        else:
+            out.blend_convex, out.blend_convex_len = a_sum, length
+    # The corner patches where blends meet are left by the same passes.
+    corner = ((faces.radius > 0) & (faces.radius <= BLEND_RADIUS_MM)
+              & (faces.kind == KIND_SPHERE))[tri_face] & ~in_hole & good
+    out.blend_corner = float(area[corner].sum())
 
     out.seconds = time.perf_counter() - t0
     return out

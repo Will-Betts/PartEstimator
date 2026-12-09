@@ -105,11 +105,11 @@ CAPTURE_FORMAT = 1
 # still estimates -- the estimate falls back where a feature is missing --
 # but not as a part captured today would, so the library offers to capture
 # it again from its STEP file (refresh_entries).
-ANALYSIS_VERSION = 4          # 3: the detail edges and regions; 4: the envelope
+ANALYSIS_VERSION = 5          # 3: detail edges and regions; 4: the envelope; 5: blends
 # What a record written before ANALYSIS_VERSION was recorded must carry to
 # count as current.
 CURRENT_FEATURES = ("area_planar_in2", "access_checked", "detail_region_count",
-                    "envelope_t_in")
+                    "envelope_t_in", "access_blend_concave_in2")
 
 # The analysis the Machining window runs on every file. Kept here, the one
 # place both it and the library read, so a captured part is always what the
@@ -1446,7 +1446,9 @@ KNOBS = (
     # --- handling and overheads -------------------------------------------------
     Knob("part_overhead_min", "Per-part overhead (min)",
          "Fixed minutes per part at the machine beyond load/unload: in-process\n"
-         "inspection, marking, paperwork. 0 as shipped; fitted in minutes.",
+         "inspection, marking, paperwork. 0 as shipped. A blanket setting: it\n"
+         "pads every part alike, so it hides which kind of time is off. Deep\n"
+         "tune never fits it; better set by hand from a stopwatch.",
          False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0,
          limits=(0.0, 5.0)),
     Knob("load_unload_per_lb_min", "Load / unload per lb (min)",
@@ -1811,13 +1813,16 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     stats_after = Stats.of([p.ratio_after for p in results])
     warnings = _warnings(results, results_k, stats_before, stats_after, cv)
     warnings += _limit_warnings(knobs, base, results_k)
-    blanket = next((k for k in results_k if k.key == INTERCEPT_KEY), None)
-    if blanket is not None and abs(math.log(max(blanket.fitted, 1e-9) / blanket.baseline)) \
-            > math.log(1.1):
-        warnings.append(f"Whole estimate × moved to {blanket.fitted:.2f}: a blanket correction "
-                        f"that hides which kind of time is off. Untick it (or use Deep tune, "
-                        f"which leaves it out) to see the miss land on the setting it "
-                        f"belongs to.")
+    for k in results_k:
+        if k.key not in BLANKET_KEYS:
+            continue
+        moved = (abs(k.fitted - k.baseline) > 0.25 if k.additive else
+                 abs(math.log(max(k.fitted, 1e-9) / k.baseline)) > math.log(1.1))
+        if moved:
+            warnings.append(f"{k.label} moved to {k.fitted:.2f}: a blanket correction that "
+                            f"hides which kind of time is off. Untick it (or use Deep tune, "
+                            f"which leaves it out) to see the miss land on the setting it "
+                            f"belongs to.")
     return Fit(knobs=results_k, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
                when=datetime.now().isoformat(timespec="seconds"))
@@ -1942,11 +1947,12 @@ class Cancelled(RuntimeError):
 
 
 def candidate_knobs(parts, base, held=()) -> list[Knob]:
-    """Everything the deep tune may move, for these parts. Not the
-    whole-estimate factor: a blanket multiplier would take up the miss
-    before the settings for the time that is really off could (roughing,
-    holes, a material...), and the deep tune is there to find those."""
-    seen, out = set(held) | {INTERCEPT_KEY}, []
+    """Everything the deep tune may move, for these parts. Not the blanket
+    settings (BLANKET_KEYS): a multiplier on the whole estimate, or minutes
+    added to every part, would take up the miss before the settings for the
+    time that is really off could (roughing, holes, a material...), and the
+    deep tune is there to find those."""
+    seen, out = set(held) | set(BLANKET_KEYS), []
     for kn in list(KNOBS) + material_knobs(parts):
         if kn.key not in seen and kn.usable(base):
             seen.add(kn.key)
@@ -2005,6 +2011,11 @@ def _loo_linear(J, z, w, sig, S, T=None) -> float:
 #: rest (INTERCEPT_WIDTH applies only should it be a deep candidate).
 INTERCEPT_KEY = "calibrate_overall"
 INTERCEPT_WIDTH = 4.0
+#: Settings that adjust every part alike rather than a kind of time: the
+#: deep tune never fits them, and the standard Fit warns when they move.
+#: Per-part overhead is the additive twin of the whole-estimate factor:
+#: fitted, it pads small parts by minutes no machine spends on them.
+BLANKET_KEYS = (INTERCEPT_KEY, "part_overhead_min")
 
 
 #: How firmly the machinability factors are tied to average 1 (ln units).
@@ -2052,7 +2063,37 @@ def _ties(knobs, parts) -> np.ndarray:
     anchor({fam_key[k.key]: j for j, k in enumerate(knobs) if k.key in fam_key}, fam_count)
     for fam, counts in mat_count.items():
         anchor({k.key: j for j, k in enumerate(knobs) if k.key in counts}, counts)
+    # The finish and tolerance tiers likewise: when most parts are 63 µin,
+    # the 63 µin factor is just flat-tool finishing again, and the two
+    # split whatever finishing is off between them. The most common tier
+    # (whether a factor or the 125 µin / loose reference) stays as shipped,
+    # and the others say what a finer finish or a tighter tolerance adds.
+    for tier_of in (_finish_tier, _tolerance_tier):
+        counts: dict[str, int] = {}
+        for p in parts:
+            key = tier_of(p)
+            counts[key] = counts.get(key, 0) + 1
+        anchor({k.key: j for j, k in enumerate(knobs) if k.key in counts and k.key}, counts)
     return np.array(rows).reshape(-1, K) / TIE_SIGMA
+
+
+def _finish_tier(p) -> str:
+    """The finish factor a part's estimate turns on: its nearest tier."""
+    ra = float(getattr(p, "finish_uin", 0.0) or 0.0)
+    if ra <= 0:
+        return ""
+    tier = min(cycle_time.FINISH_TIERS_UIN, key=lambda t: abs(math.log(t / ra)))
+    return f"finish_ra_factor_{int(tier)}uin"
+
+
+def _tolerance_tier(p) -> str:
+    tol = getattr(p, "tolerance", None)
+    if not tol or tol <= 0:
+        return ""
+    for limit, key in cycle_time.TOLERANCE_TIERS:
+        if tol <= limit * (1.0 + 1e-6):
+            return key
+    return ""
 
 
 def _choose_width(J, z, w, sig, allowed, free, cancelled=None, T=None):

@@ -783,7 +783,17 @@ pockets) are profiled with the end mill like straight walls; only the other
 curved faces go to the ball. A sharp inside corner drawn in the model is taken
 as cut at the finisher's own radius, not as small-tool work; a radius the model
 does draw, tighter than the tool, needs the smaller tool. Area reachable only from a side of the stock
-raises a warning (it needs a side setup). **Detailed cycle time**, under the
+raises a warning (it needs a side setup).
+
+**Fillets and edge rounds** up to 1/4" radius that no end mill profiles as a
+wall are edges, not surfaces. A fillet between a floor and a wall is left by
+the corner radius of the end mill in the same passes, and an edge round takes
+one pass of a corner-rounding tool, which adds one tool. Each is priced as one
+pass along its length at the finisher's feed, under flat-tool finishing. They
+used to be scalloped with a small ball over their whole area, which cost
+minutes per part on nearly every part. Set `blend_by_edge_enabled` to 0 in
+the shop profile to price them that way again. Parts in the tuning library
+need **Refresh geometry** to measure them. **Detailed cycle time**, under the
 breakdown, runs the simulation again on a finer grid (about 0.15 mm); turning
 the part in its stock runs it again too. Mesh files are split by surface type
 only.
@@ -834,7 +844,7 @@ seen:
    - machinability per material family, and per material once it has 3 parts;
    - tolerance factors;
    - pocket against open roughing;
-   - per-hole positioning, per tapped hole and per-part overhead;
+   - per-hole positioning and per tapped hole;
    - load/unload by weight, rapids, spring pass, the finish tiers and more.
 2. It chooses how firmly to hold them to their shipped values (the width of
    the prior) by leave-one-out cross-validation on a linearised estimate.
@@ -853,6 +863,15 @@ seen:
    measured against it (within a family, likewise its most common material).
    A slowdown shared by every material then shows up as roughing or
    finishing time, not as every material being "harder".
+
+   The finish and tolerance tiers work the same way. When most of your parts
+   are 63 µin, the 63 µin factor stays as shipped and flat-tool finishing
+   carries the level; the 32 and 16 µin factors say what a finer finish adds.
+
+   It never fits **Per-part overhead** either: minutes added to every part
+   alike pad the small parts and hide which kind of time is off. If your
+   shop has a real fixed overhead (inspection, marking), time it and set it
+   by hand in `shop_tuning.csv`.
 3. It repeats the whole search 35 times, each time with one part left out,
    and estimates that part with the result. The standard settings get the
    same check, and the window shows both figures side by side. If the deep

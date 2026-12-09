@@ -23,7 +23,7 @@ except Exception:  # noqa: BLE001
 from partestimator.machining.geometry import access as acc
 from partestimator.machining.geometry import cycle_time as ct
 
-from .timing.support import MAT, make_table, prismatic_features
+from .timing.support import MAT, make_profile, make_table, prismatic_features
 
 IN2 = 25.4 ** 2
 
@@ -95,6 +95,66 @@ class EstimateTerms(unittest.TestCase):
         self.assertIsNone(ct.access_areas(prismatic_features()))
 
 
+class Blends(unittest.TestCase):
+    """Fillets and edge rounds up to 1/4" radius: one pass along the edge,
+    not ball-nose scallops over their area."""
+
+    def run_est(self, profile=None, **access):
+        feats = prismatic_features(area_planar_in2=30.0, access_checked=1.0,
+                                   access_planar_std_in2=30.0, **access)
+        prof = make_profile(small_cutter_derate_enabled=1, **(profile or {}))
+        return ct.estimate_cycle_time(feats, {"holes": []}, make_table(), MAT, 125.0, "mill",
+                                      profile=prof)
+
+    BLENDS = dict(access_ball_small_in2=2.0, access_blend_concave_in2=2.0,
+                  access_blend_concave_length_in=16.0, access_blend_convex_in2=1.0,
+                  access_blend_convex_length_in=8.0, access_blend_corner_in2=0.05)
+
+    def test_one_pass_along_the_edge(self):
+        est = self.run_est(**self.BLENDS)
+        flat, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0)
+        feed = flat / (ct.FINISH_TOOL_DIA_IN * ct.FINISH_ANALYTIC_STEPOVER_FRACTION)
+        blend = EstimateTerms.term(est, ct.BLEND_TERM)
+        self.assertAlmostEqual(blend.quantity, 24.0)
+        self.assertAlmostEqual(blend.minutes, 24.0 / feed)
+        # The concave ones were the small ball's; the rest of the 10 in2 of
+        # curved surface is still the ball's.
+        self.assertIsNone(EstimateTerms.term(est, "Finishing, small ball"))
+        self.assertAlmostEqual(EstimateTerms.term(est, "Finishing, curved").quantity, 6.95)
+
+    def test_far_cheaper_than_scalloping_them(self):
+        new = self.run_est(**self.BLENDS)
+        old = self.run_est(profile={"blend_by_edge_enabled": 0}, **self.BLENDS)
+        self.assertIsNone(EstimateTerms.term(old, ct.BLEND_TERM))
+        self.assertIsNotNone(EstimateTerms.term(old, "Finishing, small ball"))
+        def curved(e):
+            return sum(t.minutes for t in e.terms
+                       if t.name in (ct.BLEND_TERM, "Finishing, small ball", "Finishing, curved"))
+        # The 6.95 in2 of other curved surface is the ball's either way.
+        rest = EstimateTerms.term(new, "Finishing, curved").minutes
+        self.assertLess(curved(new) - rest, 0.5 * (curved(old) - rest))
+
+    def test_a_round_takes_a_corner_rounding_tool_a_fillet_does_not(self):
+        base = dict(access_ball_small_in2=0.0, access_blend_concave_in2=0.0,
+                    access_blend_concave_length_in=0.0, access_blend_convex_in2=0.0,
+                    access_blend_convex_length_in=0.0)
+        fillets = self.run_est(**{**base, "access_blend_concave_in2": 10.0,
+                                  "access_blend_concave_length_in": 80.0})
+        rounds = self.run_est(**{**base, "access_blend_convex_in2": 10.0,
+                                 "access_blend_convex_length_in": 80.0})
+        self.assertEqual(rounds.tool_count, fillets.tool_count + 1)
+        self.assertIsNone(EstimateTerms.term(fillets, "Finishing, curved"))   # no ball
+
+    def test_scraps_are_not_worth_a_ball(self):
+        est = self.run_est(area_analytic_in2=30.05, access_blend_concave_in2=0.0)
+        self.assertIsNone(EstimateTerms.term(est, "Finishing, curved"))
+
+    def test_older_records_scallop_as_before(self):
+        est = self.run_est(access_ball_small_in2=2.0)
+        self.assertIsNone(EstimateTerms.term(est, ct.BLEND_TERM))
+        self.assertIsNotNone(EstimateTerms.term(est, "Finishing, small ball"))
+
+
 @unittest.skipUnless(HAVE, "needs the CAD kernel and scipy")
 class Parts(unittest.TestCase):
     @classmethod
@@ -110,6 +170,7 @@ class Parts(unittest.TestCase):
         cls.zoo = pipeline.compute_analysis(str(occparts.hole_zoo(cls.tmp)))
         cls.torture = pipeline.compute_analysis(str(occparts.fixture_torture_plate(cls.tmp)))
         cls.plate = pipeline.compute_analysis(str(occparts.machined_plate(cls.tmp)))
+        cls.filleted = pipeline.compute_analysis(str(occparts.filleted_pocket(cls.tmp)))
 
     @classmethod
     def tearDownClass(cls):
@@ -145,6 +206,21 @@ class Parts(unittest.TestCase):
         self.assertLess(sum(a.planar_small.values()) / IN2, 0.05)
         self.assertLess(a.planar_blocked / IN2, 0.05)
         self.assertLess(a.seconds, 10.0)
+
+    def test_fillets_and_rounds_are_measured_along_their_edges(self):
+        a = self.filleted["access"]
+        # The pocket's floor fillets run round it: 2 x (4 + 2) less the
+        # corners. The block's horizontal edges, top and bottom: 2 x 2 x (6 + 4),
+        # less the vertical rounds' share; none taken for a side setup.
+        self.assertAlmostEqual(a.blend_concave_len / 25.4, 11.0, delta=1.5)
+        self.assertAlmostEqual(a.blend_convex_len / 25.4, 39.0, delta=3.0)
+        self.assertAlmostEqual(a.blend_convex / IN2, 40 * 0.03 * np.pi / 2, delta=0.2)
+        est = ct.estimate_cycle_time(self.filleted["derived"], self.filleted, make_table(),
+                                     MAT, 63.0, "mill", profile=make_profile(
+                                         small_cutter_derate_enabled=1))
+        names = {t.name for t in est.terms}
+        self.assertIn(ct.BLEND_TERM, names)
+        self.assertFalse(names & {"Finishing, curved", "Finishing, small ball"})
 
     def test_corner_residue_rule(self):
         def case(missed_cells, wall_cells=()):

@@ -238,6 +238,8 @@ def apply_shop_factors(est, profile, material: str, tolerance_in: float | None) 
 
 #: The finishing term charged on small detail (estimate_cycle_time, 4c).
 DETAIL_TERM = "Finishing, detail"
+#: Fillets and edge rounds, one pass along the edge (see estimate step 4).
+BLEND_TERM = "Finishing, fillets and rounds"
 
 
 def detail_minutes(features: dict, profile):
@@ -900,6 +902,46 @@ def estimate_cycle_time(features: dict, results: dict, table,
     rate_f /= thin_multiplier
     detail_f += thin_note
 
+    # Blends: fillets and edge rounds of 1/4" radius or less. A shop does not
+    # scallop them with a ball: a fillet between floor and wall is left by
+    # the corner radius of the end mill in the same passes, an edge round is
+    # one pass of a corner-rounding tool. Each is one pass along its length
+    # at the finisher's feed. Priced by area with a small ball they cost
+    # minutes per part on nearly every part, which tuning could only offset
+    # by pushing ball-nose finishing down for the parts with real 3D surface.
+    blend_area = 0.0
+    if (acc is not None and acc.blend_concave is not None and rate_a > 0
+            and p("blend_by_edge_enabled", 1.0) >= 0.5):
+        concave = min(acc.blend_concave, curved)
+        convex = min(acc.blend_convex, curved - concave)
+        length = 0.0
+        if acc.blend_concave > 0:
+            length += acc.blend_concave_len * concave / acc.blend_concave
+        if acc.blend_convex > 0:
+            length += acc.blend_convex_len * convex / acc.blend_convex
+        corner = min(acc.blend_corner, curved - concave - convex)
+        blend_area = concave + convex + corner
+        feed = rate_a / (FINISH_TOOL_DIA_IN * FINISH_ANALYTIC_STEPOVER_FRACTION)
+        if blend_area > 0 and length > 0:
+            curved -= blend_area
+            est.terms.append(TimeTerm(
+                name=BLEND_TERM, minutes=length / feed,
+                quantity=length, quantity_units="in",
+                rate=feed, rate_units="in/min",
+                detail=f"{length:,.1f} in of fillets and rounds up to 1/4\" radius "
+                       f"({concave:,.2f} in² concave, by the end mill's corner radius; "
+                       f"{convex:,.2f} in² convex, by a corner-rounding tool), one pass "
+                       f"along the edge at {feed:,.0f} in/min"))
+            if convex > 0:
+                flat_tools += 1                      # the corner-rounding tool
+        # Concave blends were also counted as needing a small ball.
+        acc.ball_small = max(acc.ball_small - concave, 0.0)
+    if acc is not None and acc.blend_concave is not None and curved < MIN_TOOL_AREA_IN2:
+        # Scraps where faces run into each other: the passes beside them
+        # leave them, and they are not worth a ball nose.
+        curved = 0.0
+        acc.ball_small = 0.0
+
     # Small-radius surface: a concave radius tighter than the standard
     # ball's cannot be reached by it. A ball no bigger than the radius is
     # slower twice over -- its scallop stepover shrinks, and it wants an
@@ -1177,6 +1219,14 @@ class AccessAreas:
     wall_small_total: float = 0.0
     ball_small: float = 0.0
     side_only: float = 0.0
+    # Fillets (concave) and edge rounds (convex) of 1/4" radius or less that
+    # no end mill profiles as a wall: in², and in along the edge. None when
+    # the part was captured before they were measured.
+    blend_concave: float | None = None
+    blend_convex: float = 0.0
+    blend_concave_len: float = 0.0
+    blend_convex_len: float = 0.0
+    blend_corner: float = 0.0       # small spheres where blends meet, in²
 
 
 def access_areas(features: dict) -> AccessAreas | None:
@@ -1195,6 +1245,12 @@ def access_areas(features: dict) -> AccessAreas | None:
                       wall_std=f("access_wall_std_in2"), wall_long=f("access_wall_long_in2"),
                       ball_small=f("access_ball_small_in2"),
                       side_only=f("access_side_only_in2"))
+    if "access_blend_concave_in2" in features:
+        out.blend_concave = f("access_blend_concave_in2")
+        out.blend_convex = f("access_blend_convex_in2")
+        out.blend_concave_len = f("access_blend_concave_length_in")
+        out.blend_convex_len = f("access_blend_convex_length_in")
+        out.blend_corner = f("access_blend_corner_in2")
     for dia in acc.TOOLS_IN[1:]:
         tag = acc.small_key(dia)
         wall = f(f"access_wall_small_{tag}_in2")
@@ -1214,7 +1270,8 @@ def access_areas(features: dict) -> AccessAreas | None:
     return out
 
 
-_FLAT_TERMS = {"Finishing, planar", "Finishing, curved walls", "Finishing, long reach"}
+_FLAT_TERMS = {"Finishing, planar", "Finishing, curved walls", "Finishing, long reach",
+               BLEND_TERM}
 _BALL_TERMS = {"Finishing, curved", "Finishing, freeform"}
 
 
