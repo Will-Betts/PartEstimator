@@ -867,6 +867,13 @@ def build_html(L: Live) -> str:
         "long and large ones short: time that does not grow with the part is longer than "
         "the estimate has it, which a fit can only absorb by stretching handling and "
         "speeding roughing. Above 1.15, cutting grows faster than the estimate.",
+        "Alongside, the door-to-door time is split by kind, fitted straight to the measured "
+        "times with each figure only kept non-negative (no prior, no range): milled and "
+        "turned cutting and rapids, holes and tapping, and deburr as multipliers of their "
+        "shipped minutes; minutes per operation; seconds per tool and per face region. "
+        "Every subset of terms is solved and the best non-negative one kept, with two "
+        "Huber reweightings on the relative error; 200 resamples of the parts give each "
+        "figure a 90% range, which is wide where two kinds of time cannot be told apart.",
     ]))
     add("<p>On a synthetic shop with known settings, lognormal scatter of 0.2 and two bad "
         "records, fitting 35 parts and holding back 300 (8 draws), the log std dev on "

@@ -2573,6 +2573,184 @@ def range_slope(estimated, measured) -> tuple[float, float, float] | None:
     return float(np.median(s)), float(lo), float(hi)
 
 
+@dataclass
+class SplitTerm:
+    """One kind of time in time_split: what the shipped settings charge for it,
+    and what the measured times say, with a 90% range from resampling."""
+    label: str
+    unit: str          # "x" (a multiplier on the shipped minutes), "min" or "s" (per count)
+    shipped: float
+    fitted: float
+    low: float
+    high: float
+    parts: int         # parts the term is charged on
+
+
+@dataclass
+class Split:
+    terms: list
+    n: int
+    sd_shipped: float  # relative std dev of the shipped estimates (ratio to measured)
+    sd_split: float    # ...and of the split, both after scaling out the mean miss
+
+
+SPLIT_RESAMPLES = 200
+SPLIT_MIN_PARTS = 3
+
+
+def _split_columns(parts, table, base):
+    """(columns [(label, unit, shipped, x)], y, w): each part's door-to-door
+    time as a sum of kinds of time, each a quantity from the shipped estimate
+    (minutes of a kind of cutting, or a count of operations, tools, face
+    regions) times a figure to find. What no figure covers (the weight
+    allowance, the lathe's turret) stays as shipped, in `known`."""
+    cols: dict[str, list] = {}
+    meta: dict[str, tuple] = {}
+
+    def put(i, label, unit, shipped, q):
+        meta.setdefault(label, (unit, shipped))
+        cols.setdefault(label, [0.0] * len(parts))[i] += q
+
+    known = np.zeros(len(parts))
+    measured = np.array([p.measured for p in parts], dtype=float)
+    load_mill = base.values.get("load_unload_base_min", cycle_time.MIN_LOAD_UNLOAD_MIN)
+    load_lathe = base.values.get("lathe_load_unload_min", 0.35)
+    tool_s = base.values.get("tool_change_s", cycle_time.TOOL_CHANGE_S)
+    face_s = base.values.get("detail_face_s", 0.0)
+    have_regions = all("detail_region_count" in p.features for p in parts
+                       if p.removal != "lathe")
+    for i, p in enumerate(parts):
+        est = estimate(p, table, base)
+        ops = max(int(est.operations or 1), 1)
+        hand = est.deburr_minutes
+        if p.removal == "lathe":
+            cut = est.cut_minutes + est.rapid_minutes
+            put(i, "Turned cutting and rapids", "x", 1.0, cut)
+            put(i, "Per operation, lathe", "min", load_lathe, ops)
+            put(i, "Hand deburr", "x", 1.0, hand)
+            known[i] = est.door_to_door_minutes - cut - hand - load_lathe * ops
+            continue
+        holes = sum(t.minutes for t in est.terms if t.name in ("Holes", "Tapping"))
+        detail = sum(t.minutes for t in est.terms if t.name == cycle_time.DETAIL_TERM)
+        regions = float(p.features.get("detail_region_count") or 0) if have_regions else 0.0
+        if regions and face_s > 0:
+            detail = min(detail, regions * face_s / 60.0)
+        else:
+            detail = 0.0
+        cut = est.cut_minutes + est.rapid_minutes - holes - detail
+        tool_min = est.tool_change_minutes
+        put(i, "Milled cutting and rapids", "x", 1.0, cut)
+        put(i, "Holes and tapping", "x", 1.0, holes)
+        put(i, "Hand deburr", "x", 1.0, hand)
+        put(i, "Per operation, mill", "min", load_mill, ops)
+        put(i, "Per tool, mill", "s", tool_s, est.tool_count * ops / 60.0)
+        if have_regions:
+            put(i, "Per face region, mill", "s", face_s, regions / 60.0)
+        known[i] = (est.door_to_door_minutes - cut - holes - detail - hand
+                    - load_mill * ops - tool_min)
+    out = []
+    for label, x in cols.items():
+        x = np.array(x)
+        if int((x > 0).sum()) >= SPLIT_MIN_PARTS:
+            unit, shipped = meta[label]
+            out.append((label, unit, shipped, x))
+    return out, measured - known, 1.0 / measured
+
+
+def _nnls_subsets(X, y, w):
+    """Weighted least squares with every coefficient >= 0, exactly: the best
+    of the unconstrained fits on each subset of columns that comes out
+    non-negative. Few columns, so every subset is tried. Two Huber
+    reweightings keep a bad record from setting the answer."""
+    k = X.shape[1]
+    ww = w.copy()
+    best = np.zeros(k)
+    for _rnd in range(3):
+        sw = np.sqrt(ww)
+        Xs, ys = X * sw[:, None], y * sw
+        best_sse, best = float(ys @ ys), np.zeros(k)
+        for mask in range(1, 1 << k):
+            idx = [j for j in range(k) if mask >> j & 1]
+            c, *_ = np.linalg.lstsq(Xs[:, idx], ys, rcond=None)
+            if np.any(c < -1e-12):
+                continue
+            r = Xs[:, idx] @ c - ys
+            sse = float(r @ r)
+            if sse < best_sse - 1e-12:
+                best_sse = sse
+                best = np.zeros(k)
+                best[idx] = np.maximum(c, 0.0)
+        rel = np.abs((X @ best - y) * w)
+        scale = max(float(np.median(rel)) * 1.4826, 0.05)
+        ww = w * w * np.minimum(1.0, HUBER * scale / np.maximum(rel, 1e-12))
+    return best
+
+
+def time_split(parts, table, base, resamples: int = SPLIT_RESAMPLES,
+               seed: int = 0) -> Split | None:
+    """Where the measured door-to-door time goes, by kind, in the shop's own
+    units: x the shipped minutes for the cutting, minutes per operation,
+    seconds per tool and per face region. Fitted straight to the measured
+    times, each figure only kept from going negative: no prior, no range.
+
+    The fits move settings that stand in for a kind of time, under priors
+    and realistic ranges, so a kind of time no setting models is spread
+    over the ones nearest it. This says, before anything is moved, which
+    kind of time the measured times need more of -- and, from the spread
+    over resampled parts, which ones they cannot tell apart."""
+    parts = [p for p in parts if p.measured and p.measured > 0]
+    if len(parts) < RANGE_MIN_PARTS:
+        return None
+    cols, y, w = _split_columns(parts, table, base)
+    if not cols:
+        return None
+    X = np.column_stack([c[3] for c in cols])
+    coef = _nnls_subsets(X, y, w)
+    rng = np.random.default_rng(seed)
+    boots = []
+    n = len(parts)
+    for _b in range(resamples):
+        i = rng.integers(0, n, n)
+        boots.append(_nnls_subsets(X[i], y[i], w[i]))
+    boots = np.array(boots).reshape(-1, len(cols))
+    lo = np.percentile(boots, 5, axis=0) if len(boots) else coef
+    hi = np.percentile(boots, 95, axis=0) if len(boots) else coef
+
+    # A count in seconds is carried as count / 60, so every figure comes out
+    # in its own unit and minutes add up.
+    terms = [SplitTerm(label, unit, shipped, float(c), float(a), float(b), int((x > 0).sum()))
+             for (label, unit, shipped, x), c, a, b in zip(cols, coef, lo, hi)]
+    shipped_pred = X @ np.array([c[2] for c in cols])
+    known = np.array([p.measured for p in parts]) - y
+
+    def spread(pred):
+        r = np.log(np.maximum(pred + known, 1e-9) / (y + known))
+        return float(np.std(r - np.mean(r), ddof=1))
+
+    return Split(terms, n, spread(shipped_pred), spread(X @ coef))
+
+
+def _split_finding(split: Split) -> Finding:
+    def val(t, v):
+        return f"{v:.2f}x" if t.unit == "x" else f"{v:.2g} {t.unit}" if v < 10 else \
+            f"{v:.0f} {t.unit}"
+
+    lines = [f"Where your door-to-door time goes, fitted straight to the measured times "
+             f"of {split.n} parts, each kind of time on its own, with no shipped value or "
+             f"realistic range to hold it (90% range from resampling the parts; a wide "
+             f"range means your parts cannot tell that kind of time from the others):"]
+    for t in split.terms:
+        lines.append(f"  {t.label}: shipped {val(t, t.shipped)}, your parts {val(t, t.fitted)} "
+                     f"({val(t, t.low)} to {val(t, t.high)}), on {t.parts} parts")
+    lines.append(f"Split this way the estimates scatter {split.sd_split:.2f} (log std dev, "
+                 f"the mean miss taken out), against {split.sd_shipped:.2f} as shipped. "
+                 f"Compare each figure with what you see at the machine: a per-operation "
+                 f"time far above your load and unload is probing, cleaning, measuring or "
+                 f"waiting; a per-tool time far above your tool change is approach, entry "
+                 f"and retract; a per-face-region time is moves in and out of each feature.")
+    return Finding("pattern", "\n".join(lines))
+
+
 def shipped_findings(parts, table, base) -> list[Finding]:
     """What the shipped settings miss, BEFORE any setting is moved.
 
@@ -2621,10 +2799,14 @@ def shipped_findings(parts, table, base) -> list[Finding]:
                 f"small ones shorter: the cutting time (roughing above all) grows faster "
                 f"on your machines than in the estimate, or the handling settings are "
                 f"set too long.")))
+    split = time_split(parts, table, base)
+    if split is not None:
+        out.append(_split_finding(split))
     # Size itself is reported above: the same trend seen again in stock size,
     # material removed or finished area would only point at a single setting.
     sizes = ("estimated time",) + (("stock size", "material removed", "finished area",
-                                    "edge length") if out else ())
+                                    "edge length") if fit is not None and any(
+                                        "span" in f.text for f in out) else ())
     results = [PartResult(p.entry, p.measured, b, b) for p, b in zip(parts, before)]
     for f in diagnose(parts, results, table, base):
         if f.kind == "pattern" and not any(f.text.startswith(f"The error follows {s}:")
