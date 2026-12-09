@@ -860,6 +860,13 @@ def build_html(L: Live) -> str:
         "setting that could absorb it. Then records to check: parts at least 3 robust "
         "sigmas and 50% off even against their pattern group, with where their estimate's "
         "minutes go.",
+        "The same patterns are looked for at the shipped settings, before any setting "
+        "moves, since a fitted setting absorbs a missing kind of time and hides its shape. "
+        "With them, the Theil-Sen slope of ln measured on ln estimate (Sen's 90% "
+        "interval; at least 8 parts whose estimates span 3x). Below 0.85, small parts run "
+        "long and large ones short: time that does not grow with the part is longer than "
+        "the estimate has it, which a fit can only absorb by stretching handling and "
+        "speeding roughing. Above 1.15, cutting grows faster than the estimate.",
     ]))
     add("<p>On a synthetic shop with known settings, lognormal scatter of 0.2 and two bad "
         "records, fitting 35 parts and holding back 300 (8 draws), the log std dev on "

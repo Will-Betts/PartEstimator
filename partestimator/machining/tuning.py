@@ -2227,6 +2227,7 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     findings = diagnose(parts, results, table, tuned, chosen,
                         [knobs[j] for j in range(K) if informed[j]],
                         [knobs[j] for j in range(K) if not informed[j]])
+    findings = shipped_findings(parts, table, base) + findings
     if cv is not None and standard is not None and standard.n:
         if cv.log_sd >= standard.log_sd * 0.98:
             findings.insert(0, Finding("note", (
@@ -2536,6 +2537,99 @@ def diagnose(parts, results, table, profile, chosen=(), informed=(), uninformed=
             "surface, size or time. It is part to part -- in the measured times as much as "
             "in the estimate. Better records (the same clock rules for every part) are now "
             "the way to lower it.")))
+    return out
+
+
+#: How far the measured times' spread may differ from the estimates' before
+#: it is reported (the slope of ln measured on ln estimate, 1 when they agree).
+RANGE_SLOPE_TOL = 0.15
+#: ...over parts whose estimates span at least this much (ratio)...
+RANGE_MIN_SPAN = 3.0
+#: ...and judged on at least this many parts.
+RANGE_MIN_PARTS = 8
+
+
+def range_slope(estimated, measured) -> tuple[float, float, float] | None:
+    """(slope, lower, upper) of ln measured against ln estimated: the
+    Theil-Sen slope (the median of the slopes between every two parts, so a
+    bad record or two does not swing it) and a rough 90% interval. None when
+    the estimates span too little to tell."""
+    x = np.log(np.asarray(estimated, dtype=float))
+    y = np.log(np.asarray(measured, dtype=float))
+    n = len(x)
+    if n < RANGE_MIN_PARTS or np.ptp(x) < math.log(RANGE_MIN_SPAN):
+        return None
+    i, j = np.triu_indices(n, 1)
+    dx = x[j] - x[i]
+    keep = np.abs(dx) > 0.05 * np.ptp(x)
+    s = np.sort((y[j] - y[i])[keep] / dx[keep])
+    m = len(s)
+    if m < 3:
+        return None
+    # The distribution-free interval for a Theil-Sen slope (Sen, 1968).
+    half = 1.645 * math.sqrt(n * (n - 1) * (2 * n + 5) / 18.0) / 2.0
+    lo = s[max(int(math.floor((m - 1) / 2.0 - half)), 0)]
+    hi = s[min(int(math.ceil((m - 1) / 2.0 + half)), m - 1)]
+    return float(np.median(s)), float(lo), float(hi)
+
+
+def shipped_findings(parts, table, base) -> list[Finding]:
+    """What the shipped settings miss, BEFORE any setting is moved.
+
+    The patterns the deep tune reports are what is left after it: by then
+    the fitted settings have absorbed what they could, a missing kind of time
+    included, so its shape is gone. Judged at the shipped settings, the
+    misses still show what they follow. Above all, whether the measured
+    times span less (or more) than the estimates: if small parts run long
+    and big ones short, no single kind of machining time is off -- something
+    that does not grow with the part is missing, or the big parts' cutting
+    is slower in the estimate than on the machine. Nothing models that, so a
+    fit takes it up by pushing handling (load/unload, tool changes, deburr,
+    hole cycles) up for the small parts and roughing faster for the big
+    ones, often to the ends of their ranges."""
+    parts = [p for p in parts if p.measured and p.measured > 0]
+    if not parts:
+        return []
+    before = [estimate(p, table, base).door_to_door_minutes for p in parts]
+    out: list[Finding] = []
+    fit = range_slope(before, [p.measured for p in parts])
+    if fit is not None:
+        b, lo, hi = fit
+        span = max(before) / min(before)
+        if hi < 1.0 - RANGE_SLOPE_TOL or (b < 1.0 - RANGE_SLOPE_TOL and hi < 1.0):
+            out.append(Finding("pattern", (
+                f"At the shipped settings, your measured times span less than the estimates "
+                f"do: across parts whose estimates differ {span:.0f}x, the measured times "
+                f"differ about {span ** b:.0f}x (slope {b:.2f}, 90% range {lo:.2f} to "
+                f"{hi:.2f}; 1 when they agree). Small parts run longer than estimated and "
+                f"large ones shorter. That is not one kind of machining time being off. "
+                f"Time that does not grow with the part is longer than the estimate has "
+                f"it: handling set too short, or time the estimate does not model at all "
+                f"(probing, measuring, clearing chips, the door, the program start). Or "
+                f"large parts are cut faster than the estimate's 0.625 in rougher allows. "
+                f"A fit takes either up by stretching load/unload, tool changes, deburr "
+                f"and hole cycles for the small parts and speeding roughing up for the "
+                f"large ones. If those come out at the ends of their ranges, this is why: "
+                f"time them with a stopwatch and set them by hand (they are then held), "
+                f"and what is left is the time the model is missing.")))
+        elif lo > 1.0 + RANGE_SLOPE_TOL or (b > 1.0 + RANGE_SLOPE_TOL and lo > 1.0):
+            out.append(Finding("pattern", (
+                f"At the shipped settings, your measured times span more than the estimates "
+                f"do: across parts whose estimates differ {span:.0f}x, the measured times "
+                f"differ about {span ** b:.0f}x (slope {b:.2f}, 90% range {lo:.2f} to "
+                f"{hi:.2f}; 1 when they agree). Large parts run longer than estimated and "
+                f"small ones shorter: the cutting time (roughing above all) grows faster "
+                f"on your machines than in the estimate, or the handling settings are "
+                f"set too long.")))
+    # Size itself is reported above: the same trend seen again in stock size,
+    # material removed or finished area would only point at a single setting.
+    sizes = ("estimated time",) + (("stock size", "material removed", "finished area",
+                                    "edge length") if out else ())
+    results = [PartResult(p.entry, p.measured, b, b) for p, b in zip(parts, before)]
+    for f in diagnose(parts, results, table, base):
+        if f.kind == "pattern" and not any(f.text.startswith(f"The error follows {s}:")
+                                           for s in sizes):
+            out.append(Finding("pattern", "At the shipped settings: " + f.text))
     return out
 
 
