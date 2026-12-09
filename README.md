@@ -877,6 +877,16 @@ seen:
    same check, and the window shows both figures side by side. If the deep
    tune did not beat the standard settings, it says to use Fit.
 4. It reports what is still off:
+   - **at the shipped settings**, before any setting moves: whether the
+     measured times span less or more than the estimates (the slope of
+     ln measured on ln estimate, 1 when they agree). Below 1, small parts
+     run long and large ones short: time that does not grow with the part
+     (handling, or something not modelled) is longer than the estimate
+     has it, or large parts cut faster. No setting models that, so the
+     fit stretches load/unload, tool changes, deburr and hole cycles to
+     the tops of their ranges and speeds roughing up. Time the handling
+     with a stopwatch and set it by hand; what is left is what is missing.
+     The other patterns are checked here too, before the fit hides them;
    - **records to check**: parts far outside the rest even against similar
      parts, with where their estimate's minutes go and what to look at;
    - **patterns**: errors that follow material, tolerance, operations,

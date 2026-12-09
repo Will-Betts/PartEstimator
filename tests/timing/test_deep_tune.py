@@ -436,6 +436,58 @@ class TestDiagnose(unittest.TestCase):
         self.assertIn("load/unload", shares)
 
 
+class TestShippedFindings(unittest.TestCase):
+    """Whether the measured times span less, or more, than the estimates,
+    judged before any setting moves (after, the fit has absorbed it)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = shop.load_profile()
+
+    def shop(self, **truth):
+        return shop_parts(tuning._profile_with(self.base, truth), 30,
+                          np.random.default_rng(3), noise=0.15)
+
+    def range_texts(self, parts):
+        return [f.text for f in tuning.shipped_findings(parts, TABLE, self.base)
+                if "span" in f.text]
+
+    def test_slope(self):
+        x = np.exp(np.linspace(0.0, 3.0, 20))
+        b, lo, hi = tuning.range_slope(x, 5.0 * x ** 0.6)
+        self.assertAlmostEqual(b, 0.6, places=6)
+        self.assertLessEqual(lo, b)
+        self.assertGreaterEqual(hi, b)
+        self.assertIsNone(tuning.range_slope(x[:5], x[:5]))           # too few
+        self.assertIsNone(tuning.range_slope(np.linspace(10, 12, 20), x))  # too narrow
+
+    def test_a_shop_like_the_model_has_no_range_finding(self):
+        self.assertEqual(self.range_texts(self.shop()), [])
+
+    def test_time_missing_per_part_spans_less(self):
+        texts = self.range_texts(self.shop(part_overhead_min=6.0))
+        self.assertEqual(len(texts), 1)
+        self.assertIn("span less", texts[0])
+        self.assertIn("stopwatch", texts[0])
+
+    def test_slow_roughing_spans_more(self):
+        texts = self.range_texts(self.shop(calibrate_roughing=1.8))
+        self.assertEqual(len(texts), 1)
+        self.assertIn("span more", texts[0])
+
+    def test_size_is_reported_once(self):
+        found = tuning.shipped_findings(self.shop(part_overhead_min=6.0), TABLE, self.base)
+        self.assertFalse([f for f in found if "error follows material removed" in f.text
+                          or "error follows stock size" in f.text])
+
+    def test_deep_tune_reports_them_first(self):
+        fit = tuning.deep_fit(self.shop(part_overhead_min=6.0), TABLE, self.base,
+                              nested=False)
+        texts = [f.text for f in fit.deep.findings]
+        self.assertTrue(any(t.startswith("At the shipped settings, your measured times "
+                                         "span less") for t in texts))
+
+
 class TestSaveAndCli(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
