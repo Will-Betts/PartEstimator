@@ -34,7 +34,7 @@ THE FIVE CUTTING TERMS
      freeform -- with the ball nose, stepover set by the SCALLOP HEIGHT
      the Ra target allows. This is the term that explodes on a tight
      finish: halving the allowed scallop doubles the pass count. Hole
-     walls are left to the hole term. Calibrated by calibrate_freeform.
+     walls are left to the hole term. Calibrated by calibrate_finishing.
 
   5. Hole time           sum over holes of depth / (ipr x rpm)
      Plus a peck penalty past 4x diameter, where the drill has to
@@ -660,11 +660,12 @@ def estimate_cycle_time(features: dict, results: dict, table,
         return est
 
     cal_rough = p("calibrate_roughing", 1.0) or 1.0
-    # Flat-tool finishing (the 0.500" end mill, the small cutter, the spring
-    # pass) and ball-nose finishing are calibrated apart: a shop can be
-    # quick on walls and floors and slow on 3D surfacing, or the reverse.
+    # One finishing factor, flat-tool and ball-nose alike. They were once
+    # calibrated apart; on a real shop's parts the two split each other's
+    # error (ball-nose went to the bottom of its range, flat-tool up) and
+    # one factor estimated better.
     cal_finish = p("calibrate_finishing", 1.0) or 1.0
-    cal_freeform = p("calibrate_freeform", 1.0) or 1.0
+    cal_freeform = cal_finish
     cal_holes = p("calibrate_holes", 1.0) or 1.0
 
     part_vol = float(features.get("volume_in3") or 0.0)

@@ -279,16 +279,16 @@ class OperationsAndCalibration(unittest.TestCase):
             self.assertAlmostEqual(term(cal, name).minutes, k * term(base, name).minutes,
                                    msg=name)
 
-    def test_flat_tool_and_ball_nose_finishing_are_calibrated_apart(self):
+    def test_one_factor_calibrates_flat_tool_and_ball_nose_finishing(self):
         feats = prismatic_features(area_freeform_in2=20.0)
         base = run(feats, make_profile())
-        flat = run(feats, make_profile(calibrate_finishing=3.0))
-        ball = run(feats, make_profile(calibrate_freeform=2.0))
-        a, f = "Finishing, planar", "Finishing, freeform"
-        self.assertAlmostEqual(term(flat, a).minutes, 3.0 * term(base, a).minutes)
-        self.assertAlmostEqual(term(flat, f).minutes, term(base, f).minutes)
-        self.assertAlmostEqual(term(ball, f).minutes, 2.0 * term(base, f).minutes)
-        self.assertAlmostEqual(term(ball, a).minutes, term(base, a).minutes)
+        cal = run(feats, make_profile(calibrate_finishing=3.0))
+        for name in ("Finishing, planar", "Finishing, freeform"):
+            self.assertAlmostEqual(term(cal, name).minutes, 3.0 * term(base, name).minutes,
+                                   msg=name)
+        old = run(feats, make_profile(calibrate_freeform=2.0))     # no longer read
+        self.assertAlmostEqual(term(old, "Finishing, freeform").minutes,
+                               term(base, "Finishing, freeform").minutes)
 
 
 class Behaviour(unittest.TestCase):
