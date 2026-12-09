@@ -169,6 +169,46 @@ def long_running(parts, factor):
     return parts
 
 
+class TestTies(unittest.TestCase):
+    """The material factors say what tells materials apart; a slowdown
+    common to all of them belongs to a kind of time."""
+
+    def part(self, material):
+        return type("P", (), {"material": material})()
+
+    def test_the_main_family_and_material_are_the_reference(self):
+        parts = [self.part(m) for m in [AL] * 4 + [AL2] * 3 + [SS] * 3 + [ST]]
+        knobs = tuning._as_knobs(["calibrate_roughing", "machinability_aluminum",
+                                  "machinability_stainless",
+                                  ct.machinability_material_key(AL),
+                                  ct.machinability_material_key(AL2)])
+        T = tuning._ties(knobs, parts) * tuning.TIE_SIGMA
+        anchored = sorted(int(np.flatnonzero(row)[0]) for row in T)
+        self.assertEqual(anchored, [1, 3])        # aluminum; 6061 within it
+        self.assertTrue(all(np.count_nonzero(row) == 1 for row in T))
+
+    def test_no_material_knobs_no_ties(self):
+        T = tuning._ties(tuning._as_knobs(["calibrate_roughing"]), [self.part(AL)])
+        self.assertEqual(T.shape, (0, 1))
+
+    def test_a_shop_wide_slowdown_goes_to_its_kind_of_time(self):
+        base = shop.load_profile()
+        truth = tuning._profile_with(base, {"calibrate_roughing": 1.8})
+        parts = shop_parts(truth, 30, np.random.default_rng(21), noise=0.1)
+        got = tuning.deep_fit(parts, TABLE, base, nested=False).values()
+        self.assertGreater(got["calibrate_roughing"], 1.3)
+        for fam in ("machinability_aluminum", "machinability_steel", "machinability_stainless"):
+            self.assertLess(abs(math.log(got.get(fam, 1.0))), math.log(1.15), fam)
+
+    def test_a_slow_material_stays_with_the_material(self):
+        base = shop.load_profile()
+        truth = tuning._profile_with(base, {"machinability_stainless": 2.0})
+        parts = shop_parts(truth, 30, np.random.default_rng(22), noise=0.1)
+        got = tuning.deep_fit(parts, TABLE, base, nested=False).values()
+        self.assertGreater(got["machinability_stainless"], 1.6)
+        self.assertLess(got.get("calibrate_roughing", 1.0), 1.25)
+
+
 class TestRealisticFit(unittest.TestCase):
     """Parts that run far longer than the model says must not drag the
     handling settings, or the whole-estimate factor, past what any machine
@@ -192,10 +232,16 @@ class TestRealisticFit(unittest.TestCase):
         self.assertLessEqual(got["calibrate_overall"], 1.5 + 1e-9)
         self.assertTrue(any(w.startswith("At the top of a realistic range") for w in fit.warnings))
 
-    def test_deep_tune_overall_is_capped(self):
+    def test_standard_fit_warns_of_a_blanket_correction(self):
+        keys = [k.key for k in tuning.KNOBS if k.default] + ["calibrate_overall"]
+        fit = tuning.fit(self.parts(), TABLE, self.base, keys, cross_check=False)
+        self.assertTrue(any(w.startswith("Whole estimate × moved") for w in fit.warnings))
+
+    def test_deep_tune_never_fits_a_blanket_factor(self):
+        self.assertNotIn("calibrate_overall",
+                         [k.key for k in tuning.candidate_knobs(self.parts(), self.base)])
         fit = tuning.deep_fit(self.parts(12), TABLE, self.base, nested=False)
-        self.assertLessEqual(fit.values().get("calibrate_overall", 1.0), 1.5 + 1e-9)
-        self.assertTrue(any("Whole estimate" in w for w in fit.warnings))
+        self.assertNotIn("calibrate_overall", fit.values())
 
     def test_a_hand_set_value_is_held(self):
         keys = [k.key for k in tuning.KNOBS if k.default]

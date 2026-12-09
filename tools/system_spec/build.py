@@ -825,8 +825,17 @@ def build_html(L: Live) -> str:
         "parts' estimates move 5% for a one-sigma change; one identical in effect to "
         "another is dropped.",
         "All of those are fitted together, and what is chosen is the width of their prior: "
-        "how far the parts may pull them from shipped (1/8 to 4x the usual). The overall "
-        "multiplier keeps a wide prior, as a regression's intercept is left unshrunk.",
+        "how far the parts may pull them from shipped (1/8 to 4x the usual).",
+        "The whole-estimate multiplier is not a candidate. A blanket factor takes up a miss "
+        "before the setting for the time that is really off can: on a synthetic shop whose "
+        "roughing ran 1.8x, it took 1.18x and left roughing at 1.2x, and unseen parts were "
+        "estimated worse. Without it the miss has to land on a kind of time.",
+        "The material factors are tied (σ = 0.05 in ln units) so they say only what tells "
+        "materials apart: the family with the most parts is held at 1 and the others are "
+        "measured against it, and within a family its most common material likewise. A "
+        "slowdown common to every material then goes to roughing, finishing or holes rather "
+        "than being spread over every material's machinability. The tie is a prior, so the "
+        "hat-matrix leave-one-out stays exact.",
         "The width is chosen by leave-one-out cross-validation on the estimate linearised at "
         "the current answer, where it is exact and costs one small solve: e₋ᵢ = eᵢ / (1 − hᵢᵢ), "
         "h the weighted ridge hat matrix. The full nonlinear fit follows, the estimate is "
