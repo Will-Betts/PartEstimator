@@ -106,6 +106,20 @@ class TestShopFactors(unittest.TestCase):
         self.assertAlmostEqual(three.door_to_door_minutes - base3.door_to_door_minutes, 3.0)
         self.assertIn("Per-part overhead", [r[0] for r in one.as_rows()])
 
+    def test_between_operations_is_per_extra_operation(self):
+        shop5 = self.with_(between_operations_min=5.0)
+        self.assertEqual(self.base.values["between_operations_min"], 0.0)
+        one = estimate(shop5, operations=1)
+        three = estimate(shop5, operations=3)
+        self.assertEqual(one.between_ops_minutes, 0.0)
+        self.assertEqual(three.between_ops_minutes, 10.0)
+        base3 = estimate(self.base, operations=3)
+        self.assertAlmostEqual(three.door_to_door_minutes - base3.door_to_door_minutes, 10.0)
+        self.assertEqual(three.machine_cycle_minutes, base3.machine_cycle_minutes)
+        self.assertIn("Between operations", [r[0] for r in three.as_rows()])
+        self.assertNotIn("Between operations", [r[0] for r in one.as_rows()])
+        self.assertIn("between operations", tuning.term_shares(three))
+
     def test_every_family_has_a_shipped_row(self):
         for family in ct.MACHINABILITY_FAMILIES:
             self.assertEqual(self.base.get(ct.machinability_family_key(family), 0.0), 1.0)
@@ -210,6 +224,7 @@ class TestTies(unittest.TestCase):
         keys = [k.key for k in tuning.candidate_knobs(parts, base)]
         self.assertNotIn("part_overhead_min", keys)
         self.assertNotIn("calibrate_overall", keys)
+        self.assertNotIn("between_operations_min", keys)    # set by hand only
 
     def test_no_material_knobs_no_ties(self):
         T = tuning._ties(tuning._as_knobs(["calibrate_roughing"]), [self.part(AL)])
@@ -289,6 +304,26 @@ class TestRealisticFit(unittest.TestCase):
             "tool_change_s": tuning.Override("tool_change_s", 8.0, "manual"),
             "calibrate_roughing": tuning.Override("calibrate_roughing", 1.2, "fit")}, d)
         self.assertEqual(tuning.hand_set_keys(d), {"tool_change_s"})
+
+    def test_set_by_hand(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        tuning.write_overrides({
+            "tool_change_s": tuning.Override("tool_change_s", 20.0, "fit")}, d)
+        tuning.set_by_hand("between_operations_min", 5.0, d)
+        tuning.set_by_hand("tool_change_s", 10.0, d)          # replaces the fitted value
+        got, _errors = tuning.read_overrides(d)
+        self.assertEqual((got["between_operations_min"].value, got["between_operations_min"].source),
+                         (5.0, "manual"))
+        self.assertEqual((got["tool_change_s"].value, got["tool_change_s"].source),
+                         (10.0, "manual"))
+        profile, state = tuning.load_tuned_profile(d)
+        self.assertEqual(profile.values["between_operations_min"], 5.0)
+        self.assertEqual(set(state.manual), {"between_operations_min", "tool_change_s"})
+        tuning.set_by_hand("tool_change_s", None, d)          # taken away
+        self.assertEqual(tuning.hand_set_keys(d), {"between_operations_min"})
+        with self.assertRaises(ValueError):
+            tuning.set_by_hand("tool_change_s", -1.0, d)
 
 
 class TestStats(unittest.TestCase):
@@ -503,6 +538,23 @@ class TestShippedFindings(unittest.TestCase):
         cut = self.split()["Milled cutting and rapids"]
         self.assertLess(cut.low, 1.0)
         self.assertGreater(cut.high, 0.95)
+
+    def test_split_holds_the_time_between_operations(self):
+        # The shop's records carry 5 min per extra operation. Not modelled,
+        # it shows up as slow tool changes (two-op parts have twice the
+        # tool changes) and quick cutting; set by hand, both come back.
+        truth = tuning._profile_with(self.base, {"between_operations_min": 5.0})
+        parts = shop_parts(truth, 40, np.random.default_rng(5), noise=0.15)
+        unset = tuning.time_split(parts, TABLE, self.base, resamples=0)
+        held = tuning.time_split(parts, TABLE, truth, resamples=0)
+        without = {t.label: t for t in unset.terms}
+        got = {t.label: t for t in held.terms}
+        self.assertGreater(without["Per tool, mill"].fitted, 30.0)
+        self.assertLess(without["Milled cutting and rapids"].fitted, 0.9)
+        self.assertLess(got["Per tool, mill"].fitted, 25.0)
+        self.assertLess(got["Per operation, mill"].fitted, 1.5)
+        self.assertGreater(got["Milled cutting and rapids"].fitted, 0.85)
+        self.assertLess(held.sd_split, unset.sd_split * 0.75)
 
     def test_split_is_reported(self):
         found = tuning.shipped_findings(self.shop(), TABLE, self.base)

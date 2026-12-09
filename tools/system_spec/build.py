@@ -874,6 +874,10 @@ def build_html(L: Live) -> str:
         "Every subset of terms is solved and the best non-negative one kept, with two "
         "Huber reweightings on the relative error; 200 resamples of the parts give each "
         "figure a 90% range, which is wide where two kinds of time cannot be told apart.",
+        "The time between milled operations (between_operations_min: turning the part over, "
+        "clearing chips, re-clamping; once per operation after the first, 0 as shipped) is "
+        "set by hand and never fitted, like every value typed into the In use column of "
+        "the Shop tuning window, which writes a manual row to shop_tuning.csv.",
     ]))
     add("<p>On a synthetic shop with known settings, lognormal scatter of 0.2 and two bad "
         "records, fitting 35 parts and holding back 300 (8 draws), the log std dev on "

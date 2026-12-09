@@ -828,9 +828,11 @@ How the fit works:
   range is marked in amber, and the report warns: the parts need time the
   settings cannot honestly explain, so check the measured times (per part,
   batch setup left out) and the parts furthest off.
-- A setting you have timed yourself goes in `shop_tuning.csv` with the source
-  `manual` (`tool_change_s,8,manual,timed at the VF-2`). The fit holds it at
-  that value and fits the others around it.
+- A setting you have timed yourself: double-click its **In use** cell in the
+  Shop tuning window and type the value (clear the cell to take it away). It
+  goes in `shop_tuning.csv` with the source `manual`
+  (`tool_change_s,8,manual,timed at the VF-2`), which you can also edit by
+  hand. The fit holds it at that value and fits the others around it.
 
 **Deep tune.** With 30-odd parts, ticking more settings in Fit does not simply
 help: each one fitted freely is another way to chase the noise in a few parts,
@@ -917,6 +919,16 @@ whose tightest tolerance is that tight or tighter. They need the tolerance
 filled in: the **Tol. in** column in the Parts tab, and **Tightest
 tolerance** in the Machining tab. `part_overhead_min` adds fixed minutes per
 part (inspection, marking) once, whatever the operation count.
+
+**Between operations.** `between_operations_min` (Between operations, mill)
+is the time at the machine between one milled operation and the next,
+beyond load/unload: turning the part over, blowing out the chips,
+re-clamping, re-indicating. It is charged once per operation after the
+first, so a one-op part gets none and a three-op part gets it twice. It is
+0 as shipped. Set it by hand from your own practice; the deep tune never
+fits it. Left at 0 when your measured times include it, the fits take it up
+as slow tool changes and load/unload (a two-op part has twice of both) and
+quick cutting, and the time split shows a large per-tool time.
 
 **Small detail.** Finishing is priced by area, which assumes every pass
 sweeps a full stepover. A face narrower than that still takes a pass along

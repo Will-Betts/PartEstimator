@@ -307,6 +307,31 @@ class TestDeepTuneWindow(unittest.TestCase):
         self.w._fill_knobs()
         self.assertIn("machinability_stainless", self.w.selected_keys())
 
+    def test_a_value_typed_into_in_use_is_set_by_hand(self):
+        def row(key):
+            return next(i for i, k in enumerate(self.w._knob_rows)
+                        if not isinstance(k, str) and k.key == key)
+
+        from PySide6.QtCore import Qt
+
+        key = "between_operations_min"
+        cell = self.w.knobs.item(row(key), 2)
+        self.assertTrue(cell.flags() & Qt.ItemIsEditable)
+        cell.setText("5")
+        self.spin(lambda: key not in self.w.state.manual, timeout=10)
+        self.assertEqual(self.w.profile.values[key], 5.0)
+        self.assertEqual(self.tuning.hand_set_keys(self.tmp / "lib"), {key})
+        self.assertIn("held", self.w.knobs.item(row(key), 5).text())
+        self.w.knobs.item(row(key), 2).setText("")
+        self.spin(lambda: key in self.w.state.manual, timeout=10)
+        self.assertEqual(self.w.profile.values[key], 0.0)
+        from partestimator.machining.ui import tuning_window as tw
+
+        with mock.patch.object(tw.QMessageBox, "warning") as warn:
+            self.w.knobs.item(row(key), 2).setText("lots")
+            self.spin(lambda: not warn.called, timeout=10)
+        self.assertEqual(self.tuning.hand_set_keys(self.tmp / "lib"), set())
+
     def test_a_block_of_cells_copies_as_a_spreadsheet_range(self):
         from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, Qt
         from PySide6.QtGui import QKeyEvent
