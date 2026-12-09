@@ -621,12 +621,12 @@ def build_html(L: Live) -> str:
         "(one standing in the vise, two lying flat), adds the 180° turn between sides, and "
         "removes only the facing and the channel rather than the whole frame of stock.</p>")
     add("<h3>6.7 Calibration</h3>")
-    add("<p>Five multipliers sit on top. <tt>calibrate_roughing</tt> scales every roughing "
-        "term. <tt>calibrate_finishing</tt> scales <b>flat-tool</b> finishing: flat faces "
-        "and the spring pass (and the turned finish pass). <tt>calibrate_freeform</tt> "
-        "scales <b>ball-nose</b> finishing: curved, small-radius and freeform area, "
-        "because 3D surfacing runs at its own pace: a shop can be quick on flat walls and "
-        "floors and slow on curves, or the reverse. <tt>calibrate_holes</tt> scales "
+    add("<p>Four multipliers sit on top. <tt>calibrate_roughing</tt> scales every roughing "
+        "term. <tt>calibrate_finishing</tt> scales <b>every finishing pass</b>: flat faces "
+        "with the flat end mill, ball-nose finishing of curved and freeform area, fillets "
+        "and rounds, the spring pass and the turned finish pass. (A separate ball-nose "
+        "factor, calibrate_freeform, was retired: on a shop's real parts the two split each "
+        "other's error, and one factor estimated better.) <tt>calibrate_holes</tt> scales "
         "drilling and tapping, and <tt>calibrate_overall</tt> is applied last, to "
         "door-to-door. They ship at 1.00 and are set by the shop tuning fit (section 10).</p>")
     add("<p>Three shop factors follow the published data where it cannot know the shop. "
@@ -810,8 +810,8 @@ def build_html(L: Live) -> str:
         "Solved by Levenberg–Marquardt on the log of each setting. With six or more parts it "
         "also reports a cross-validated error: each part estimated by a fit that never saw it, "
         "the honest figure for a new part.",
-        "Default knobs: roughing, flat-tool finishing, ball-nose finishing and hole "
-        "multipliers, tool-change time, mill and lathe load/unload. Optional: deburr rate, "
+        "Default knobs: the roughing, finishing and hole multipliers. Optional: tool-change "
+        "time, mill and lathe load/unload (better timed and set by hand), deburr rate, "
         "turret index, 5-axis index, the finish factors.",
         "The result is saved as shop_tuning.csv over the shipped profile; the shop can add its "
         "own manual overrides for any setting. A manual row is held by the fit, which fits "
@@ -842,7 +842,7 @@ def build_html(L: Live) -> str:
         "than being spread over every material's machinability. The tie is a prior, so the "
         "hat-matrix leave-one-out stays exact. The finish and tolerance tiers are tied the "
         "same way: the most common tier stays as shipped, so a library of 63 µin parts "
-        "moves flat-tool finishing, not the 63 µin factor.",
+        "moves finishing, not the 63 µin factor.",
         "Per-part overhead is not a candidate either: minutes added to every part alike "
         "pad the small ones and hide which kind of time is off.",
         "The width is chosen by leave-one-out cross-validation on the estimate linearised at "

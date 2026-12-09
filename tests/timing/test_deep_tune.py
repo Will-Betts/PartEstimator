@@ -464,6 +464,10 @@ class TestDiagnose(unittest.TestCase):
         self.assertFalse([f for f in found if f.kind in ("suspect", "pattern")])
         self.assertTrue(any("No pattern stands out" in f.text for f in found))
 
+    def test_operations_remedy(self):
+        self.assertEqual(tuning._remedies("Operations", "1")[0], "load_unload_base_min")
+        self.assertEqual(tuning._remedies("Operations", "2")[0], "between_operations_min")
+
     def test_term_shares_add_up(self):
         est = tuning.estimate(self.parts[0], TABLE, self.base)
         shares = tuning.term_shares(est)

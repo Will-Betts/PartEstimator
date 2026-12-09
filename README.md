@@ -763,14 +763,17 @@ extrusion tee a=2.4 b=1.5 t=0.25 t2=0.25 fillet=0.25 @ 7     a size entered by h
 covering every operation, load/unload and deburring at the machine. Leave out
 the batch setup (divide it out, or leave it off).
 
-**Fitting.** The **Tune** tab lists the settings that can be fitted: roughing,
-flat-tool finishing, ball-nose finishing and hole time multipliers, tool
-change, load/unload, and more you can tick. Flat-tool finishing (the 1/2" end
-mill on flat floors and walls) and ball-nose finishing (every curved face --
-cylinders, cones, spheres, tori -- and freeform surface) are separate, so a
-shop that is slow at 3D surfacing but quick on flat work gets both right. Each fit step re-runs the full estimate on every part's
-captured geometry, so a setting is set by the parts that use it: contoured
-parts move ball-nose finishing, hole-heavy parts move the hole multiplier.
+**Fitting.** The **Tune** tab lists the settings that can be fitted. Ticked
+by default are the cutting multipliers: roughing, finishing and hole time.
+**Finishing** is one factor for every finishing pass: flat floors and walls
+with the 1/2" end mill, ball-nose finishing of curved and freeform faces,
+fillets and rounds, the spring pass. (Flat-tool and ball-nose finishing were
+once fitted apart; on real parts they split each other's error, and one
+factor estimated better.) Handling (tool change, load/unload) can be ticked,
+but is better timed at the machine and set by hand: fitted, it takes up
+whatever else the parts miss. Each fit step re-runs the full estimate on every
+part's captured geometry, so a setting is set by the parts that use it:
+hole-heavy parts move the hole multiplier.
 Hole walls are timed by the hole term, not finished as curved surface.
 
 **Tool access.** Every analysis simulates the end mills from the stock's top
@@ -867,8 +870,8 @@ seen:
    finishing time, not as every material being "harder".
 
    The finish and tolerance tiers work the same way. When most of your parts
-   are 63 µin, the 63 µin factor stays as shipped and flat-tool finishing
-   carries the level; the 32 and 16 µin factors say what a finer finish adds.
+   are 63 µin, the 63 µin factor stays as shipped and finishing carries the
+   level; the 32 and 16 µin factors say what a finer finish adds.
 
    It never fits **Per-part overhead** either: minutes added to every part
    alike pad the small parts and hide which kind of time is off. If your

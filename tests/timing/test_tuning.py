@@ -185,31 +185,28 @@ class TestOverrides(TempDir):
         self.assertEqual(set(overrides), {"spindle_hp"})
         self.assertFalse((self.dir / tuning.SUMMARY_FILE).exists())
 
-    def test_an_older_file_keeps_ball_nose_finishing_where_it_was(self):
-        # Before the split, calibrate_finishing scaled ball-nose finishing too.
-        self.write("key,value,source,notes\ncalibrate_finishing,1.3,fit,\n")
+    def test_one_finishing_factor_and_the_retired_ball_nose_row(self):
+        # A file from when ball-nose finishing had its own factor: the fitted
+        # row is dropped quietly, a hand-set one with a note.
+        self.write("key,value,source,notes\n#format,2,,\ncalibrate_finishing,1.3,fit,\n"
+                   "calibrate_freeform,0.4,fit,\n")
         prof, state = tuning.load_tuned_profile(self.dir)
-        self.assertEqual(prof.get("calibrate_freeform"), 1.3)
-        self.assertEqual(state.fitted, {"calibrate_finishing": 1.3, "calibrate_freeform": 1.3})
-        # Once written in the current layout, a lone flat-tool row is just that.
-        overrides, _ = tuning.read_overrides(self.dir)
-        del overrides["calibrate_freeform"]
-        tuning.write_overrides(overrides, self.dir)
-        self.assertTrue((self.dir / tuning.TUNING_FILE).read_text(encoding="utf-8-sig")
-                        .splitlines()[1].startswith(tuning.FORMAT_KEY))
-        prof, _state = tuning.load_tuned_profile(self.dir)
-        self.assertEqual(prof.get("calibrate_finishing"), 1.3)
-        self.assertEqual(prof.get("calibrate_freeform"), 1.0)
+        self.assertNotIn("calibrate_freeform", prof.values)
+        self.assertEqual(state.fitted, {"calibrate_finishing": 1.3})
+        self.assertEqual(state.errors, [])
+        self.write("key,value,source,notes\ncalibrate_freeform,0.5,manual,\n")
+        _prof, state = tuning.load_tuned_profile(self.dir)
+        self.assertEqual(state.manual, {})
+        self.assertEqual(len(state.errors), 1)
+        self.assertIn("no longer used", state.errors[0])
+        self.assertNotIn("calibrate_freeform", tuning.KNOB_BY_KEY)
 
-    def test_ball_nose_finishing_fits_on_its_own(self):
+    def test_finishing_fits_ball_nose_parts_too(self):
         table, base = make_table(), tuning.fit_baseline(self.dir)
-        truth = tuning._profile_with(base, {"calibrate_freeform": 2.0})
+        truth = tuning._profile_with(base, {"calibrate_finishing": 2.0})
         parts = parts_for(table, truth, n=10, freeform=True)
-        fit = tuning.fit(parts, table, base, ["calibrate_finishing", "calibrate_freeform"],
-                         cross_check=False)
-        got = fit.values()
-        self.assertLess(abs(got["calibrate_finishing"] - 1.0), 0.15)
-        self.assertGreater(got["calibrate_freeform"], 1.5)
+        fit = tuning.fit(parts, table, base, ["calibrate_finishing"], cross_check=False)
+        self.assertGreater(fit.values()["calibrate_finishing"], 1.7)
 
     def test_clearing_the_only_rows_removes_the_file(self):
         self.write("key,value,source,notes\ncalibrate_holes,1.3,fit,\n")

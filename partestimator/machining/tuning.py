@@ -1113,9 +1113,14 @@ def problems(e: Entry, table=None) -> list[str]:
 # ---------------------------------------------------------------------------
 
 OVERRIDE_COLUMNS = ["key", "value", "source", "notes"]
-# The first row of shop_tuning.csv: "#format,<n>". A file without it was
-# written before calibrate_freeform existed, when calibrate_finishing also
-# covered ball-nose finishing (see _carry_legacy).
+# The first row of shop_tuning.csv: "#format,<n>". Format 2 files may carry
+# calibrate_freeform, a separate ball-nose finishing factor since folded
+# back into calibrate_finishing (see read_overrides).
+#: Settings no longer used: dropped on reading, with a note if set by hand.
+RETIRED_KEYS = {
+    "calibrate_freeform": "ball-nose finishing now follows calibrate_finishing "
+                          "(Finishing ×), one factor for all finishing",
+}
 FORMAT_KEY = "#format"
 OVERRIDES_FORMAT = 2
 
@@ -1135,14 +1140,10 @@ def read_overrides(folder: Path | None = None) -> tuple[dict[str, Override], lis
     errors: list[str] = []
     if not path.is_file():
         return out, errors
-    current = False
     with path.open("r", newline="", encoding="utf-8-sig") as fh:
         for line, row in enumerate(csv.DictReader(fh), start=2):
             key = (row.get("key") or "").strip()
-            if key == FORMAT_KEY:
-                current = True
-                continue
-            if not key or key.startswith("#"):
+            if not key or key.startswith("#"):       # FORMAT_KEY among them
                 continue
             try:
                 value = float((row.get("value") or "").strip())
@@ -1151,21 +1152,12 @@ def read_overrides(folder: Path | None = None) -> tuple[dict[str, Override], lis
                 continue
             source = (row.get("source") or "").strip().lower() or "manual"
             out[key] = Override(key, value, source, (row.get("notes") or "").strip())
-    if not current:
-        _carry_legacy(out)
+    for key, why in RETIRED_KEYS.items():
+        old = out.pop(key, None)
+        if old is not None and old.source != "fit":
+            errors.append(f"{TUNING_FILE}: {key} = {old.value:g}, set by hand, is no longer "
+                          f"used: {why}. Set that instead if you need it.")
     return out, errors
-
-
-def _carry_legacy(out: dict[str, Override]) -> None:
-    """An older file's calibrate_finishing scaled ball-nose finishing too.
-    Keep its estimates where they were by giving calibrate_freeform the same
-    value; the next save writes both rows out."""
-    old = out.get("calibrate_finishing")
-    if old is not None and "calibrate_freeform" not in out:
-        out["calibrate_freeform"] = Override(
-            "calibrate_freeform", old.value, old.source,
-            "carried over from calibrate_finishing, which covered ball-nose "
-            "finishing too before the two were split")
 
 
 def write_overrides(overrides: dict[str, Override], folder: Path | None = None) -> Path:
@@ -1345,28 +1337,31 @@ KNOBS = (
          "Multiplies every roughing term, milled and turned.\n"
          "Above 1: your roughing takes longer than the published rates allow.",
          limits=(0.33, 3.0)),
-    Knob("calibrate_finishing", "Flat-tool finishing ×",
-         "Multiplies finishing of flat faces (floors and walls) with the\n"
-         "0.500\" flat end mill, the spring pass, and the turned finish pass.",
-         limits=(0.33, 3.0)),
-    Knob("calibrate_freeform", "Ball-nose finishing ×",
-         "Multiplies ball-nose finishing: every curved face (cylinders,\n"
-         "cones, spheres, tori), freeform surface and small radii.\n"
-         "Only parts with curved or freeform area can move it.",
+    Knob("calibrate_finishing", "Finishing ×",
+         "Multiplies every finishing pass: flat faces (floors and walls)\n"
+         "with the 0.500\" end mill, ball-nose finishing of curved and\n"
+         "freeform faces, fillets and rounds, the spring pass, and the\n"
+         "turned finish pass.",
          limits=(0.33, 3.0)),
     Knob("calibrate_holes", "Hole and tapping time ×",
          "Multiplies drilling and tapping, cycle overheads included.",
          limits=(0.33, 3.0)),
+    # Handling is not ticked by default: it is time you can time at the
+    # machine, and fitted it takes up whatever else a shop's parts miss
+    # (see shipped_findings). Time it, set it by hand; the fit holds it.
     Knob("tool_change_s", "Tool change (s)",
-         "Seconds per tool change, chip to chip. Repeats per operation.",
-         group="Handling and overheads", limits=(3.0, 30.0)),
+         "Seconds per tool change, chip to chip. Repeats per operation.\n"
+         "Better timed and set by hand than fitted.",
+         False, group="Handling and overheads", limits=(3.0, 30.0)),
     Knob("load_unload_base_min", "Load / unload, mill (min)",
          "Minutes to load and unload a part, per operation, before the\n"
-         "allowance for its weight.", group="Handling and overheads",
-         limits=(0.2, 3.0)),
+         "allowance for its weight: blowing out the chips included.\n"
+         "Better timed and set by hand than fitted.", False,
+         group="Handling and overheads", limits=(0.2, 3.0)),
     Knob("lathe_load_unload_min", "Load / unload, lathe (min)",
-         "Minutes per lathe operation to load and unload. Only lathe parts\n"
-         "can move it.", group="Lathe", limits=(0.15, 3.0)),
+         "Minutes per lathe operation to load and unload, blowing out the\n"
+         "chips included. Only lathe parts can move it. Better timed and\n"
+         "set by hand than fitted.", False, group="Lathe", limits=(0.15, 3.0)),
     Knob("calibrate_overall", "Whole estimate ×",
          "Multiplies the door-to-door total, handling included. A blanket\n"
          "correction: it takes up a miss before the setting for the time that\n"
@@ -2390,7 +2385,10 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
         return (["lathe_load_unload_min", "turn_rough_duty", "turret_index_s"]
                 if group == "lathe" else ["calibrate_roughing", "load_unload_base_min"])
     if attr == "Operations":
-        return ["between_operations_min", "load_unload_base_min", "tool_change_s"]
+        # The time between operations is charged only after the first: a
+        # one-op part runs long on its load/unload and tool changes.
+        return (["load_unload_base_min", "tool_change_s"] if group == "1" else
+                ["between_operations_min", "load_unload_base_min", "tool_change_s"])
     if attr == "Finish":
         return {"32 µin or finer": ["finish_ra_factor_32uin", "finish_ra_factor_16uin",
                                     "spring_pass_fraction"],
@@ -2404,14 +2402,14 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
     if attr == "Tapped holes":
         return ["tap_overhead_s", "calibrate_holes"]
     if attr == "Surface":
-        return ["calibrate_freeform"] if group == "contoured" else ["calibrate_finishing"]
+        return ["calibrate_finishing"]
     if attr == "Stock":
         return []
     return {
         "stock size": ["load_unload_per_lb_min", "calibrate_roughing"],
         "material removed": ["calibrate_roughing", "rough_pocket_duty"],
         "hole count": ["hole_position_s", "calibrate_holes"],
-        "finished area": ["calibrate_finishing", "calibrate_freeform"],
+        "finished area": ["calibrate_finishing"],
         "edge length": ["deburr_rate_ipm", "detail_edge_s_per_in"],
         "sharp edge length": ["detail_edge_s_per_in", "detail_face_s"],
         "face regions": ["detail_face_s", "detail_edge_s_per_in"],
