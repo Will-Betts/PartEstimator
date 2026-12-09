@@ -544,3 +544,27 @@ def prism_part(out_dir: Path, section_in, length_in: float, name: str = "prism",
             t.SetRotation(gp_Ax1(o["gp_Pnt"](0, 0, 0), o["gp_Dir"](*axis)), math.radians(deg))
             shape = BRepBuilderAPI_Transform(shape, t, True).Shape()
     return _write(shape, out_dir / f"{name}.step")
+
+
+def filleted_pocket(out_dir: Path, round_in: float = 0.03, fillet_in: float = 0.125) -> Path:
+    """A 6 x 4 x 1 block, every edge rounded `round_in`, with a 4 x 2 pocket
+    0.5 deep whose every edge (floor and corners) is filleted `fillet_in`."""
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    o = _occ()
+
+    def fillet_all(shape, r):
+        mk = BRepFilletAPI_MakeFillet(shape)
+        ex = TopExp_Explorer(shape, TopAbs_EDGE)
+        while ex.More():
+            mk.Add(r * IN, TopoDS.Edge_s(ex.Current()))
+            ex.Next()
+        return mk.Shape()
+
+    body = fillet_all(o["BRepPrimAPI_MakeBox"](6 * IN, 4 * IN, 1 * IN).Shape(), round_in)
+    tool = fillet_all(o["BRepPrimAPI_MakeBox"](o["gp_Pnt"](1 * IN, 1 * IN, 0.5 * IN),
+                                               4 * IN, 2 * IN, 1 * IN).Shape(), fillet_in)
+    return _write(o["BRepAlgoAPI_Cut"](body, tool).Shape(), out_dir / "filleted_pocket.step")

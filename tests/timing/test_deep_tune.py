@@ -187,6 +187,30 @@ class TestTies(unittest.TestCase):
         self.assertEqual(anchored, [1, 3])        # aluminum; 6061 within it
         self.assertTrue(all(np.count_nonzero(row) == 1 for row in T))
 
+    def test_the_most_common_finish_and_tolerance_are_the_reference(self):
+        P = type("P", (), {})
+
+        def part(ra, tol):
+            p = P()
+            p.material, p.finish_uin, p.tolerance = AL, ra, tol
+            return p
+        parts = [part(63, 0.001)] * 5 + [part(32, 0.0005)] * 2 + [part(125, None)] * 2
+        keys = ["calibrate_finishing", "finish_ra_factor_63uin", "finish_ra_factor_32uin",
+                "tolerance_factor_001in", "tolerance_factor_0005in"]
+        T = tuning._ties(tuning._as_knobs(keys), parts) * tuning.TIE_SIGMA
+        anchored = sorted(keys[int(np.flatnonzero(row)[0])] for row in T)
+        self.assertEqual(anchored, ["finish_ra_factor_63uin", "tolerance_factor_001in"])
+        # When the reference tier is the most common, nothing is tied.
+        loose = [part(125, None)] * 5 + [part(63, 0.001)] * 2
+        self.assertEqual(tuning._ties(tuning._as_knobs(keys), loose).shape[0], 0)
+
+    def test_per_part_overhead_is_blanket(self):
+        base = shop.load_profile()
+        parts = shop_parts(base, 8, np.random.default_rng(30))
+        keys = [k.key for k in tuning.candidate_knobs(parts, base)]
+        self.assertNotIn("part_overhead_min", keys)
+        self.assertNotIn("calibrate_overall", keys)
+
     def test_no_material_knobs_no_ties(self):
         T = tuning._ties(tuning._as_knobs(["calibrate_roughing"]), [self.part(AL)])
         self.assertEqual(T.shape, (0, 1))
@@ -236,6 +260,12 @@ class TestRealisticFit(unittest.TestCase):
         keys = [k.key for k in tuning.KNOBS if k.default] + ["calibrate_overall"]
         fit = tuning.fit(self.parts(), TABLE, self.base, keys, cross_check=False)
         self.assertTrue(any(w.startswith("Whole estimate × moved") for w in fit.warnings))
+
+    def test_standard_fit_warns_of_per_part_overhead(self):
+        keys = [k.key for k in tuning.KNOBS if k.default] + ["part_overhead_min"]
+        fit = tuning.fit(self.parts(), TABLE, self.base, keys, cross_check=False)
+        self.assertGreater(fit.values()["part_overhead_min"], 0.25)     # it pads them
+        self.assertTrue(any(w.startswith("Per-part overhead") for w in fit.warnings))
 
     def test_deep_tune_never_fits_a_blanket_factor(self):
         self.assertNotIn("calibrate_overall",

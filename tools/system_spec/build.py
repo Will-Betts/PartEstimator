@@ -514,6 +514,11 @@ def build_html(L: Live) -> str:
                               "stepover x feed)",
          "Every other cylinder, cone, sphere and torus, with the 0.5\" ball. Hole walls are "
          "left to the hole term (6.5)."],
+        ["Finishing, fillets and rounds", "length of fillets and edge rounds up to 1/4\" "
+                                          "radius / finisher feed",
+         "Not profiled as walls: a fillet is left by the end mill's corner radius, a round "
+         "takes one pass of a corner-rounding tool (one more tool). Length = area / "
+         "(radius x π/2). Shop profile blend_by_edge_enabled = 0 scallops them instead."],
         ["Finishing, small ball", "concave radii under 1/4\" left to the ball, at a smaller "
                                   "ball's rate",
          "A ball no bigger than the radius: smaller stepover, chip load scaled to the "
@@ -820,7 +825,7 @@ def build_html(L: Live) -> str:
     add(bullets([
         "Every setting is a candidate (the standard ones, material machinability by family "
         "and by material, tolerance tiers, pocket roughing, rest roughing, per-hole and "
-        "per-tapped-hole seconds, per-part overhead, load/unload per lb, rapids, spring "
+        "per-tapped-hole seconds, load/unload per lb, rapids, spring "
         "pass, finish tiers, lathe and tabbing settings). One is fitted when at least 3 "
         "parts' estimates move 5% for a one-sigma change; one identical in effect to "
         "another is dropped.",
@@ -835,7 +840,11 @@ def build_html(L: Live) -> str:
         "measured against it, and within a family its most common material likewise. A "
         "slowdown common to every material then goes to roughing, finishing or holes rather "
         "than being spread over every material's machinability. The tie is a prior, so the "
-        "hat-matrix leave-one-out stays exact.",
+        "hat-matrix leave-one-out stays exact. The finish and tolerance tiers are tied the "
+        "same way: the most common tier stays as shipped, so a library of 63 µin parts "
+        "moves flat-tool finishing, not the 63 µin factor.",
+        "Per-part overhead is not a candidate either: minutes added to every part alike "
+        "pad the small ones and hide which kind of time is off.",
         "The width is chosen by leave-one-out cross-validation on the estimate linearised at "
         "the current answer, where it is exact and costs one small solve: e₋ᵢ = eᵢ / (1 − hᵢᵢ), "
         "h the weighted ridge hat matrix. The full nonlinear fit follows, the estimate is "

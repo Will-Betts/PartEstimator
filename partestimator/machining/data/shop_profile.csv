@@ -44,6 +44,7 @@ thin_wall_derate_enabled,1,bool,"1 = let thin walls actually slow the finishing 
 thin_wall_feed_derate,0.50,fraction,"Feed multiplier over thin area. Finishing becomes (1-frac) + frac/derate. Applied to FINISHING ONLY: while roughing there is still material on both sides, so the wall is not thin yet -- it only becomes thin as the last passes go on."
 small_cutter_derate_enabled,1,bool,"1 = charge curved surface whose radius is below 1/4 in with a ball no bigger than that radius, at its own, slower rate."
 small_cutter_min_dia_in,0.0625,in,"Floor on the inferred small-cutter diameter, so a near-zero modelled radius cannot produce an absurd rate."
+blend_by_edge_enabled,1,bool,"1 = fillets and edge rounds up to 1/4 in radius that no end mill profiles as a wall are cut in one pass along the edge: a fillet by the corner radius of the end mill, a round by a corner-rounding tool. 0 = ball-nose scallop passes over their area."
 long_reach_rate_fraction,0.50,fraction,"Finishing rate of a long-reach end mill (a face deeper than 3 cutter diameters below the top of the part, from the tool-access simulation) as a share of the standard finisher's. A long tool deflects, so it runs lighter and slower."
 load_unload_base_min,0.50,min,"Handling a small part in a vise."
 load_unload_per_lb_min,0.08,min,"Added per pound of stock."
