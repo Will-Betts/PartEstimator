@@ -896,6 +896,19 @@ def build_html(L: Live) -> str:
         "clearing chips, re-clamping; once per operation after the first, 0 as shipped) is "
         "set by hand and never fitted, like every value typed into the In use column of "
         "the Shop tuning window, which writes a manual row to shop_tuning.csv.",
+        "Thin milled parts take extra time per operation (thin_part_op_min, 0 as shipped, "
+        "fitted): scaled by thinness, 0 at a median wall of thin_part_wall_in (0.25 in) and "
+        "rising to 1 as the walls go to nothing. On a real library the misses followed wall "
+        "thickness more than anything else, and fixed time per operation explained them "
+        "better on parts left out than slower cutting did. calibrate_turning (Turned cutting "
+        "x) multiplies every cutting term of a turned part and only lathe parts move it, so "
+        "the lathe's speed does not pull the milled roughing factor with it.",
+        "STEP files written with every face as a B-spline are read as the planes, "
+        "cylinders, cones, spheres and tori they are (OCCT GeomConvert_SurfToAnaSurf, "
+        "0.001 mm), with neighbouring patches merged (ShapeUpgrade_UnifySameDomain); a "
+        "rebuilt shape that is less valid or changes volume by more than 0.1% is dropped "
+        "for the original. Records captured before this (analysis 7) whose surface is "
+        "mostly spline are flagged for Refresh geometry.",
     ]))
     add("<p>On a synthetic shop with known settings, lognormal scatter of 0.2 and two bad "
         "records, fitting 35 parts and holding back 300 (8 draws), the log std dev on "

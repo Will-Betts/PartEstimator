@@ -219,3 +219,27 @@ class Dispatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TurnedCalibration(unittest.TestCase):
+    def test_turned_cutting_factor_scales_cutting_not_deburr(self):
+        tg = shaft(1.5, 3.0)
+        feats = {"volume_in3": tg.envelope_volume_mm3 / 25.4 ** 3, "convex_edge_length_in": 20.0}
+        holes = [FakeHole.inches(0.25, 0.5)] * 2
+        base = turn(tg, feats, lathe_profile(deburr_enabled=1, deburr_rate_ipm=15.0),
+                    holes=holes)
+        cal = turn(tg, feats, lathe_profile(deburr_enabled=1, deburr_rate_ipm=15.0,
+                                            calibrate_turning=2.0), holes=holes)
+        for t in base.terms:
+            factor = 1.0 if t.name == "Deburring" else 2.0
+            self.assertAlmostEqual(term(cal, t.name).minutes, factor * t.minutes, msg=t.name)
+        self.assertAlmostEqual(cal.deburr_minutes, base.deburr_minutes)
+        self.assertAlmostEqual(cal.load_unload_minutes, base.load_unload_minutes)
+
+    def test_milled_parts_ignore_it(self):
+        from .support import prismatic_features
+
+        args = (prismatic_features(), {"holes": []}, make_table(), MAT, 125.0, "mill")
+        a = ct.estimate_cycle_time(*args, profile=make_profile())
+        b = ct.estimate_cycle_time(*args, profile=make_profile(calibrate_turning=2.0))
+        self.assertAlmostEqual(a.door_to_door_minutes, b.door_to_door_minutes)

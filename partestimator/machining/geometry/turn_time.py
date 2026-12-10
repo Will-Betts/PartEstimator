@@ -310,6 +310,13 @@ def estimate_turning(features: dict, results: dict, table, material: str,
                 detail=f"{frac:.0%} of {convex:,.1f} in convex edge; the rest is "
                        f"chamfered in the turning program"))
 
+    # The shop's turning against the published rates: every cutting term on
+    # the lathe (turned, live-tool, holes, grooves, part-off), deburring not.
+    cal_turn = p("calibrate_turning", 1.0) or 1.0
+    if cal_turn != 1.0:
+        for t in est.terms:
+            if t.name != "Deburring":
+                t.minutes *= cal_turn
     ct.apply_shop_factors(est, profile, material, tolerance_in)
 
     # --- non-cutting ----------------------------------------------------------

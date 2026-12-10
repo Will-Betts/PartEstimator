@@ -131,6 +131,16 @@ class TestOlderRecords(Temp):
         before_detail = {**snapshot(), "analysis": 3}
         self.assertTrue(tuning.is_outdated(before_detail))
         self.assertTrue(tuning.is_outdated({**snapshot(), "analysis": 1}))
+        # Version 7 only changes files read as splines: a version-6 record
+        # is outdated only if most of its surface was read that way.
+        v6 = {**snapshot(), "analysis": 6}
+        self.assertFalse(tuning.is_outdated(v6))
+        self.assertFalse(tuning.read_as_splines(v6))
+        splined = {**v6, "features": {**v6["features"], "surface_area_in2": 100.0,
+                                      "area_freeform_in2": 90.0}}
+        self.assertTrue(tuning.is_outdated(splined))
+        self.assertTrue(tuning.read_as_splines(splined))
+        self.assertFalse(tuning.read_as_splines({**splined, "analysis": 7}))
         self.assertFalse(tuning.is_outdated(None))
 
     def test_capture_records_the_analysis(self):

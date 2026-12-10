@@ -360,3 +360,28 @@ class ToolCount(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThinPart(unittest.TestCase):
+    """thin_part_op_min: setup care for thin milled parts, per operation."""
+
+    def test_none_as_shipped_or_for_thick_walls(self):
+        thin = prismatic_features(wall_thickness_median_in=0.125)
+        self.assertEqual(run(thin, make_profile()).thin_part_minutes, 0.0)
+        thick = prismatic_features(wall_thickness_median_in=0.5)
+        self.assertEqual(run(thick, make_profile(thin_part_op_min=10.0)).thin_part_minutes, 0.0)
+        self.assertEqual(run(prismatic_features(), make_profile(thin_part_op_min=10.0))
+                         .thin_part_minutes, 0.0)
+
+    def test_scales_with_thinness_and_operations(self):
+        prof = make_profile(thin_part_op_min=10.0, thin_part_wall_in=0.25)
+        feats = prismatic_features(wall_thickness_median_in=0.125)
+        one = run(feats, prof, operations=1)
+        two = run(feats, prof, operations=2)
+        self.assertAlmostEqual(one.thinness, 0.5)
+        self.assertAlmostEqual(one.thin_part_minutes, 5.0)
+        self.assertAlmostEqual(two.thin_part_minutes, 10.0)
+        plain = run(feats, make_profile(), operations=1)
+        self.assertAlmostEqual(one.door_to_door_minutes, plain.door_to_door_minutes + 5.0)
+        self.assertAlmostEqual(one.cut_minutes, plain.cut_minutes)
+        self.assertTrue(any(r[0] == "Thin part" for r in one.as_rows()))

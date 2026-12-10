@@ -568,3 +568,15 @@ def filleted_pocket(out_dir: Path, round_in: float = 0.03, fillet_in: float = 0.
     tool = fillet_all(o["BRepPrimAPI_MakeBox"](o["gp_Pnt"](1 * IN, 1 * IN, 0.5 * IN),
                                                4 * IN, 2 * IN, 1 * IN).Shape(), fillet_in)
     return _write(o["BRepAlgoAPI_Cut"](body, tool).Shape(), out_dir / "filleted_pocket.step")
+
+
+def splined(step_path: Path, out_dir: Path) -> Path:
+    """The part in `step_path` with every face written as a B-spline, the
+    flat ones included, as some CAD exports do."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+
+    from partestimator.cadio import exact
+
+    shape = exact.read_shape(step_path)
+    nurbs = BRepBuilderAPI_NurbsConvert(shape, True).Shape()
+    return _write(nurbs, out_dir / f"{Path(step_path).stem}_splined.step")

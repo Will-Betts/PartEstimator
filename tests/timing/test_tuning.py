@@ -77,6 +77,19 @@ class TestFit(unittest.TestCase):
         self.assertTrue(self.knob(fit, "calibrate_roughing").pinned)
         self.assertEqual(fit.hold, "loose")
 
+    def test_load_unload_is_never_fitted(self):
+        # Set by hand only: even asked for, neither fit moves it.
+        truth = tuning._profile_with(self.base, {"load_unload_base_min": 4.0})
+        parts = parts_for(self.table, truth)
+        fit = tuning.fit(parts, self.table, self.base,
+                         ["calibrate_roughing", "load_unload_base_min",
+                          "lathe_load_unload_min", "between_operations_min"],
+                         cross_check=False)
+        self.assertEqual([k.key for k in fit.knobs], ["calibrate_roughing"])
+        for key in ("load_unload_base_min", "lathe_load_unload_min", "between_operations_min"):
+            self.assertIn(key, tuning.HAND_ONLY_KEYS)
+            self.assertNotIn(key, [k.key for k in tuning.candidate_knobs(parts, self.base)])
+
     def test_a_firmer_hold_moves_less_the_same_way(self):
         parts = parts_for(self.table, self.truth)
         got = {}
@@ -107,8 +120,8 @@ class TestFit(unittest.TestCase):
     def test_a_setting_no_part_uses_stays_put(self):
         parts = parts_for(self.table, self.truth, n=10)
         fit = tuning.fit(parts, self.table, self.base,
-                         FIT_KEYS + ["lathe_load_unload_min"], cross_check=False)
-        lathe = self.knob(fit, "lathe_load_unload_min")
+                         FIT_KEYS + ["turret_index_s"], cross_check=False)
+        lathe = self.knob(fit, "turret_index_s")
         self.assertAlmostEqual(lathe.fitted, lathe.baseline, places=6)
         self.assertFalse(lathe.pinned)
         self.assertTrue(any("Loosely set" in w and "lathe" in w for w in fit.warnings))
@@ -187,6 +200,80 @@ class TestOverrides(TempDir):
         base = tuning.fit_baseline(self.dir)
         self.assertEqual(base.get("calibrate_roughing"), 1.0)
         self.assertEqual(base.get("spindle_hp"), 30.0)
+
+    def test_the_saved_fit_becomes_the_starting_values(self):
+        self.write("key,value,source,notes\n"
+                   "calibrate_roughing,1.5,fit,\n"
+                   "thin_part_op_min,17.5,fit,\n"
+                   "spindle_hp,30,manual,our VF-4\n")
+        before, _state = tuning.load_tuned_profile(self.dir)
+        self.assertEqual(tuning.make_start(self.dir), 2)
+        after, state = tuning.load_tuned_profile(self.dir)
+        # Estimates do not change: the values only moved file.
+        self.assertEqual(after.values, before.values)
+        self.assertEqual(state.fitted, {})
+        self.assertEqual(state.start, {"calibrate_roughing": 1.5, "thin_part_op_min": 17.5})
+        self.assertEqual(state.manual, {"spindle_hp": 30.0})
+        self.assertIn("starting values", state.describe())
+        # The fits now hold settings near the starting values, but are free to
+        # move them: they are not hand-set.
+        base = tuning.fit_baseline(self.dir)
+        self.assertEqual(base.get("calibrate_roughing"), 1.5)
+        self.assertEqual(base.get("thin_part_op_min"), 17.5)
+        self.assertEqual(tuning.hand_set_keys(self.dir), {"spindle_hp"})
+        self.assertEqual(tuning.make_start(self.dir), 0)       # no fit left to move
+        # Back to shipped keeps them unless they are forgotten too.
+        tuning.clear_fit(self.dir)
+        self.assertEqual(tuning.fit_baseline(self.dir).get("calibrate_roughing"), 1.5)
+        tuning.clear_start(self.dir)
+        self.assertEqual(tuning.fit_baseline(self.dir).get("calibrate_roughing"), 1.0)
+
+    def test_starting_values_load_from_a_file(self):
+        self.write("key,value,source,notes\n"
+                   "calibrate_holes,1.3,fit,\n"
+                   "load_unload_base_min,3,manual,timed\n"
+                   "spindle_hp,30,manual,our VF-4\n")
+        src = self.dir / "elsewhere"
+        src.mkdir()
+        (src / "ideal.csv").write_text("key,value,source,notes\n"
+                                       "calibrate_roughing,1.5,,from the library\n"
+                                       "load_unload_base_min,1.5,,\n", encoding="utf-8")
+        done = tuning.load_start(src / "ideal.csv", self.dir)
+        self.assertEqual(done, {"loaded": 2, "dropped": ["load_unload_base_min"]})
+        prof, state = tuning.load_tuned_profile(self.dir)
+        self.assertEqual(state.start, {"calibrate_roughing": 1.5, "load_unload_base_min": 1.5})
+        self.assertEqual(state.fitted, {})                       # fitted from the old start
+        self.assertEqual(state.manual, {"spindle_hp": 30.0})     # the rest kept
+        self.assertEqual(prof.get("load_unload_base_min"), 1.5)
+        # Kept hand-set rows win, if asked to keep them.
+        self.write("key,value,source,notes\nload_unload_base_min,3,manual,\n")
+        tuning.load_start(src / "ideal.csv", self.dir, drop_hand_set=False)
+        self.assertEqual(tuning.load_tuned_profile(self.dir)[0].get("load_unload_base_min"), 3.0)
+
+    def test_a_bad_starting_values_file_is_refused(self):
+        bad = self.dir / "bad.csv"
+        for text in ("key,value\nno_such_setting,1\n", "key,value\nrough_open_duty,2.0\n",
+                     "key,value\n", "key,value\ncalibrate_roughing,lots\n"):
+            bad.write_text(text, encoding="utf-8")
+            with self.assertRaises(ValueError, msg=text):
+                tuning.load_start(bad, self.dir)
+        self.assertFalse((self.dir / tuning.START_FILE).exists())
+
+    def test_a_fit_from_the_starting_values_holds_near_them(self):
+        table = make_table()
+        truth = tuning._profile_with(shop.load_profile(), {"calibrate_roughing": 1.8})
+        parts = parts_for(table, truth, n=10)
+        first = tuning.fit(parts, table, tuning.fit_baseline(self.dir), ["calibrate_roughing"],
+                           cross_check=False, hold="firm")
+        tuning.save_fit(first, self.dir)
+        tuning.make_start(self.dir)
+        again = tuning.fit(parts, table, tuning.fit_baseline(self.dir), ["calibrate_roughing"],
+                           cross_check=False, hold="firm")
+        moved_first = abs(math.log(first.values()["calibrate_roughing"]))
+        k = again.knobs[0]
+        self.assertAlmostEqual(k.baseline, first.values()["calibrate_roughing"], places=4)
+        self.assertLess(abs(math.log(k.fitted / k.baseline)), moved_first)
+        self.assertLess(again.after.log_sd, first.after.log_sd + 1e-9)
 
     def test_a_bad_value_falls_back_to_shipped_and_says_so(self):
         self.write("key,value,source,notes\nrough_open_duty,2.0,manual,\n")
