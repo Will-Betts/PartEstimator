@@ -589,6 +589,52 @@ class TestShippedFindings(unittest.TestCase):
         texts = [f.text for f in fit.deep.findings]
         self.assertTrue(any(t.startswith("At the shipped settings, your measured times "
                                          "span less") for t in texts))
+        self.assertIsNotNone(fit.deep.split)
+
+    def test_split_figures_offered_as_hand_settings(self):
+        T = tuning.SplitTerm
+        terms = [
+            T("Milled cutting and rapids", "x", 1.0, 0.73, 0.4, 1.1, 31),
+            T("Per operation, mill", "min", 0.5, 0.2, 0.0, 12.0, 31),
+            T("Per tool, mill", "s", 12.0, 51.4, 0.0, 94.0, 31),
+            T("Per face region, mill", "s", 0.0, 0.0, 0.0, 0.6, 31),
+            T("Per operation, lathe", "min", 1.0, 0.0, 0.0, 4.4, 8),
+        ]
+        held = [
+            T("Milled cutting and rapids", "x", 1.0, 0.75, 0.4, 1.1, 31),
+            T("Per operation, mill", "min", 0.5, 3.66, 2.0, 5.0, 31),
+            T("Per face region, mill", "s", 0.0, 0.0, 0.0, 0.6, 31),
+            T("Per operation, lathe", "min", 1.0, 2.34, 1.2, 4.4, 8),
+        ]
+        got = {s.key: s for s in tuning.split_settings(tuning.Split(terms, 39, 0.48, 0.38,
+                                                                    held))}
+        # From the refit with the tool change held; cutting multipliers and
+        # the tool change itself are left out.
+        self.assertEqual(set(got), {"load_unload_base_min", "lathe_load_unload_min"})
+        self.assertEqual(got["load_unload_base_min"].value, 3.7)
+        self.assertEqual(got["load_unload_base_min"].current, 0.5)
+        self.assertEqual(got["load_unload_base_min"].label, "Load / unload, mill (min)")
+        self.assertEqual(got["lathe_load_unload_min"].value, 2.3)
+        # Without the refit, the split's own figures; a 0 is left out.
+        plain = tuning.split_settings(tuning.Split(terms, 39, 0.48, 0.38))
+        self.assertEqual([(s.key, s.value) for s in plain], [("load_unload_base_min", 0.2)])
+        self.assertEqual(tuning.split_settings(None), [])
+        text = tuning._split_finding(tuning.Split(terms, 39, 0.48, 0.38, held)).text
+        self.assertIn("Per operation, mill 3.7 min", text)
+        self.assertIn("Use split as hand settings", text)
+
+    def test_split_settings_recover_a_shops_handling(self):
+        # Slow tool changes AND long loading: the split alone may put the
+        # sum in either. With the tool change set (by stopwatch) the
+        # per-operation figure comes back.
+        truth = tuning._profile_with(self.base, {"tool_change_s": 40.0,
+                                                 "load_unload_base_min": 2.5})
+        timed = tuning._profile_with(self.base, {"tool_change_s": 40.0})
+        for seed in (5, 6, 7):
+            parts = shop_parts(truth, 40, np.random.default_rng(seed), noise=0.15)
+            got = {s.key: s.value for s in tuning.split_settings(
+                tuning.time_split(parts, TABLE, timed, resamples=0))}
+            self.assertAlmostEqual(got["load_unload_base_min"], 2.5, delta=0.8)
 
 
 class TestSaveAndCli(unittest.TestCase):
