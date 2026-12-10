@@ -73,6 +73,8 @@ TERM_COLUMNS = {
     "Finishing, planar": "est_finish_planar_min",
     "Finishing, curved": "est_finish_curved_min",
     "Finishing, curved walls": "est_finish_walls_min",
+    "Finishing, walls": "est_finish_walls_min",
+    "Finishing, facing": "est_finish_facing_min",
     "Finishing, small end mill": "est_finish_small_mill_min",
     "Finishing, small ball": "est_finish_small_ball_min",
     "Finishing, long reach": "est_finish_long_reach_min",

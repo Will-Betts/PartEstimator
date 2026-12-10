@@ -788,6 +788,27 @@ as cut at the finisher's own radius, not as small-tool work; a radius the model
 does draw, tighter than the tool, needs the smaller tool. Area reachable only from a side of the stock
 raises a warning (it needs a side setup).
 
+**Walls, floors and facing.** Flat-tool finishing is priced three ways,
+from the tool-access simulation:
+- **Walls** (flat ones, and curves along the spindle) are profiled with the
+  side of the 1/2" end mill: one pass along each wall's length per inch of its
+  height, at the finisher's feed (Finishing, walls). Priced by area at a
+  floor's stepover, a 2" wall was charged six passes where it takes two, and a
+  0.1" one a third of the one it takes; larger parts, with taller walls, came
+  out too long.
+- **The top and bottom**, where machined (not left as stock), with a 2" face
+  mill (`face_mill_dia_in`, `face_mill_inserts`), which adds one tool
+  (Finishing, facing).
+- **Other floors** by area at the end mill's stepover, as before.
+
+Set `wall_by_pass_enabled` to 0 to price it all by area again, or
+`face_mill_dia_in` to 0 to finish the top and bottom with the end mill. Parts
+in the tuning library need **Refresh geometry** to measure walls and facing.
+
+**Holes**: every tool that visits a hole (the drill, the spot drill, the
+chamfer tool) makes its own move to it, down to the clearance plane and back
+out, and is charged for it; it used to be once per hole.
+
 **Fillets and edge rounds** up to 1/4" radius that no end mill profiles as a
 wall are edges, not surfaces. A fillet between a floor and a wall is left by
 the corner radius of the end mill in the same passes, and an edge round takes
@@ -800,9 +821,25 @@ need **Refresh geometry** to measure them. **Detailed cycle time**, under the
 breakdown, runs the simulation again on a finer grid (about 0.15 mm); turning
 the part in its stock runs it again too. Mesh files are split by surface type
 only.
+**Hold near shipped** (beside Fit; `tune --hold`) sets how firmly every
+setting is held to its shipped value. A move of 1.5x (Normal, the default),
+3x (Loose) or 1.2x (Firm) costs as much as one part being 25% off. Each
+setting pays for its own move whichever way it goes, squared, so two
+settings pulled to opposite ends both pay, and a change is spread over
+several small moves rather than one setting run to its limit. Loose was the
+only level before: on 40 parts a slight preference in the data was enough to
+run paired settings to opposite ends of their ranges. Firmer holds give up a
+little fit for settings that stay near shipped; with noise-free parts, a
+tool change truly 2x the shipped one comes out about 1.4x at Normal.
+Settings fitted in their own units from 0 (the detail seconds) keep their
+own width at every level: a ratio says nothing about them.
+
 Press **Fit** to see:
 
 - the error before (shipped values) and after (tuned);
+- **away from shipped**: how far the fitted multipliers moved, direction
+  ignored (0.5x and 2x both count as 2x): typically (root mean square) and
+  at most, with which setting;
 - the error **on parts the fit did not see**. Each part is estimated by a fit
   that left it out, which is the honest figure for a new part;
 - each setting's fitted value and how tightly your parts pin it;
@@ -852,7 +889,9 @@ seen:
    - per-hole positioning and per tapped hole;
    - load/unload by weight, rapids, spring pass, the finish tiers and more.
 2. It chooses how firmly to hold them to their shipped values (the width of
-   the prior) by leave-one-out cross-validation on a linearised estimate.
+   the prior) by leave-one-out cross-validation on a linearised estimate,
+   from 1/8 of the Hold near shipped width up to that width, never looser
+   (it once chose 4x looser, next to no hold, and lost to the standard Fit).
    The cross-validation is exact on that model and cheap, so every width can
    be tried.
 

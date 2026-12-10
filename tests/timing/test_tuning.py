@@ -66,13 +66,43 @@ class TestFit(unittest.TestCase):
         return next(k for k in fit.knobs if k.key == key)
 
     def test_recovers_a_shops_settings(self):
+        # Held loosely, noise-free parts give the shop's settings back.
         parts = parts_for(self.table, self.truth)
-        fit = tuning.fit(parts, self.table, self.base, FIT_KEYS, cross_check=False)
+        fit = tuning.fit(parts, self.table, self.base, FIT_KEYS, cross_check=False,
+                         hold="loose")
         self.assertAlmostEqual(self.knob(fit, "calibrate_roughing").fitted, 1.8, delta=0.15)
         self.assertAlmostEqual(self.knob(fit, "tool_change_s").fitted, 25.0, delta=4.0)
         self.assertGreater(fit.before.median_error_pct, 10.0)
         self.assertLess(fit.after.median_error_pct, 3.0)
         self.assertTrue(self.knob(fit, "calibrate_roughing").pinned)
+        self.assertEqual(fit.hold, "loose")
+
+    def test_a_firmer_hold_moves_less_the_same_way(self):
+        parts = parts_for(self.table, self.truth)
+        got = {}
+        for hold in ("loose", "normal", "firm"):
+            fit = tuning.fit(parts, self.table, self.base, FIT_KEYS, cross_check=False,
+                             hold=hold)
+            got[hold] = (self.knob(fit, "tool_change_s").fitted, fit.moves()[0])
+        tc = {h: v[0] for h, v in got.items()}
+        self.assertTrue(12.0 < tc["firm"] < tc["normal"] < tc["loose"], tc)
+        typical = {h: v[1] for h, v in got.items()}
+        self.assertTrue(typical["firm"] < typical["normal"] < typical["loose"], typical)
+        with self.assertRaises(ValueError):
+            tuning.hold_scale("rigid")
+
+    def test_moves(self):
+        fit = tuning.Fit(knobs=[
+            tuning.KnobResult("a", "A", 1.0, 2.0, 1.1, True, 0.5),
+            tuning.KnobResult("b", "B", 1.0, 0.5, 1.1, True, 0.5),   # as far, the other way
+            tuning.KnobResult("c", "C", 1.0, 1.0, 1.1, True, 0.5),
+            tuning.KnobResult("d", "D", 0.0, 3.0, 1.0, True, 0.5, additive=True)],
+            parts=[], before=None, after=None, cross_checked=None, warnings=[])
+        typical, largest, label = fit.moves()
+        self.assertAlmostEqual(largest, 2.0)
+        self.assertEqual(label, "A")
+        self.assertAlmostEqual(typical, math.exp(math.log(2.0) * math.sqrt(2 / 3)))
+        self.assertIn("held normal", fit.moves_text())
 
     def test_a_setting_no_part_uses_stays_put(self):
         parts = parts_for(self.table, self.truth, n=10)
@@ -205,7 +235,8 @@ class TestOverrides(TempDir):
         table, base = make_table(), tuning.fit_baseline(self.dir)
         truth = tuning._profile_with(base, {"calibrate_finishing": 2.0})
         parts = parts_for(table, truth, n=10, freeform=True)
-        fit = tuning.fit(parts, table, base, ["calibrate_finishing"], cross_check=False)
+        fit = tuning.fit(parts, table, base, ["calibrate_finishing"], cross_check=False,
+                         hold="loose")
         self.assertGreater(fit.values()["calibrate_finishing"], 1.7)
 
     def test_clearing_the_only_rows_removes_the_file(self):

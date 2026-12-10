@@ -119,6 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "ones that improve estimates of parts the fit has not seen, and "
                         "report the records and patterns behind the remaining misses "
                         "(takes minutes; --fit then sets where the search starts)")
+    t.add_argument("--hold", choices=("loose", "normal", "firm"), default="normal",
+                   help="how firmly settings are held near their shipped values: a move "
+                        "of 3x (loose), 1.5x (normal) or 1.2x (firm) costs as much as one "
+                        "part 25%% off (default normal)")
     t.add_argument("--fit", metavar="KEYS",
                    help="comma-separated shop-profile settings to fit "
                         "(default: the ones ticked by default in the window)")

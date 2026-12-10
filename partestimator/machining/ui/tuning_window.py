@@ -299,8 +299,23 @@ class TuningWindow(QDialog):
         self.btn_clear.setToolTip("Stop using the fitted values. Hand-set rows in\n"
                                   f"{tuning.TUNING_FILE} are kept.")
         self.btn_clear.clicked.connect(self.clear_fit)
+        # How firmly every setting is held near its shipped value.
+        self.cmb_hold = QComboBox()
+        for key, text in (("loose", "Loose"), ("normal", "Normal"), ("firm", "Firm")):
+            self.cmb_hold.addItem(text, key)
+        self.cmb_hold.setCurrentIndex(self.cmb_hold.findData(tuning.DEFAULT_HOLD))
+        self.cmb_hold.setToolTip(
+            "How firmly Fit and Deep tune hold each setting near its shipped value.\n"
+            "A move of 3x (Loose), 1.5x (Normal) or 1.2x (Firm) costs as much as\n"
+            "one part being 25% off. Every setting pays for its own move, whichever\n"
+            "way, so two settings pulled opposite ways both pay. Firmer: settings\n"
+            "stay nearer shipped and only move for a clear, shared improvement.")
+        lbl_hold = QLabel("Hold near shipped:")
+        lbl_hold.setToolTip(self.cmb_hold.toolTip())
         row.addWidget(self.btn_fit)
         row.addWidget(self.btn_deep)
+        row.addWidget(lbl_hold)
+        row.addWidget(self.cmb_hold)
         row.addWidget(self.btn_save)
         row.addStretch(1)
         row.addWidget(self.btn_clear)
@@ -923,6 +938,7 @@ class TuningWindow(QDialog):
         lib, table = self.library, self.table
         base = tuning.fit_baseline(lib.folder)
         held = tuning.hand_set_keys(lib.folder)
+        hold = self.cmb_hold.currentData()
 
         def work(w: _Worker):
             ready, skipped = tuning.prepare_library(lib, table, base)
@@ -930,7 +946,7 @@ class TuningWindow(QDialog):
                 raise ValueError("no part is ready to fit: each needs a material, a "
                                  "measured time and a valid stock (Parts tab)")
             return tuning.fit(ready, table, base, keys, progress=w.progress.emit,
-                              cancelled=lambda: w.cancel, held=held), skipped
+                              cancelled=lambda: w.cancel, held=held, hold=hold), skipped
 
         self._start(work, self._on_fitted, "Fitting…")
 
@@ -941,6 +957,7 @@ class TuningWindow(QDialog):
         base = tuning.fit_baseline(lib.folder)
         standard = [k.key for k in tuning.KNOBS if k.default]
         held = tuning.hand_set_keys(lib.folder)
+        hold = self.cmb_hold.currentData()
 
         def work(w: _Worker):
             ready, skipped = tuning.prepare_library(lib, table, base)
@@ -949,7 +966,7 @@ class TuningWindow(QDialog):
                                  "measured time and a valid stock (Parts tab)")
             return tuning.deep_fit(ready, table, base, seed_keys=standard, held=held,
                                    progress=w.progress.emit,
-                                   cancelled=lambda: w.cancel), skipped
+                                   cancelled=lambda: w.cancel, hold=hold), skipped
 
         self._start(work, self._on_fitted, "Deep tune…")
 
@@ -968,6 +985,8 @@ class TuningWindow(QDialog):
         if deep and deep.standard and deep.standard.n:
             lines.append(f"The standard settings, on parts they did not see: "
                          f"{deep.standard.text()}.")
+        if result.moves_text():
+            lines.append(f"Away from shipped: {result.moves_text()}.")
         if skipped:
             lines.append(f"<span style='color:{GREY}'>{len(skipped)} part(s) not used: "
                          f"not ready (see the Parts tab).</span>")

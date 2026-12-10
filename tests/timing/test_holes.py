@@ -48,7 +48,9 @@ class DrillTime(unittest.TestCase):
                             chamfer_s=3.0, chamfer_fraction=0.5)
         holes = [FakeHole.inches(0.25, 0.5)] * 4
         drill, *_ = hole_time(holes, prof)
-        per_hole_s = 2.0 + 1.0 + 0.6 + 2.5 + 3.0 * 0.5
+        # The move to each hole once per tool that visits it: the drill, the
+        # spot drill, and the chamfer tool on half of them.
+        per_hole_s = (2.0 + 1.0 + 0.6) * (1 + 1 + 0.5) + 2.5 + 3.0 * 0.5
         self.assertAlmostEqual(drill, 4 * (drill_minutes(0.25, 0.5) + per_hole_s / 60.0))
 
     def test_spot_drill_only_when_enabled(self):

@@ -523,7 +523,8 @@ def finish_ra_factor(finish_uin: float, profile=None) -> float:
 
 def _finish_rate_analytic(table, material: str, removal_type: str,
                            profile=None, finish_uin: float = 125.0,
-                           tool_dia_in: float | None = None) -> tuple[float, str]:
+                           tool_dia_in: float | None = None, flutes: int | None = None,
+                           stepover_fraction: float | None = None) -> tuple[float, str]:
     """in^2/min for flat-tool finishing of analytic faces.
 
     `tool_dia_in` defaults to the standard finisher. Passing a smaller
@@ -539,8 +540,8 @@ def _finish_rate_analytic(table, material: str, removal_type: str,
     sfm *= FINISH_SFM_FRACTION
     ipt *= FINISH_IPT_FRACTION
     rpm, clamped = clamp_rpm(rpm_from_sfm(sfm, dia), profile)
-    feed_ipm = clamp_feed(rpm * FINISH_TOOL_FLUTES * ipt, profile)
-    stepover = dia * FINISH_ANALYTIC_STEPOVER_FRACTION
+    feed_ipm = clamp_feed(rpm * (flutes or FINISH_TOOL_FLUTES) * ipt, profile)
+    stepover = dia * (stepover_fraction or FINISH_ANALYTIC_STEPOVER_FRACTION)
     duty = profile.get("finish_duty", 1.0) if profile else 1.0
     ra_factor = finish_ra_factor(finish_uin, profile)
     rate = stepover * feed_ipm * duty / (ra_factor if ra_factor > 0 else 1.0)
@@ -839,12 +840,50 @@ def estimate_cycle_time(features: dict, results: dict, table,
     planar_cut = min(stock_planar, planar_std)
     planar_std -= planar_cut
     planar_long_cut = stock_planar - planar_cut
+    # Walls by their side passes (see access._wall_passes), floors by area,
+    # and the top and bottom with a face mill: a wide cutter at a wide
+    # stepover, several times the end mill's rate.
+    by_pass = (acc is not None and acc.wall_pass_len is not None
+               and p("wall_by_pass_enabled", 1.0) >= 0.5)
+    planar_walls = facing = 0.0
+    face_dia = p("face_mill_dia_in", 0.0)
+    if by_pass and acc.planar_std > 0:
+        whole = planar_std + planar_cut
+        scale = whole / acc.planar_std
+        facing = acc.facing * scale if face_dia > 0 else 0.0
+        planar_walls = min(acc.planar_wall_std * scale, whole - facing)
+        floors = max(whole - facing - planar_walls, 0.0)
+        # Faces left as stock are the part's outside: its top and bottom
+        # first, then its sides, and only then anything inside.
+        cut = planar_cut
+        for_facing = min(cut, facing)
+        facing -= for_facing
+        cut -= for_facing
+        for_walls = min(cut, planar_walls)
+        planar_walls -= for_walls
+        planar_std = max(floors - (cut - for_walls), 0.0)
+    if facing > 0:
+        rate_fm, detail_fm = _finish_rate_analytic(
+            table, material, removal_type, profile, finish_uin, tool_dia_in=face_dia,
+            flutes=int(p("face_mill_inserts", FACE_MILL_INSERTS) or FACE_MILL_INSERTS),
+            stepover_fraction=FACE_MILL_STEPOVER_FRACTION)
+        rate_fm /= (cal_finish if cal_finish else 1.0) * thin_multiplier
+        if rate_fm > 0:
+            est.terms.append(TimeTerm(
+                name=FACING_TERM, minutes=facing / rate_fm,
+                quantity=facing, quantity_units="in²",
+                rate=rate_fm, rate_units="in²/min",
+                detail=f"{facing:,.2f} in² of top and bottom faces at {rate_fm:,.1f} in²/min "
+                       f"({detail_fm})"))
+        else:
+            planar_std += facing
     if rate_a > 0 and planar_std > 0:
         est.terms.append(TimeTerm(
             name="Finishing, planar", minutes=planar_std / rate_a,
             quantity=planar_std, quantity_units="in²",
             rate=rate_a, rate_units="in²/min",
-            detail=f"{planar_std:,.2f} in² of flat faces at {rate_a:,.1f} in²/min "
+            detail=f"{planar_std:,.2f} in² of flat "
+                   f"{'floors' if by_pass else 'faces'} at {rate_a:,.1f} in²/min "
                    f"({detail_a})"))
 
     curved = areas.curved               # less hole walls
@@ -859,7 +898,21 @@ def estimate_cycle_time(features: dict, results: dict, table,
         walls_std -= od_cut
         curved -= od_cut
         od_rest -= od_cut
-        if rate_a > 0 and walls_std > 0:
+        if by_pass and rate_a > 0 and walls_std + planar_walls > 0:
+            # One pass along each wall per step-down, at the finisher's feed.
+            measured = acc.planar_wall_std + acc.wall_std
+            share = min((planar_walls + walls_std) / measured, 1.0) if measured > 0 else 0.0
+            length = acc.wall_pass_len * share
+            feed = rate_a / (FINISH_TOOL_DIA_IN * FINISH_ANALYTIC_STEPOVER_FRACTION)
+            est.terms.append(TimeTerm(
+                name=WALL_TERM, minutes=length / feed,
+                quantity=length, quantity_units="in",
+                rate=feed, rate_units="in/min",
+                detail=f"{planar_walls + walls_std:,.2f} in² of walls (flat and curved) "
+                       f"profiled with the side of the {FINISH_TOOL_DIA_IN:.3f}\" end mill: "
+                       f"{length:,.1f} in of passes, each wall's length once per "
+                       f"{WALL_STEP_IN:g} in of height, at {feed:,.0f} in/min"))
+        elif rate_a > 0 and walls_std > 0:
             est.terms.append(TimeTerm(
                 name="Finishing, curved walls", minutes=walls_std / rate_a,
                 quantity=walls_std, quantity_units="in²",
@@ -1244,6 +1297,12 @@ class AccessAreas:
     blend_concave_len: float = 0.0
     blend_convex_len: float = 0.0
     blend_corner: float = 0.0       # small spheres where blends meet, in²
+    # Walls the standard finisher profiles: the flat ones' area (part of
+    # planar_std), and their side passes' length, in. None for a part
+    # captured before they were measured.
+    planar_wall_std: float = 0.0
+    wall_pass_len: float | None = None
+    facing: float = 0.0             # floors at the part's top and bottom, in²
 
 
 def access_areas(features: dict) -> AccessAreas | None:
@@ -1268,6 +1327,10 @@ def access_areas(features: dict) -> AccessAreas | None:
         out.blend_concave_len = f("access_blend_concave_length_in")
         out.blend_convex_len = f("access_blend_convex_length_in")
         out.blend_corner = f("access_blend_corner_in2")
+    if "access_wall_pass_length_in" in features:
+        out.planar_wall_std = f("access_planar_wall_std_in2")
+        out.wall_pass_len = f("access_wall_pass_length_in")
+        out.facing = f("access_facing_in2")
     for dia in acc.TOOLS_IN[1:]:
         tag = acc.small_key(dia)
         wall = f(f"access_wall_small_{tag}_in2")
@@ -1287,8 +1350,16 @@ def access_areas(features: dict) -> AccessAreas | None:
     return out
 
 
-_FLAT_TERMS = {"Finishing, planar", "Finishing, curved walls", "Finishing, long reach",
-               BLEND_TERM}
+#: Walls priced by their side passes (access._wall_passes).
+WALL_TERM = "Finishing, walls"
+WALL_STEP_IN = 1.0     # access.WALL_STEP_MM
+#: The top and bottom faced with a face mill (face_mill_dia_in).
+FACING_TERM = "Finishing, facing"
+FACE_MILL_INSERTS = 5
+FACE_MILL_STEPOVER_FRACTION = 0.75
+
+_FLAT_TERMS = {"Finishing, planar", "Finishing, curved walls", WALL_TERM,
+               "Finishing, long reach", BLEND_TERM}
 _BALL_TERMS = {"Finishing, curved", "Finishing, freeform"}
 
 
@@ -1305,6 +1376,7 @@ def _tool_count(features: dict, results: dict | None = None, tapped: bool = Fals
         tools += 1 if finish_terms & _FLAT_TERMS else 0
         tools += 1 if finish_terms & _BALL_TERMS else 0
         tools += 1 if "Finishing, small ball" in finish_terms else 0
+        tools += 1 if FACING_TERM in finish_terms else 0     # the face mill
         tools += int(small_end_mills)
     else:
         areas = finishing_areas(features, results)
@@ -1352,10 +1424,17 @@ def _hole_time(table, material: str, removal_type: str,
     def p(key, default=0.0):
         return profile.get(key, default) if profile else default
 
-    per_hole_overhead_s = (p("hole_position_s") + p("hole_approach_s")
-                           + p("hole_retract_s"))
-    spot_s = p("spot_drill_s") if (profile and profile.flag("spot_drill_enabled")) else 0.0
-    chamfer_s = p("chamfer_s") * p("chamfer_fraction", 1.0)
+    # Every tool that visits a hole makes its own move to it, down to the
+    # clearance plane and back out: the drill, the spot drill and the
+    # chamfer tool each. (Once per hole undercharged a spotted, chamfered
+    # hole by two of the three moves.)
+    move_s = p("hole_position_s") + p("hole_approach_s") + p("hole_retract_s")
+    spot = bool(profile and profile.flag("spot_drill_enabled"))
+    chamfer_frac = p("chamfer_fraction", 1.0)
+    visits = 1.0 + (1.0 if spot else 0.0) + (chamfer_frac if p("chamfer_s") > 0 else 0.0)
+    per_hole_overhead_s = move_s * visits
+    spot_s = p("spot_drill_s") if spot else 0.0
+    chamfer_s = p("chamfer_s") * chamfer_frac
 
     holes = results.get("holes") or []
     tapped = shop.identify_tapped_holes(holes) if holes else []
@@ -1406,7 +1485,8 @@ def _hole_time(table, material: str, removal_type: str,
     drill_total = cut_min + overhead_min
     note = (f"{counted} hole(s) at {sfm:,.0f} sfm — "
             f"{cut_min:,.2f} min cutting + {overhead_min:,.2f} min cycle overhead "
-            f"({per_hole_overhead_s + spot_s + chamfer_s:.1f} s each)")
+            f"({per_hole_overhead_s + spot_s + chamfer_s:.1f} s each, "
+            f"{visits:g} tool visits)")
     if pecked:
         note += f"; {pecked} pecked (+{PECK_TIME_PENALTY:.0%})"
 

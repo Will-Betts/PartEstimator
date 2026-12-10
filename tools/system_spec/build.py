@@ -514,6 +514,13 @@ def build_html(L: Live) -> str:
                               "stepover x feed)",
          "Every other cylinder, cone, sphere and torus, with the 0.5\" ball. Hole walls are "
          "left to the hole term (6.5)."],
+        ["Finishing, walls", "Σ wall length x step-downs / finisher feed",
+         "Flat walls and curves along the spindle the standard end mill reaches, profiled "
+         "with its side: each wall face's length (area / height) once per inch of height. "
+         "wall_by_pass_enabled = 0 prices them by area instead."],
+        ["Finishing, facing", "top and bottom area / (0.75 x face mill dia x feed)",
+         "The machined top and bottom (not left as stock) with a face mill "
+         "(face_mill_dia_in, face_mill_inserts at the finishing chip load): one more tool."],
         ["Finishing, fillets and rounds", "length of fillets and edge rounds up to 1/4\" "
                                           "radius / finisher feed",
          "Not profiled as walls: a fillet is left by the end mill's corner radius, a round "
@@ -596,10 +603,11 @@ def build_html(L: Live) -> str:
     add("<h3>6.5 Holes and tapping</h3>")
     add(eq("rpm  = 3.82 x drill_sfm / D (clamped)       feed = rpm x (ipr per inch of D) x D\n"
            "time = depth / feed  (x 1.35 when depth > 4 D: pecking)\n"
-           "     + position + approach + retract + spot drill + chamfer   per hole\n"
-           f"       ({P.get('hole_position_s'):.1f} + {P.get('hole_approach_s'):.1f} + "
-           f"{P.get('hole_retract_s'):.1f} + {P.get('spot_drill_s'):.1f} + "
-           f"{P.get('chamfer_s'):.1f} s with the shipped settings)\n"
+           "     + (position + approach + retract) x each tool that visits it\n"
+           "     + spot drill and chamfer cycles                        per hole\n"
+           f"       (({P.get('hole_position_s'):.1f} + {P.get('hole_approach_s'):.1f} + "
+           f"{P.get('hole_retract_s'):.1f}) x 3 + {P.get('spot_drill_s'):.1f} + "
+           f"{P.get('chamfer_s'):.1f} s with the shipped settings: drill, spot, chamfer)\n"
            "tap  = (depth x 0.75) / (tap_rpm x pitch) in, the same out, + overhead"))
     add("<p>Without the cycle overhead a 1/4\" hole half an inch deep would cost half a "
         "second; the real cycle is several seconds, and on a part with sixty holes that "
@@ -795,12 +803,20 @@ def build_html(L: Live) -> str:
         "ball-nose multiplier. A setting no part relies on stays at its shipped value, and "
         "the report says so.</p>")
     add(eq("minimise  Σ parts    ρ( ln(estimate / measured) / 0.25 )²\n"
-           "        + Σ settings ( ln(value / shipped) / ln 3 )²"))
+           "        + Σ settings ( ln(value / shipped) / σ )²     σ = ln 1.5 (Normal), "
+           "ln 3 (Loose), ln 1.2 (Firm)"))
     add(bullets([
         "Errors are ratios, so a 2-minute part counts as much as a 2-hour one.",
         "ρ is a Huber-like loss (linear past 1.5σ): one bad record cannot drag the fit.",
         "The second sum keeps each setting near its published value unless the parts give a "
         "reason to move it; a setting the parts say nothing about stays put. Each setting "
+        "pays for its own move, squared, whichever way: two settings pulled to opposite "
+        "ends both pay, and a change spreads over several small moves rather than one "
+        "setting at its limit. Hold near shipped sets σ: a 1.5x move (Normal, the default), "
+        "3x (Loose, the only level before) or 1.2x (Firm) costs what one part 25% off does "
+        "(settings fitted in their own units from 0 keep their own width). "
+        "The report gives the set's distance from shipped, direction ignored: the root mean "
+        "square of |ln(value / shipped)| over the fitted multipliers, and the largest. Each setting "
         "stays within 10x of shipped, and inside a realistic range of its own value (tool "
         "change 3-30 s, mill load/unload 0.2-3 min, per-part overhead 0-5 min, the whole-"
         "estimate factor 0.67-1.5, cutting multipliers 0.33-3). Without the ranges, parts "
@@ -830,7 +846,9 @@ def build_html(L: Live) -> str:
         "parts' estimates move 5% for a one-sigma change; one identical in effect to "
         "another is dropped.",
         "All of those are fitted together, and what is chosen is the width of their prior: "
-        "how far the parts may pull them from shipped (1/8 to 4x the usual).",
+        "how far the parts may pull them from shipped (1/8 of the Hold near shipped width "
+        "up to that width, never looser: given up to 4x, it chose 4x on a shop's 40 parts "
+        "and lost to the standard fit).",
         "The whole-estimate multiplier is not a candidate. A blanket factor takes up a miss "
         "before the setting for the time that is really off can: on a synthetic shop whose "
         "roughing ran 1.8x, it took 1.18x and left roughing at 1.2x, and unseen parts were "
