@@ -634,7 +634,7 @@ class TestToolAccess(WindowCase):
         self.assertIn("standard simulation", w.lbl_access.text())
         self.assertTrue(w.btn_detailed.isEnabled())
         before = w._current_estimate()
-        self.assertIn("Finishing, curved walls", {t.name for t in before.terms})
+        self.assertIn("Finishing, walls", {t.name for t in before.terms})
         with mock.patch.object(mw, "AnalysisRunner", _AccessRunner):
             w.btn_detailed.click()
         self.assertIn("detailed simulation", w.lbl_access.text())

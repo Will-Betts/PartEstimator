@@ -72,6 +72,14 @@ BLEND_RADIUS_MM = 6.35
 #: The cross-section a blend is taken to sweep (a quarter round), for its
 #: length along the edge: area / (radius x this).
 BLEND_SWEEP_RAD = math.pi / 2.0
+#: A wall is finished with the side of the end mill, one pass along its
+#: length per step-down. A finisher takes a wall this deep in one pass
+#: (about 2 diameters of the 0.500 in finisher, inside its flute length).
+WALL_STEP_MM = 25.4
+#: A wall face shorter than this is still one pass, not a sliver of one.
+MIN_WALL_HEIGHT_MM = 1.0
+#: A floor this close to the part's top or bottom is faced.
+FACING_TOL_MM = 0.05
 #: More distinct heights than this are thinned (curved tops).
 MAX_LEVELS = 48
 
@@ -140,6 +148,14 @@ class AccessResult:
     blend_concave_len: float = 0.0
     blend_convex_len: float = 0.0
     blend_corner: float = 0.0        # small spheres where blends meet: mm²
+    # Walls the standard finisher profiles (planar and spindle-parallel
+    # curved): the flat ones' area, and the length of side passes they
+    # take, each wall's length (area / height) x its step-downs.
+    planar_wall_std: float = 0.0     # mm², part of planar_std
+    # Floors at the very top or bottom of the part (facing a face mill
+    # takes), mm², part of planar_std.
+    facing: float = 0.0
+    wall_pass_len: float = 0.0       # mm
 
     def features(self) -> dict:
         """The derived-feature columns (in², scalars)."""
@@ -159,6 +175,9 @@ class AccessResult:
             "access_blend_concave_length_in": self.blend_concave_len / MM_PER_IN,
             "access_blend_convex_length_in": self.blend_convex_len / MM_PER_IN,
             "access_blend_corner_in2": self.blend_corner / MM2_PER_IN2,
+            "access_planar_wall_std_in2": self.planar_wall_std / MM2_PER_IN2,
+            "access_wall_pass_length_in": self.wall_pass_len / MM_PER_IN,
+            "access_facing_in2": self.facing / MM2_PER_IN2,
         }
         for dia in TOOLS_IN[1:]:
             tag = small_key(dia)
@@ -448,6 +467,43 @@ def _outcomes(direction: _Direction, surface, samples, normals, test,
     return out
 
 
+def _wall_passes(out: AccessResult, P, T, tri_face, axes, extents, q_tri, qn, qplane,
+                 qaxis, weight, final, n_faces) -> None:
+    """The side passes the standard finisher makes on the walls it finishes
+    from the top or bottom: per wall face, its length (finished area over
+    its height along the spindle) times its step-downs (WALL_STEP_MM).
+    Priced by area at a floor's stepover instead, a 2 in wall cost six
+    passes where it takes two, and a 0.1 in one a third of the one it
+    takes."""
+    d = np.asarray(axes, float)[int(np.argmin(np.asarray(extents, float)))]
+    cos_p = math.cos(math.radians(PARALLEL_DEG))
+    sin_p = math.sin(math.radians(PARALLEL_DEG))
+    is_wall = ((qplane & (np.abs(qn @ d) < sin_p))
+               | (~qplane & (np.abs(qaxis @ d) > cos_p)))
+    done = is_wall & (final == 0)
+    out.planar_wall_std = float(weight[done & qplane].sum())
+    # Facing: the flats at the part's top and bottom, open to a face mill.
+    z_all = P @ d
+    zq = P[T[q_tri]].mean(axis=1) @ d
+    flat = qplane & (np.abs(np.abs(qn @ d) - 1.0) < 1.0 - cos_p) & (final == 0)
+    top = flat & (zq >= z_all.max() - FACING_TOL_MM)
+    bottom = flat & (zq <= z_all.min() + FACING_TOL_MM)
+    out.facing = float(weight[top | bottom].sum())
+    if not done.any():
+        return
+    face = tri_face[q_tri[done]]
+    area_f = np.bincount(face, weights=weight[done], minlength=n_faces)
+    z = P[T] @ d                                     # (triangles, 3)
+    lo = np.full(n_faces, np.inf)
+    hi = np.full(n_faces, -np.inf)
+    np.minimum.at(lo, tri_face, z.min(axis=1))
+    np.maximum.at(hi, tri_face, z.max(axis=1))
+    walls = np.nonzero(area_f > 0)[0]
+    h = np.maximum(hi[walls] - lo[walls], MIN_WALL_HEIGHT_MM)
+    steps = np.maximum(np.ceil(h / WALL_STEP_MM - 1e-9), 1.0)
+    out.wall_pass_len = float((area_f[walls] / h * steps).sum())
+
+
 def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(),
             detailed: bool = False, cancelled=None) -> AccessResult:
     """Access for a part: `points`/`triangles` its mesh (mm), `tri_face` the
@@ -535,6 +591,8 @@ def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(
         else:
             out.wall_std, out.wall_small, out.wall_long = std, small, long_
     out.side_only = float(weight[side_only].sum())
+    _wall_passes(out, P, T, tri_face, axes, extents, q_tri=tri, qn=qn, qplane=qplane,
+                 qaxis=qaxis, weight=weight, final=final, n_faces=len(faces.kind))
 
     # Small concave radii the ball nose is left with: fillets that are not
     # spindle-parallel walls (or that no end mill reaches), and tori.

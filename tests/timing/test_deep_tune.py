@@ -247,6 +247,23 @@ class TestTies(unittest.TestCase):
         self.assertGreater(got["machinability_stainless"], 1.6)
         self.assertLess(got.get("calibrate_roughing", 1.0), 1.25)
 
+    def test_the_standard_fit_is_tied_too(self):
+        # Material factors ticked beside the cutting multipliers: every
+        # material x and finishing / alike estimate the same. Untied, with
+        # time the model misses, both families ran to 1.7 and roughing to
+        # 0.73 on a shop whose roughing is 1.5x.
+        base = shop.load_profile()
+        truth = tuning._profile_with(base, {"calibrate_roughing": 1.5,
+                                            "load_unload_base_min": 4.5})
+        parts = shop_parts(truth, 40, np.random.default_rng(7), noise=0.15,
+                           materials=(AL, AL, AL2, SS, SS))
+        keys = ["calibrate_roughing", "calibrate_finishing", "calibrate_holes",
+                "machinability_aluminum", "machinability_stainless"]
+        got = tuning.fit(parts, TABLE, base, keys, cross_check=False).values()
+        self.assertAlmostEqual(got["machinability_aluminum"], 1.0, delta=0.05)
+        self.assertLess(abs(got["machinability_stainless"] - 1.0), 0.15)
+        self.assertGreater(got["calibrate_roughing"], 1.25)
+
 
 class TestRealisticFit(unittest.TestCase):
     """Parts that run far longer than the model says must not drag the

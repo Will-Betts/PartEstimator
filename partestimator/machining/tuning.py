@@ -105,11 +105,12 @@ CAPTURE_FORMAT = 1
 # still estimates -- the estimate falls back where a feature is missing --
 # but not as a part captured today would, so the library offers to capture
 # it again from its STEP file (refresh_entries).
-ANALYSIS_VERSION = 5          # 3: detail edges and regions; 4: the envelope; 5: blends
+ANALYSIS_VERSION = 6          # 3: detail edges and regions; 4: the envelope; 5: blends;
+                              # 6: wall passes
 # What a record written before ANALYSIS_VERSION was recorded must carry to
 # count as current.
 CURRENT_FEATURES = ("area_planar_in2", "access_checked", "detail_region_count",
-                    "envelope_t_in", "access_blend_concave_in2")
+                    "envelope_t_in", "access_blend_concave_in2", "access_wall_pass_length_in")
 
 # The analysis the Machining window runs on every file. Kept here, the one
 # place both it and the library read, so a captured part is always what the
@@ -1254,6 +1255,35 @@ SIGMA_PRIOR = math.log(3.0)  # a setting moving 3x from shipped is one "sigma"
 HUBER = 1.5                  # residuals past this many sigma count linearly
 BOUND = 10.0                 # no setting moves more than 10x either way
 
+#: How firmly the fits hold each setting near its shipped value: the move
+#: (as a ratio) that costs as much as one part being SIGMA_PART off, i.e.
+#: one step of the prior. Each setting's cost is its own and always adds
+#: (squared distance in ln units), so two settings pulled opposite ways
+#: both pay; the squared shape spreads a change over several small moves
+#: rather than one setting run to its limit. The priors listed on the
+#: settings are at "loose"; the others scale every one of them (additive
+#: settings alike). "loose" was the only one before: a 3x move cost what
+#: one part 25% off does, and on 40 parts a slight preference in the data
+#: ran paired settings to opposite ends of their ranges.
+HOLD_LEVELS = {"loose": math.log(3.0), "normal": math.log(1.5), "firm": math.log(1.2)}
+DEFAULT_HOLD = "normal"
+
+
+def hold_scale(hold: str | None = None) -> float:
+    """The factor on every multiplier's prior for a hold level."""
+    key = (hold or DEFAULT_HOLD).strip().lower()
+    if key not in HOLD_LEVELS:
+        raise ValueError(f"hold must be one of {', '.join(HOLD_LEVELS)}, not {hold!r}")
+    return HOLD_LEVELS[key] / SIGMA_PRIOR
+
+
+def _hold_vector(knobs, scale: float) -> np.ndarray:
+    """`scale` for each knob fitted as a ratio. A hold level is a ratio
+    (1.5x...), which says nothing about a setting in its own units that
+    starts at 0 (seconds per inch of detail): those keep the width listed
+    on them at every level."""
+    return np.array([1.0 if kn.additive else scale for kn in _as_knobs(knobs)])
+
 GROUPS = ("Calibration", "Material", "Tolerance", "Roughing", "Finishing", "Holes",
           "Handling and overheads", "Lathe")
 
@@ -1639,9 +1669,32 @@ class Fit:
     warnings: list[str]
     when: str = ""
     deep: DeepInfo | None = None
+    hold: str = DEFAULT_HOLD
 
     def values(self) -> dict:
         return {k.key: k.fitted for k in self.knobs}
+
+    def moves(self) -> tuple[float, float, str] | None:
+        """How far the fitted set strays from shipped, direction ignored:
+        (typical, largest, label of the largest), each as a ratio >= 1 (0.5x
+        and 2x are both 2). Typical is the root mean square over every
+        fitted multiplier, moved or not. Settings in seconds or minutes
+        added are left out: they have no ratio. None when there is none."""
+        logs = [(abs(math.log(k.fitted / k.baseline)), k.label) for k in self.knobs
+                if not k.additive and k.baseline > 0 and k.fitted > 0]
+        if not logs:
+            return None
+        rms = math.sqrt(sum(x * x for x, _l in logs) / len(logs))
+        big, label = max(logs, key=lambda x: x[0])
+        return math.exp(rms), math.exp(big), label
+
+    def moves_text(self) -> str:
+        m = self.moves()
+        if m is None:
+            return ""
+        typical, largest, label = m
+        return (f"settings moved {typical:.2f}x typically, {largest:.2f}x at most "
+                f"({label}), held {self.hold}")
 
 
 def _profile_with(base, values: dict):
@@ -1776,7 +1829,7 @@ def _knob_results(knobs, base, u, J, r, scale: float = 1.0, ties=None) -> list[K
 
 
 def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
-        progress=None, cancelled=None, held=()) -> Fit:
+        progress=None, cancelled=None, held=(), hold: str = DEFAULT_HOLD) -> Fit:
     """Fit `keys` (shop-profile settings) to the measured times of `parts`.
     `base` is the profile to start from (see fit_baseline); `held` are keys
     set by hand (see hand_set_keys), which stay as they are."""
@@ -1786,9 +1839,15 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     knobs = [kn for kn in _as_knobs(keys) if kn.usable(base) and kn.key not in held]
     if progress:
         progress("Fitting…")
-    u, J, r = _solve(parts, table, base, knobs, cancelled=cancelled)
+    # The same ties as the deep tune: with the material factors ticked
+    # beside roughing, finishing and holes x, every material x3 and
+    # finishing /3 estimate the same, and both ran to their limits. The most
+    # common family (and material, finish and tolerance tier) stays at 1.
+    T = _ties(knobs, parts)
+    scale = _hold_vector(knobs, hold_scale(hold))
+    u, J, r = _solve(parts, table, base, knobs, cancelled=cancelled, ties=T, scale=scale)
     n, k = len(parts), len(knobs)
-    results_k = _knob_results(knobs, base, u, J, r)
+    results_k = _knob_results(knobs, base, u, J, r, scale=scale, ties=T)
 
     before = _estimates(parts, table, base, knobs, np.zeros(k))
     after = _estimates(parts, table, base, knobs, u)
@@ -1806,7 +1865,8 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
                 progress(f"Cross-checking… {f + 1} / {folds}")
             test = order[f::folds]
             train = [parts[i] for i in order if i not in set(test)]
-            u_f, _J, _r = _solve(train, table, base, knobs, max_iter=25, cancelled=cancelled)
+            u_f, _J, _r = _solve(train, table, base, knobs, max_iter=25, cancelled=cancelled,
+                                 ties=_ties(knobs, train), scale=scale)
             est = _estimates([parts[i] for i in test], table, base, knobs, u_f)
             for i, e in zip(test, est):
                 results[i].held_out = float(e)
@@ -1829,7 +1889,7 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
                             f"belongs to.")
     return Fit(knobs=results_k, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
-               when=datetime.now().isoformat(timespec="seconds"))
+               when=datetime.now().isoformat(timespec="seconds"), hold=hold or DEFAULT_HOLD)
 
 
 def _warnings(parts, knobs, before, after, cv) -> list[str]:
@@ -1957,7 +2017,11 @@ def set_by_hand(key: str, value: float | None, folder: Path | None = None) -> Pa
 
 MIN_PARTS_PER_KNOB = 3
 MIN_EFFECT = 0.05            # a one-sigma move changes the part's estimate by 5%
-WIDTHS = (0.125, 0.25, 0.5, 1.0, 2.0, 4.0)   # prior widths tried, x the knob's own
+#: Prior widths tried, x each knob's own at the hold level. None wider than
+#: the standard fit's: 2x and 4x were tried too, and on a shop's 40 parts
+#: the deep tune chose 4x, next to no hold at all, and lost to the standard
+#: settings on parts it had not seen.
+WIDTHS = (0.125, 0.25, 0.5, 1.0)
 DEEP_ROUNDS = 4
 MIN_DEEP_PARTS = 8
 
@@ -2136,13 +2200,14 @@ def _choose_width(J, z, w, sig, allowed, free, cancelled=None, T=None):
 
 
 def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUNDS,
-                 cancelled=None, log=None):
+                 cancelled=None, log=None, hold=1.0):
     """The search (steps 1-3 above) on `parts`. Returns (indices of the
     knobs fitted, the prior width of every knob, u over all knobs, informed
     mask, the width chosen)."""
     K = len(knobs)
     y = np.log([p.measured for p in parts])
-    sig = np.array([kn.prior for kn in knobs])
+    hold = np.broadcast_to(np.asarray(hold, dtype=float), (K,))
+    sig = np.array([kn.prior for kn in knobs]) * hold
     free = np.array([kn.key == INTERCEPT_KEY for kn in knobs])
     bounds = [kn.bounds(base) for kn in knobs]
     T = _ties(knobs, parts)
@@ -2164,7 +2229,7 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
                                     cancelled, T)
         idx = list(allowed)
         per_knob = np.zeros(K)
-        per_knob[idx] = np.where(free[idx], INTERCEPT_WIDTH, width)
+        per_knob[idx] = np.where(free[idx], INTERCEPT_WIDTH, width) * hold[idx]
         sub = [knobs[i] for i in idx]
         u_sub, _J, _r = _solve(parts, table, base, sub, max_iter=30, cancelled=cancelled,
                                scale=per_knob[idx], u0=u[idx], ties=T[:, idx])
@@ -2181,7 +2246,7 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
 
 
 def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = True,
-             progress=None, cancelled=None, held=()) -> Fit:
+             progress=None, cancelled=None, held=(), hold: str = DEFAULT_HOLD) -> Fit:
     """The deep tune (see above). Slow by design: minutes for 30-odd parts.
     `seed_keys` are the standard settings it is compared against (default:
     the ones ticked by default)."""
@@ -2202,8 +2267,9 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
 
     log: list[str] = []
     say(f"Searching {K} settings…")
+    scale = _hold_vector(knobs, hold_scale(hold))
     idx, per_knob, u, informed, width = _deep_select(parts, table, base, knobs,
-                                                     cancelled=cancelled, log=log)
+                                                     cancelled=cancelled, log=log, hold=scale)
     chosen = [knobs[i] for i in idx]
     y = np.log([p.measured for p in parts])
     r = _residuals(parts, table, base, knobs, u, y)
@@ -2223,14 +2289,15 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     standard = None
     if std:
         std_held = np.full(n, np.nan)
-        u_std, _J, _r = _solve(parts, table, base, std, cancelled=cancelled)
+        std_scale = _hold_vector(std, hold_scale(hold))
+        u_std, _J, _r = _solve(parts, table, base, std, cancelled=cancelled, scale=std_scale)
         for i in range(n):
             if stop():
                 raise Cancelled("Stopped.")
             say(f"Standard settings on unseen parts… {i + 1} / {n}")
             train = parts[:i] + parts[i + 1:]
             u_i, _J, _r = _solve(train, table, base, std, max_iter=20, cancelled=cancelled,
-                                 u0=u_std)
+                                 scale=std_scale, u0=u_std)
             std_held[i] = _estimates([parts[i]], table, base, std, u_i)[0]
         standard = Stats.of(list(std_held / measured))
 
@@ -2242,7 +2309,7 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
             say(f"Repeating the search with each part unseen… {i + 1} / {n}")
             train = parts[:i] + parts[i + 1:]
             _idx, _w, u_i, _ok, _g = _deep_select(train, table, base, knobs, u_init=u,
-                                                  rounds=2, cancelled=cancelled)
+                                                  rounds=2, cancelled=cancelled, hold=scale)
             results[i].held_out = float(_estimates([parts[i]], table, base, knobs, u_i)[0])
         cv = Stats.of([p.ratio_held_out for p in results])
 
@@ -2278,7 +2345,8 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
                     seconds=time.perf_counter() - t0)
     return Fit(knobs=knob_results, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
-               when=datetime.now().isoformat(timespec="seconds"), deep=info)
+               when=datetime.now().isoformat(timespec="seconds"), deep=info,
+               hold=hold or DEFAULT_HOLD)
 
 
 # ---------------------------------------------------------------------------
@@ -2933,6 +3001,8 @@ def format_report(result: Fit) -> str:
         lines.append(f"  Unseen ({what}): {result.cross_checked.text()}")
     if deep and deep.standard and deep.standard.n:
         lines.append(f"  Standard settings, unseen: {deep.standard.text()}")
+    if result.moves_text():
+        lines.append(f"  Away from shipped: {result.moves_text()}")
     lines += ["", f"  {'setting':<34s} {'shipped':>10s} {'tuned':>10s}  {'± (1 sigma)':>12s}"]
     for k in result.knobs:
         note = "" if k.pinned or deep else "   (loosely set)"
@@ -3051,9 +3121,11 @@ def run_cli(args) -> int:
         print(f"Held as set by hand in {TUNING_FILE}: {', '.join(sorted(held))}",
               file=sys.stderr)
     if getattr(args, "deep", False):
-        result = deep_fit(ready, table, base, seed_keys=keys, progress=say, held=held)
+        result = deep_fit(ready, table, base, seed_keys=keys, progress=say, held=held,
+                          hold=getattr(args, "hold", None) or DEFAULT_HOLD)
     else:
-        result = fit(ready, table, base, keys, progress=say, held=held)
+        result = fit(ready, table, base, keys, progress=say, held=held,
+                     hold=getattr(args, "hold", None) or DEFAULT_HOLD)
     print()
     print(format_report(result))
     if args.save:

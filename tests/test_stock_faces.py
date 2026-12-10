@@ -78,8 +78,11 @@ class TestStockFaces(unittest.TestCase):
         d = self.res["plate"]["derived"]
         self.assertAlmostEqual(own.stock_surface_in2, d["envelope_face_t_in2"])
         self.assertIn("thickness", own.stock_surface_note)
+        # Neither faced nor finished as floors: the top and bottom are stock.
+        self.assertEqual(minutes(own, "Finishing, facing"), 0.0)
+        self.assertGreater(minutes(recommended, "Finishing, facing"), 0.3)
         self.assertLess(minutes(own, "Finishing, planar"),
-                        minutes(recommended, "Finishing, planar") - 1.0)
+                        minutes(recommended, "Finishing, planar") + 1e-9)
         self.assertIn("Left as stock", [r[0] for r in own.as_rows()])
         # The part's own box: every outside face is the stock's.
         bare = self.estimate("plate", st.minimum_rectilinear(

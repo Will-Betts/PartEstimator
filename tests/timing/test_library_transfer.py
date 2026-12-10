@@ -125,7 +125,8 @@ class TestOlderRecords(Temp):
         self.assertTrue(tuning.is_outdated(snapshot(current=False)))
         legacy_but_complete = snapshot(current=False, area_planar_in2=4.0, access_checked=1,
                                        detail_region_count=8, envelope_t_in=0.5,
-                                       access_blend_concave_in2=0.0)
+                                       access_blend_concave_in2=0.0,
+                                       access_wall_pass_length_in=0.0)
         self.assertFalse(tuning.is_outdated(legacy_but_complete))
         before_detail = {**snapshot(), "analysis": 3}
         self.assertTrue(tuning.is_outdated(before_detail))

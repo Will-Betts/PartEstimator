@@ -290,6 +290,23 @@ class TestDeepTuneWindow(unittest.TestCase):
         self.w.parts.item(1, tw.C_TOL).setText("")
         self.assertIsNone(self.w.library.entries[1].tolerance_in)
 
+    def test_hold_near_shipped_is_passed_to_the_fit(self):
+        self.assertEqual(self.w.cmb_hold.currentData(), "normal")
+        self.w.cmb_hold.setCurrentIndex(self.w.cmb_hold.findData("firm"))
+        calls = []
+        real = self.tuning.fit
+
+        def spy(*a, **kw):
+            calls.append(kw.get("hold"))
+            return real(*a, **kw)
+
+        with mock.patch.object(self.tuning, "fit", spy):
+            self.w.run_fit()
+            self.spin(lambda: self.w._thread is not None)
+        self.assertEqual(calls, ["firm"])
+        self.assertEqual(self.w._fit.hold, "firm")
+        self.assertIn("Away from shipped", self.w.lbl_summary.text())
+
     def test_settings_are_grouped_and_ticks_kept(self):
         rows = self.w._knob_rows
         self.assertIn("Material", rows)

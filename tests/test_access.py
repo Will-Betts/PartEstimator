@@ -95,6 +95,51 @@ class EstimateTerms(unittest.TestCase):
         self.assertIsNone(ct.access_areas(prismatic_features()))
 
 
+class WallsAndFacing(unittest.TestCase):
+    """Walls by the side passes they take; the top and bottom with a face mill."""
+
+    def run_est(self, profile=None, **access):
+        feats = prismatic_features(area_planar_in2=30.0, access_checked=1.0,
+                                   access_planar_std_in2=30.0, **access)
+        prof = make_profile(**{"face_mill_dia_in": 2.0, **(profile or {})})
+        return ct.estimate_cycle_time(feats, {"holes": []}, make_table(), MAT, 125.0, "mill",
+                                      profile=prof)
+
+    term = staticmethod(EstimateTerms.term)
+
+    def test_walls_by_side_passes(self):
+        est = self.run_est(access_planar_wall_std_in2=10.0, access_wall_pass_length_in=20.0)
+        flat, _ = ct._finish_rate_analytic(make_table(), MAT, "mill", None, 125.0)
+        feed = flat / (ct.FINISH_TOOL_DIA_IN * ct.FINISH_ANALYTIC_STEPOVER_FRACTION)
+        walls = self.term(est, ct.WALL_TERM)
+        self.assertAlmostEqual(walls.quantity, 20.0)
+        self.assertAlmostEqual(walls.minutes, 20.0 / feed)
+        self.assertAlmostEqual(self.term(est, "Finishing, planar").quantity, 20.0)
+        # A 0.5 in wall by area at a 0.325 in stepover cost 1.5 passes; it takes one.
+        self.assertLess(walls.minutes, 10.0 / flat)
+
+    def test_facing_with_a_face_mill(self):
+        plain = self.run_est(access_wall_pass_length_in=0.0)
+        est = self.run_est(access_wall_pass_length_in=0.0, access_facing_in2=12.0)
+        face = self.term(est, ct.FACING_TERM)
+        self.assertAlmostEqual(face.quantity, 12.0)
+        self.assertAlmostEqual(self.term(est, "Finishing, planar").quantity, 18.0)
+        flat = self.term(plain, "Finishing, planar")
+        self.assertGreater(face.rate, 1.3 * flat.rate)
+        self.assertEqual(est.tool_count, plain.tool_count + 1)
+        off = self.run_est({"face_mill_dia_in": 0.0}, access_wall_pass_length_in=0.0,
+                           access_facing_in2=12.0)
+        self.assertIsNone(self.term(off, ct.FACING_TERM))
+
+    def test_older_records_and_the_switch_go_by_area(self):
+        for est in (self.run_est(access_facing_in2=12.0),          # no wall passes measured
+                    self.run_est({"wall_by_pass_enabled": 0}, access_planar_wall_std_in2=10.0,
+                                 access_wall_pass_length_in=20.0, access_facing_in2=12.0)):
+            names = {t.name for t in est.terms}
+            self.assertFalse(names & {ct.WALL_TERM, ct.FACING_TERM})
+            self.assertAlmostEqual(self.term(est, "Finishing, planar").quantity, 30.0)
+
+
 class Blends(unittest.TestCase):
     """Fillets and edge rounds up to 1/4" radius: one pass along the edge,
     not ball-nose scallops over their area."""
@@ -206,6 +251,15 @@ class Parts(unittest.TestCase):
         self.assertLess(sum(a.planar_small.values()) / IN2, 0.05)
         self.assertLess(a.planar_blocked / IN2, 0.05)
         self.assertLess(a.seconds, 10.0)
+
+    def test_wall_passes_and_facing_on_the_plate(self):
+        d = self.plate["derived"]
+        # The 0.5 in plate's outside walls, 2 x (6 + 4) in, one pass each, and
+        # the 0.25 in deep pocket's round its opening (about 10 in).
+        self.assertAlmostEqual(d["access_wall_pass_length_in"], 30.0, delta=1.5)
+        self.assertAlmostEqual(d["access_planar_wall_std_in2"], 20 * 0.5 + 10 * 0.25, delta=0.5)
+        # Top (less the pocket opening) and bottom, less the holes.
+        self.assertAlmostEqual(d["access_facing_in2"], d["envelope_face_t_in2"], delta=0.3)
 
     def test_fillets_and_rounds_are_measured_along_their_edges(self):
         a = self.filleted["access"]
