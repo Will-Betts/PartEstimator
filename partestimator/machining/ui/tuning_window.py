@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -299,6 +300,15 @@ class TuningWindow(QDialog):
         self.btn_clear.setToolTip("Stop using the fitted values. Hand-set rows in\n"
                                   f"{tuning.TUNING_FILE} are kept.")
         self.btn_clear.clicked.connect(self.clear_fit)
+        self.btn_split = QPushButton("Use split as hand settings…")
+        self.btn_split.setToolTip(
+            "After a deep tune: set load/unload (mill and lathe) by hand to the\n"
+            "time per operation the time split found in your measured times\n"
+            "(Findings, 'Where your door-to-door time goes'), with the tool\n"
+            "change held as it is. You pick which. Hand-set values are held by\n"
+            "every fit, so the cutting settings no longer stretch to cover\n"
+            "handling time. Time the tool change chip to chip and set it first.")
+        self.btn_split.clicked.connect(self.use_split)
         # How firmly every setting is held near its shipped value.
         self.cmb_hold = QComboBox()
         for key, text in (("loose", "Loose"), ("normal", "Normal"), ("firm", "Firm")):
@@ -317,6 +327,7 @@ class TuningWindow(QDialog):
         row.addWidget(lbl_hold)
         row.addWidget(self.cmb_hold)
         row.addWidget(self.btn_save)
+        row.addWidget(self.btn_split)
         row.addStretch(1)
         row.addWidget(self.btn_clear)
         ll.addLayout(row)
@@ -659,6 +670,39 @@ class TuningWindow(QDialog):
         self.btn_deep.setEnabled(not busy)
         self.btn_save.setEnabled(not busy and self._fit is not None)
         self.btn_clear.setEnabled(not busy and bool(self.state.fitted))
+        self.btn_split.setEnabled(not busy and bool(self._split_settings()))
+
+    def _split_settings(self) -> list:
+        fit = getattr(self, "_fit", None)
+        if fit is None or fit.deep is None:
+            return []
+        return tuning.split_settings(fit.deep.split)
+
+    def use_split(self) -> None:
+        """Offer the time split's handling figures as hand-set values."""
+        offered = self._split_settings()
+        if not offered:
+            return
+        dlg = SplitSettingsDialog(offered, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.apply_split(dlg.chosen())
+
+    def apply_split(self, chosen) -> None:
+        """Set each chosen split figure by hand."""
+        if not chosen:
+            return
+        try:
+            for s in chosen:
+                tuning.set_by_hand(s.key, s.value, self.library.folder)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Shop tuning", f"Not all were set:\n{exc}")
+        self.profile, self.state = tuning.load_tuned_profile(self.library.folder)
+        self.lbl_busy.setText(
+            "Set by hand: " + ", ".join(f"{s.label} {s.value:g}" for s in chosen)
+            + ". Estimates use them now, and fits hold them: run Fit or Deep tune again.")
+        self.tuningChanged.emit()
+        self.refresh()
 
     def _selected_rows(self) -> list[int]:
         return sorted({i.row() for i in self.parts.selectedIndexes()})
@@ -1065,6 +1109,56 @@ def _findings_html(result) -> str:
                f"prior {widths} their usual width (chosen on unseen parts). Too few parts "
                f"touch: {escape(', '.join(deep.uninformed)) or 'none'}.</p>")
     return "".join(out)
+
+
+class SplitSettingsDialog(QDialog):
+    """Pick which of the time split's handling figures to set by hand."""
+
+    def __init__(self, offered, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Use split as hand settings")
+        self._offered = list(offered)
+        lay = QVBoxLayout(self)
+        intro = QLabel(
+            "Time per operation, fitted straight to your measured times with the tool "
+            "change held at what the estimates use now. The tool change is not "
+            "offered: it comes with each operation too, so your parts cannot tell it "
+            "from load/unload. If it is not yet timed, time it chip to chip, set it in "
+            "the In use column, and run the deep tune again first.<br><br>"
+            "Ticked ones are set by hand: estimates use them at once and every fit "
+            "holds them. A wide 90% range means your parts cannot pin that figure "
+            "down; a stopwatch at the machine is better there. A value can be changed "
+            "later in the In use column, or cleared to take it away.")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.table = QTableWidget(len(self._offered), 5)
+        self.table.setHorizontalHeaderLabels(["Setting", "In use now", "Your parts",
+                                              "90% range", "Parts"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        for r, s in enumerate(self._offered):
+            name = _item(s.label, tip=f"From the split's '{s.term}'.")
+            name.setFlags(name.flags() | Qt.ItemIsUserCheckable)
+            name.setCheckState(Qt.Checked)
+            self.table.setItem(r, 0, name)
+            self.table.setItem(r, 1, _item(f"{s.current:g} {s.unit}", align_right=True))
+            self.table.setItem(r, 2, _item(f"{s.value:g} {s.unit}", align_right=True))
+            self.table.setItem(r, 3, _item(f"{s.low:.2g} to {s.high:.2g} {s.unit}",
+                                           align_right=True))
+            self.table.setItem(r, 4, _item(str(s.parts), align_right=True))
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        lay.addWidget(self.table)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Set by hand")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+        self.resize(640, 260)
+
+    def chosen(self) -> list:
+        return [s for r, s in enumerate(self._offered)
+                if self.table.item(r, 0).checkState() == Qt.Checked]
 
 
 class SaveToLibraryDialog(QDialog):

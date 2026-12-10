@@ -939,6 +939,11 @@ seen:
      load and unload is probing, cleaning, measuring or waiting; a per-tool
      time far above your tool change is approach, entry and retract. A wide
      range means the parts cannot tell that kind of time from the others;
+     time per tool and time per operation are rarely told apart (both
+     come with each operation), so the split is refit with the tool
+     change held as it is. **Use split as hand settings...** sets that
+     per-operation time as load/unload, mill and lathe, by hand (you tick
+     which); every fit then holds it. Time the tool change first;
    - **records to check**: parts far outside the rest even against similar
      parts, with where their estimate's minutes go and what to look at;
    - **patterns**: errors that follow material, tolerance, operations,

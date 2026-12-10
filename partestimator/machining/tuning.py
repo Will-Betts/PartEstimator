@@ -1657,6 +1657,7 @@ class DeepInfo:
     log: list[str]
     findings: list[Finding]
     seconds: float = 0.0
+    split: "Split | None" = None      # time_split at the starting settings
 
 
 @dataclass
@@ -2318,7 +2319,9 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     findings = diagnose(parts, results, table, tuned, chosen,
                         [knobs[j] for j in range(K) if informed[j]],
                         [knobs[j] for j in range(K) if not informed[j]])
-    findings = shipped_findings(parts, table, base) + findings
+    say("Splitting the measured times by kind…")
+    split = time_split(parts, table, base)
+    findings = shipped_findings(parts, table, base, split=split) + findings
     if cv is not None and standard is not None and standard.n:
         if cv.log_sd >= standard.log_sd * 0.98:
             findings.insert(0, Finding("note", (
@@ -2342,7 +2345,7 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
                     candidates=[knobs[j].label for j in range(K) if informed[j]],
                     uninformed=[knobs[j].label for j in range(K) if not informed[j]],
                     standard=standard, log=log, findings=findings,
-                    seconds=time.perf_counter() - t0)
+                    seconds=time.perf_counter() - t0, split=split)
     return Fit(knobs=knob_results, parts=results, before=stats_before, after=stats_after,
                cross_checked=cv, warnings=warnings,
                when=datetime.now().isoformat(timespec="seconds"), deep=info,
@@ -2688,6 +2691,10 @@ class Split:
     n: int
     sd_shipped: float  # relative std dev of the shipped estimates (ratio to measured)
     sd_split: float    # ...and of the split, both after scaling out the mean miss
+    held: list | None = None   # the terms refit with the tool change as it is now
+
+
+SPLIT_TOOL_TERM = "Per tool, mill"
 
 
 SPLIT_RESAMPLES = 200
@@ -2801,29 +2808,49 @@ def time_split(parts, table, base, resamples: int = SPLIT_RESAMPLES,
     if not cols:
         return None
     X = np.column_stack([c[3] for c in cols])
-    coef = _nnls_subsets(X, y, w)
-    rng = np.random.default_rng(seed)
-    boots = []
     n = len(parts)
-    for _b in range(resamples):
-        i = rng.integers(0, n, n)
-        boots.append(_nnls_subsets(X[i], y[i], w[i]))
-    boots = np.array(boots).reshape(-1, len(cols))
-    lo = np.percentile(boots, 5, axis=0) if len(boots) else coef
-    hi = np.percentile(boots, 95, axis=0) if len(boots) else coef
 
-    # A count in seconds is carried as count / 60, so every figure comes out
-    # in its own unit and minutes add up.
-    terms = [SplitTerm(label, unit, shipped, float(c), float(a), float(b), int((x > 0).sum()))
-             for (label, unit, shipped, x), c, a, b in zip(cols, coef, lo, hi)]
+    def solve(X, y):
+        """(terms, coef) for these columns, with ranges from resampling."""
+        coef = _nnls_subsets(X, y, w)
+        rng = np.random.default_rng(seed)
+        boots = []
+        for _b in range(resamples):
+            i = rng.integers(0, n, n)
+            boots.append(_nnls_subsets(X[i], y[i], w[i]))
+        boots = np.array(boots).reshape(-1, X.shape[1])
+        lo = np.percentile(boots, 5, axis=0) if len(boots) else coef
+        hi = np.percentile(boots, 95, axis=0) if len(boots) else coef
+        return coef, lo, hi
+
+    def as_terms(cs, coef, lo, hi):
+        # A count in seconds is carried as count / 60, so every figure comes
+        # out in its own unit and minutes add up.
+        return [SplitTerm(label, unit, shipped, float(c), float(a), float(b),
+                          int((x > 0).sum()))
+                for (label, unit, shipped, x), c, a, b in zip(cs, coef, lo, hi)]
+
+    coef, lo, hi = solve(X, y)
+    terms = as_terms(cols, coef, lo, hi)
     shipped_pred = X @ np.array([c[2] for c in cols])
     known = np.array([p.measured for p in parts]) - y
+
+    # Time per tool and time per operation both come with each operation,
+    # so few libraries can tell them apart: the split may put all of it in
+    # either. Their sum is well set, so with the tool change held at what
+    # the estimates use now, the per-operation figure carries the rest.
+    held = None
+    tool = next((j for j, c in enumerate(cols) if c[0] == SPLIT_TOOL_TERM), None)
+    if tool is not None and X.shape[1] > 1:
+        keep = [j for j in range(X.shape[1]) if j != tool]
+        c2, l2, h2 = solve(X[:, keep], y - cols[tool][2] * X[:, tool])
+        held = as_terms([cols[j] for j in keep], c2, l2, h2)
 
     def spread(pred):
         r = np.log(np.maximum(pred + known, 1e-9) / (y + known))
         return float(np.std(r - np.mean(r), ddof=1))
 
-    return Split(terms, n, spread(shipped_pred), spread(X @ coef))
+    return Split(terms, n, spread(shipped_pred), spread(X @ coef), held)
 
 
 def _split_finding(split: Split) -> Finding:
@@ -2844,10 +2871,63 @@ def _split_finding(split: Split) -> Finding:
                  f"time far above your load and unload is probing, cleaning, measuring or "
                  f"waiting; a per-tool time far above your tool change is approach, entry "
                  f"and retract; a per-face-region time is moves in and out of each feature.")
+    if split_settings(split):
+        per_op = ", ".join(f"{s.term} {s.value:g} {s.unit}" for s in split_settings(split))
+        lines.append(f"Time per tool and time per operation both come with each operation, "
+                     f"so your parts may not tell them apart; their sum is what they do "
+                     f"pin down. With the tool change held at what the estimates use now "
+                     f"(time it chip to chip and set it by hand), the rest comes out at "
+                     f"{per_op}. Use split as hand settings... sets that as load/unload, "
+                     f"held by every fit.")
     return Finding("pattern", "\n".join(lines))
 
 
-def shipped_findings(parts, table, base) -> list[Finding]:
+#: The kinds of time in the split whose figure IS a shop-profile setting, in
+#: that setting's own unit: the handling a fit would otherwise stretch other
+#: settings to cover. The multipliers on cutting are left to the fits. The
+#: tool change is not offered: the parts cannot tell it from the time per
+#: operation (see time_split), so it is held as it is and timed by hand.
+SPLIT_SETTINGS = {
+    "Per operation, mill": "load_unload_base_min",
+    "Per operation, lathe": "lathe_load_unload_min",
+}
+
+
+@dataclass
+class SplitSetting:
+    """A split figure offered as a hand-set value."""
+    key: str
+    label: str         # the setting's label
+    term: str          # the split's kind of time
+    unit: str
+    current: float     # what the estimates use now
+    value: float       # the split's figure, rounded
+    low: float
+    high: float
+    parts: int
+
+
+def split_settings(split: Split | None) -> list[SplitSetting]:
+    """The split's handling figures as values to set by hand, from the fit
+    with the tool change held as it is now. A figure of 0 is left out: no
+    shop loads a part in no time, so it only means the parts put that time
+    somewhere else."""
+    if split is None:
+        return []
+    out = []
+    for t in split.held if split.held is not None else split.terms:
+        key = SPLIT_SETTINGS.get(t.label)
+        if key is None:
+            continue
+        value = round(t.fitted, 1) if t.unit == "min" else float(round(t.fitted))
+        if value <= 0:
+            continue
+        out.append(SplitSetting(key, knob_for(key).label, t.label, t.unit, t.shipped,
+                                value, t.low, t.high, t.parts))
+    return out
+
+
+def shipped_findings(parts, table, base, split: Split | None = None) -> list[Finding]:
     """What the shipped settings miss, BEFORE any setting is moved.
 
     The patterns the deep tune reports are what is left after it: by then
@@ -2895,7 +2975,8 @@ def shipped_findings(parts, table, base) -> list[Finding]:
                 f"small ones shorter: the cutting time (roughing above all) grows faster "
                 f"on your machines than in the estimate, or the handling settings are "
                 f"set too long.")))
-    split = time_split(parts, table, base)
+    if split is None:
+        split = time_split(parts, table, base)
     if split is not None:
         out.append(_split_finding(split))
     # Size itself is reported above: the same trend seen again in stock size,

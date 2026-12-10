@@ -349,6 +349,33 @@ class TestDeepTuneWindow(unittest.TestCase):
             self.spin(lambda: not warn.called, timeout=10)
         self.assertEqual(self.tuning.hand_set_keys(self.tmp / "lib"), set())
 
+    def test_split_figures_are_set_by_hand_from_the_button(self):
+        from PySide6.QtCore import Qt
+
+        from partestimator.machining.ui import tuning_window as tw
+
+        self.assertFalse(self.w.btn_split.isEnabled())       # no deep tune yet
+        T = self.tuning.SplitTerm
+        split = self.tuning.Split([T("Per operation, mill", "min", 0.5, 2.5, 1.0, 4.0, 10),
+                                   T("Per operation, lathe", "min", 0.35, 2.0, 1.0, 3.0, 4)],
+                                  10, 0.5, 0.4)
+        deep = self.tuning.DeepInfo([], 1.0, [], [], None, [], [], split=split)
+        self.w._fit = self.tuning.Fit([], [], self.tuning.Stats(), self.tuning.Stats(),
+                                      None, [], deep=deep)
+        self.w._update_buttons()
+        self.assertTrue(self.w.btn_split.isEnabled())
+
+        dlg = tw.SplitSettingsDialog(self.w._split_settings(), self.w)
+        self.assertEqual(dlg.table.rowCount(), 2)
+        dlg.table.item(1, 0).setCheckState(Qt.Unchecked)     # not the lathe
+        with mock.patch.object(tw, "SplitSettingsDialog", return_value=dlg), \
+                mock.patch.object(dlg, "exec", return_value=tw.QDialog.Accepted):
+            self.w.use_split()
+        self.assertEqual(self.tuning.hand_set_keys(self.tmp / "lib"),
+                         {"load_unload_base_min"})
+        self.assertEqual(self.w.profile.values["load_unload_base_min"], 2.5)
+        self.assertIn("Load / unload, mill (min) 2.5", self.w.lbl_busy.text())
+
     def test_a_block_of_cells_copies_as_a_spreadsheet_range(self):
         from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, Qt
         from PySide6.QtGui import QKeyEvent
