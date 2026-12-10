@@ -44,7 +44,7 @@ def load_step_file(path: str | Path) -> TopoDS_Shape:
         if not cadio.is_supported(path):
             raise StepLoadError(f"Not a CAD file this tool opens: {path}")
         try:
-            return cadio.load_shape(path)
+            return _recognised(cadio.load_shape(path))
         except cadio.CadLoadError as exc:
             raise StepLoadError(str(exc)) from exc
 
@@ -66,7 +66,15 @@ def load_step_file(path: str | Path) -> TopoDS_Shape:
     shape = reader.OneShape()
     if shape is None or shape.IsNull():
         raise StepLoadError(f"STEP file produced no geometry: {path}")
-    return shape
+    return _recognised(shape)
+
+
+def _recognised(shape):
+    """Spline faces that are really planes or cylinders read as them, the
+    same as compute_analysis does, so a re-load gives the same faces."""
+    from . import canonical
+
+    return canonical.recognize(shape)[0]
 
 
 def mm_to_display(value_mm: float, unit: str) -> float:

@@ -273,6 +273,27 @@ def between_operations_minutes(profile, operations: int) -> float:
     return per * max(int(operations) - 1, 0)
 
 
+def thin_part_minutes(profile, features: dict, operations: int):
+    """(minutes, thinness) for a thin milled part: the setup care a part
+    with thin walls or floors takes in each operation -- soft jaws or a
+    vacuum plate, light step-downs, chatter, checking it has not moved --
+    which grows with how thin it is, not with how much is cut. thinness is
+    0 at a median wall of thin_part_wall_in and thicker, rising to 1 as the
+    walls go to nothing; minutes = thin_part_op_min x thinness x
+    operations. 0 as shipped."""
+    per = max(profile.get("thin_part_op_min", 0.0), 0.0) if profile else 0.0
+    t0 = profile.get("thin_part_wall_in", THIN_PART_WALL_IN) if profile else THIN_PART_WALL_IN
+    wall = features.get("wall_thickness_median_in")
+    if t0 <= 0 or wall is None or float(wall) <= 0:
+        return 0.0, 0.0
+    thinness = min(max((t0 - float(wall)) / t0, 0.0), 1.0)
+    return per * thinness * max(int(operations), 1), thinness
+
+
+#: Median wall thickness (in) below which a milled part counts as thin.
+THIN_PART_WALL_IN = 0.25
+
+
 def fixture_plan(results: dict | None):
     """The tabbed-fixturing plan in `results` (geometry/fixture.py), as a
     FixturePlan, or None when the part is not tabbed."""
@@ -366,6 +387,8 @@ class CycleEstimate:
     deburr_minutes: float = 0.0
     part_overhead_minutes: float = 0.0
     between_ops_minutes: float = 0.0  # milled parts: per operation after the first
+    thin_part_minutes: float = 0.0    # milled parts with thin walls (thin_part_minutes)
+    thinness: float = 0.0
     machinability: float = 1.0       # shop factor applied to the cutting terms
     tolerance_factor: float = 1.0    # shop factor applied to the size-holding passes
     tool_count: int = 0
@@ -401,6 +424,10 @@ class CycleEstimate:
             rows.append(("Between operations", f"{self.between_ops_minutes:,.2f} min",
                          f"{self.operations - 1} x between_operations_min: flip, clear "
                          f"chips, re-clamp"))
+        if self.thin_part_minutes > 0:
+            rows.append(("Thin part", f"{self.thin_part_minutes:,.2f} min",
+                         f"thin walls ({self.thinness:.0%} of thin_part_op_min) x "
+                         f"{self.operations} op(s): workholding, light cuts"))
         if self.part_overhead_minutes > 0:
             rows.append(("Per-part overhead", f"{self.part_overhead_minutes:,.2f} min",
                          "inspection and handling per part (part_overhead_min)"))
@@ -1257,10 +1284,12 @@ def estimate_cycle_time(features: dict, results: dict, table,
 
     est.part_overhead_minutes = part_overhead_minutes(profile)
     est.between_ops_minutes = between_operations_minutes(profile, operations)
+    est.thin_part_minutes, est.thinness = thin_part_minutes(profile, features, operations)
     est.door_to_door_minutes = (est.machine_cycle_minutes
                                  + est.load_unload_minutes
                                  + est.deburr_minutes
                                  + est.between_ops_minutes
+                                 + est.thin_part_minutes
                                  + est.part_overhead_minutes)
 
     overall = p("calibrate_overall", 1.0) or 1.0

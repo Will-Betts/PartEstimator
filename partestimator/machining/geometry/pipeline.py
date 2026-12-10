@@ -19,6 +19,7 @@ from ... import cadio
 from . import (
     access,
     bounding_box,
+    canonical,
     derived,
     edge_convexity,
     edges,
@@ -124,6 +125,12 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         return mesh_analysis.compute_mesh_analysis(
             path, model.mesh, opt, progress=progress, notes=model.notes, timings=timings)
     shape = model.shape
+    with stage("Recognise", "Reading spline faces as planes and cylinders…"):
+        shape, recognised = canonical.recognize(shape)
+    if recognised:
+        model.notes.append(f"{recognised} spline face(s) read as the plane, cylinder or "
+                           f"other simple surface they are: the file was exported "
+                           f"with every face as a spline.")
 
     with stage("Tessellate", "Tessellating…"):
         deflection = mesh_utils.tessellate(shape)

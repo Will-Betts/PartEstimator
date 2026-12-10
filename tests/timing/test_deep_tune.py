@@ -371,9 +371,10 @@ class TestLinearCrossCheck(unittest.TestCase):
         self.assertAlmostEqual(tuning._loo_linear(J, z, w, sig, list(range(k))), want)
 
 
-def shop_parts(truth, n, rng, noise=0.05, materials=(AL, AL, AL2, SS, SS, ST)):
+def shop_parts(truth, n, rng, noise=0.05, materials=(AL, AL, AL2, SS, SS, ST), walls=False):
     """`n` varied milled parts whose measured times are `truth`'s estimates,
-    with a little lognormal scatter."""
+    with a little lognormal scatter. With `walls`, each has a median wall
+    thickness too, from 0.05 to 0.6 in."""
     out = []
     for i in range(n):
         vol = float(np.exp(rng.uniform(math.log(1.0), math.log(30.0))))
@@ -385,6 +386,8 @@ def shop_parts(truth, n, rng, noise=0.05, materials=(AL, AL, AL2, SS, SS, ST)):
             area_analytic_in2=6 * vol ** (2 / 3) * float(rng.uniform(1, 2.5)),
             hole_count=len(holes), hole_distinct_diameters=1 if holes else 0,
             hole_total_depth_in=sum(h.depth_mm for h in holes) / 25.4)
+        if walls:
+            feats["wall_thickness_median_in"] = float(rng.uniform(0.05, 0.6))
         mat = materials[i % len(materials)]
         e = tuning.Entry(part=f"p{i:02d}", id=f"id{i}", material=mat,
                          operations=1 + i % 2, finish_uin=63.0)
@@ -415,8 +418,9 @@ class TestDeepTune(unittest.TestCase):
         self.assertIsNotNone(fit.deep)
         self.assertGreater(fit.deep.width, 0)
         # Nothing here is lathe work, so the lathe cannot be fitted from it.
-        self.assertIn("Load / unload, lathe (min)", fit.deep.uninformed)
-        self.assertNotIn("lathe_load_unload_min", got)
+        self.assertIn("Turret index, lathe (s)", fit.deep.uninformed)
+        self.assertNotIn("turret_index_s", got)
+        self.assertNotIn("lathe_load_unload_min", got)      # set by hand only
 
     def test_honest_check_and_comparison(self):
         parts = shop_parts(self.truth, 12, np.random.default_rng(2))
@@ -590,6 +594,26 @@ class TestShippedFindings(unittest.TestCase):
         self.assertTrue(any(t.startswith("At the shipped settings, your measured times "
                                          "span less") for t in texts))
         self.assertIsNotNone(fit.deep.split)
+
+    def test_a_record_read_as_splines_is_flagged(self):
+        parts = self.shop()
+        parts[3].spline_read = True
+        found = [f for f in tuning.shipped_findings(parts, TABLE, self.base)
+                 if f.kind == "suspect"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].part, parts[3].entry.part)
+        self.assertIn("Refresh geometry", found[0].text)
+
+    def test_thin_part_time_is_found_and_fitted(self):
+        truth = tuning._profile_with(self.base, {"thin_part_op_min": 15.0})
+        parts = shop_parts(truth, 40, np.random.default_rng(5), noise=0.1, walls=True)
+        got = {t.label: t for t in tuning.time_split(parts, TABLE, self.base,
+                                                     resamples=0).terms}
+        self.assertAlmostEqual(got["Thin part, per operation"].fitted, 15.0, delta=4.0)
+        fit = tuning.fit(parts, TABLE, self.base,
+                         [k.key for k in tuning.KNOBS if k.default])
+        self.assertAlmostEqual(fit.values()["thin_part_op_min"], 15.0, delta=4.0)
+        self.assertLess(fit.after.log_sd, 0.6 * fit.before.log_sd)
 
     def test_split_figures_offered_as_hand_settings(self):
         T = tuning.SplitTerm

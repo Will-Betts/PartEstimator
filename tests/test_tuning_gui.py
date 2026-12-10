@@ -349,6 +349,73 @@ class TestDeepTuneWindow(unittest.TestCase):
             self.spin(lambda: not warn.called, timeout=10)
         self.assertEqual(self.tuning.hand_set_keys(self.tmp / "lib"), set())
 
+    def test_the_tuning_becomes_the_starting_values(self):
+        from partestimator.machining.ui import tuning_window as tw
+
+        self.assertFalse(self.w.btn_start.isEnabled())       # nothing saved yet
+        self.w.run_fit()
+        self.spin(lambda: self.w._thread is not None)
+        self.w.save_fit()
+        self.w._update_buttons()
+        self.assertTrue(self.w.btn_start.isEnabled())
+        in_use = dict(self.w.profile.values)
+        fitted = dict(self.w.state.fitted)
+        self.w.make_start()
+        self.assertEqual(self.w.profile.values, in_use)        # estimates unchanged
+        self.assertEqual(self.w.state.start, fitted)
+        self.assertEqual(self.w.state.fitted, {})
+        self.assertEqual(self.w.knobs.horizontalHeaderItem(1).text(), "Start")
+        self.assertFalse(self.w.btn_start.isEnabled())
+        self.assertTrue(self.w.btn_clear.isEnabled())
+
+        def pick(label):
+            return lambda box: next(b for b in box.buttons() if b.text() == label)
+
+        with mock.patch.object(tw.QMessageBox, "exec", lambda box: 0), \
+                mock.patch.object(tw.QMessageBox, "clickedButton", pick("Fitted values only")):
+            self.w.clear_fit()
+        self.assertEqual(self.w.state.start, fitted)          # kept
+        with mock.patch.object(tw.QMessageBox, "exec", lambda box: 0), \
+                mock.patch.object(tw.QMessageBox, "clickedButton", pick("Starting values too")):
+            self.w.clear_fit()
+        self.assertEqual(self.w.state.start, {})
+        self.assertEqual(self.w.knobs.horizontalHeaderItem(1).text(), "Shipped")
+
+    def test_load_unload_is_set_by_hand_only(self):
+        from PySide6.QtCore import Qt
+
+        for key in ("load_unload_base_min", "lathe_load_unload_min"):
+            r = next(i for i, k in enumerate(self.w._knob_rows)
+                     if not isinstance(k, str) and k.key == key)
+            self.assertFalse(self.w.knobs.item(r, 0).flags() & Qt.ItemIsUserCheckable)
+            self.assertTrue(self.w.knobs.item(r, 2).flags() & Qt.ItemIsEditable)
+            self.assertIn("set by hand only", self.w.knobs.item(r, 5).text())
+            self.assertNotIn(key, self.w.selected_keys())
+
+    def test_starting_values_are_loaded_from_a_file(self):
+        from partestimator.machining.ui import tuning_window as tw
+
+        self.tuning.set_by_hand("load_unload_base_min", 3.0, self.tmp / "lib")
+        self.w.profile, self.w.state = self.tuning.load_tuned_profile(self.tmp / "lib")
+        path = self.tmp / "ideal_start.csv"
+        path.write_text("key,value,source,notes\ncalibrate_roughing,1.5,start,\n"
+                        "load_unload_base_min,1.5,start,\n", encoding="utf-8")
+        self.assertTrue(self.w.btn_load_start.isEnabled())
+        with mock.patch.object(tw.QMessageBox, "question",
+                               return_value=tw.QMessageBox.Yes) as asked:
+            self.w.load_start(str(path))
+        self.assertTrue(asked.called)                          # the hand-set clash
+        self.assertEqual(self.w.state.start, {"calibrate_roughing": 1.5,
+                                              "load_unload_base_min": 1.5})
+        self.assertEqual(self.w.state.manual, {})
+        self.assertEqual(self.w.profile.values["calibrate_roughing"], 1.5)
+        self.assertEqual(self.w.knobs.horizontalHeaderItem(1).text(), "Start")
+        path.write_text("key,value\nno_such_setting,1\n", encoding="utf-8")
+        with mock.patch.object(tw.QMessageBox, "warning") as warned:
+            self.w.load_start(str(path))
+        self.assertTrue(warned.called)
+        self.assertEqual(self.w.state.start["calibrate_roughing"], 1.5)   # unchanged
+
     def test_split_figures_are_set_by_hand_from_the_button(self):
         from PySide6.QtCore import Qt
 

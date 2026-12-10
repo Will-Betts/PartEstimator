@@ -300,6 +300,23 @@ class TuningWindow(QDialog):
         self.btn_clear.setToolTip("Stop using the fitted values. Hand-set rows in\n"
                                   f"{tuning.TUNING_FILE} are kept.")
         self.btn_clear.clicked.connect(self.clear_fit)
+        self.btn_start = QPushButton("Make these the starting values")
+        self.btn_start.setToolTip(
+            "Make the saved tuning this shop's starting values, in place of the\n"
+            "shipped ones: estimates do not change, but from now on Fit and Deep\n"
+            "tune hold each setting near your shop's value rather than the\n"
+            "published one, so a firm hold no longer fights your parts. Saved in\n"
+            f"{tuning.START_FILE} beside the library. Back to shipped values\n"
+            "offers to forget them.")
+        self.btn_start.clicked.connect(self.make_start)
+        self.btn_load_start = QPushButton("Load starting values…")
+        self.btn_load_start.setToolTip(
+            f"Use the starting values in a {tuning.START_FILE} made elsewhere (another\n"
+            "machine, or worked out from your parts): estimates use them, and the\n"
+            "fits hold each setting near them. The saved fit is cleared, since it\n"
+            "was fitted from the old ones. You are asked before hand-set values\n"
+            "for the same settings are replaced.")
+        self.btn_load_start.clicked.connect(self.load_start)
         self.btn_split = QPushButton("Use split as hand settings…")
         self.btn_split.setToolTip(
             "After a deep tune: set load/unload (mill and lathe) by hand to the\n"
@@ -327,6 +344,8 @@ class TuningWindow(QDialog):
         row.addWidget(lbl_hold)
         row.addWidget(self.cmb_hold)
         row.addWidget(self.btn_save)
+        row.addWidget(self.btn_start)
+        row.addWidget(self.btn_load_start)
         row.addWidget(self.btn_split)
         row.addStretch(1)
         row.addWidget(self.btn_clear)
@@ -429,6 +448,9 @@ class TuningWindow(QDialog):
             return ", ".join(issues), AMBER
         if not e.include:
             return "left out", GREY
+        if tuning.read_as_splines(self._snapshot(e)):
+            return ("every face read as a spline: flat faces priced as surfacing, holes "
+                    "not found (Refresh geometry)"), AMBER
         if tuning.is_outdated(self._snapshot(e), e):
             return "ready; captured by an older version (Refresh geometry)", GREEN
         return "ready", GREEN
@@ -566,6 +588,14 @@ class TuningWindow(QDialog):
                 self._knob_rows.append(group)
                 self._knob_rows += members
         self._filling_knobs = True
+        start = bool(self.state.start)
+        head = self.knobs.horizontalHeaderItem(1)
+        head.setText("Start" if start else "Shipped")
+        head.setToolTip(
+            f"Your shop's starting values ({tuning.START_FILE}) where set, else the shipped "
+            f"ones: the fits hold each setting near this." if start else
+            "The published value: the fits hold each setting near this.")
+        published = tuning.shop.load_profile() if start else base
         self.knobs.setRowCount(len(self._knob_rows))
         for r, k in enumerate(self._knob_rows):
             if isinstance(k, str):
@@ -583,8 +613,16 @@ class TuningWindow(QDialog):
                     if k.limits else "")
             it.setToolTip(f"{k.tip}\n{span}\nshop_profile key: {k.key}".strip())
             usable = k.usable(base)
-            it.setFlags((Qt.ItemIsEnabled if usable else Qt.NoItemFlags) | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Checked if k.key in self._ticked and usable else Qt.Unchecked)
+            hand_only = k.key in tuning.HAND_ONLY_KEYS
+            if hand_only:
+                # Set in the In use column; no fit moves it, so no tick.
+                it.setFlags(Qt.ItemIsEnabled)
+                self._ticked.discard(k.key)
+            else:
+                it.setFlags((Qt.ItemIsEnabled if usable else Qt.NoItemFlags)
+                            | Qt.ItemIsUserCheckable)
+                it.setCheckState(Qt.Checked if k.key in self._ticked and usable
+                                 else Qt.Unchecked)
             self.knobs.setItem(r, 0, it)
             for c in range(1, 6):
                 self.knobs.setItem(r, c, _item(align_right=c < 5))
@@ -613,6 +651,11 @@ class TuningWindow(QDialog):
                 note = "loosely set: more parts would settle it"
             elif k.key in self.state.manual:
                 note = f"set by hand in {tuning.TUNING_FILE}: held, not fitted"
+            elif hand_only:
+                note = "set by hand only: double-click In use to change it"
+            elif k.key in self.state.start and res is None:
+                note = (f"your starting value (shipped "
+                        f"{float(published.values.get(k.key, k.neutral)):.4g})")
             elif deep and res is None and self._fit.deep is not None \
                     and k.label in self._fit.deep.uninformed:
                 note = "too few parts touch it"
@@ -669,7 +712,9 @@ class TuningWindow(QDialog):
         self.btn_fit.setEnabled(not busy)
         self.btn_deep.setEnabled(not busy)
         self.btn_save.setEnabled(not busy and self._fit is not None)
-        self.btn_clear.setEnabled(not busy and bool(self.state.fitted))
+        self.btn_clear.setEnabled(not busy and bool(self.state.fitted or self.state.start))
+        self.btn_start.setEnabled(not busy and bool(self.state.fitted))
+        self.btn_load_start.setEnabled(not busy)
         self.btn_split.setEnabled(not busy and bool(self._split_settings()))
 
     def _split_settings(self) -> list:
@@ -1030,7 +1075,8 @@ class TuningWindow(QDialog):
             lines.append(f"The standard settings, on parts they did not see: "
                          f"{deep.standard.text()}.")
         if result.moves_text():
-            lines.append(f"Away from shipped: {result.moves_text()}.")
+            away = "your starting values" if self.state.start else "shipped"
+            lines.append(f"Away from {away}: {result.moves_text()}.")
         if skipped:
             lines.append(f"<span style='color:{GREY}'>{len(skipped)} part(s) not used: "
                          f"not ready (see the Parts tab).</span>")
@@ -1074,15 +1120,88 @@ class TuningWindow(QDialog):
         self.tuningChanged.emit()
         self.refresh()
 
-    def clear_fit(self) -> None:
-        if QMessageBox.question(self, "Shop tuning",
-                                "Go back to the shipped values?\n\nThe fitted values are "
-                                "removed; the library and hand-set rows are kept.") \
-                != QMessageBox.Yes:
+    def make_start(self) -> None:
+        """The saved tuning becomes this shop's starting values."""
+        try:
+            n = tuning.make_start(self.library.folder)
+        except OSError as exc:
+            QMessageBox.warning(self, "Shop tuning",
+                                f"Could not write the starting values:\n{exc}")
             return
-        tuning.clear_fit(self.library.folder)
         self.profile, self.state = tuning.load_tuned_profile(self.library.folder)
-        self.lbl_busy.setText("Back to the shipped values.")
+        self.lbl_busy.setText(
+            f"{n} fitted value{'s' if n != 1 else ''} made the starting values "
+            f"({tuning.START_FILE}): estimates are unchanged, and fits now hold each "
+            f"setting near them.")
+        self.tuningChanged.emit()
+        self.refresh()
+
+    def load_start(self, path=None) -> None:
+        """Starting values from a file: pick it, check it, use it."""
+        if path is None:
+            path, _f = QFileDialog.getOpenFileName(
+                self, "Load starting values", str(self.library.folder),
+                "Starting values (*.csv)")
+            if not path:
+                return
+        try:
+            values = tuning.read_start_file(path)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Shop tuning", f"{Path(path).name} was not loaded:\n{exc}")
+            return
+        clash = sorted(k for k in self.state.manual if k in values)
+        drop = True
+        if clash:
+            labels = ", ".join(tuning.knob_for(k).label for k in clash)
+            answer = QMessageBox.question(
+                self, "Shop tuning",
+                f"These are set by hand, which would win over the file's values:\n\n"
+                f"{labels}\n\nReplace them with the file's values?",
+                QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+            if answer == QMessageBox.Cancel:
+                return
+            drop = answer == QMessageBox.Yes
+        try:
+            done = tuning.load_start(path, self.library.folder, drop_hand_set=drop)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Shop tuning", f"{Path(path).name} was not loaded:\n{exc}")
+            return
+        self.profile, self.state = tuning.load_tuned_profile(self.library.folder)
+        self._fit = None
+        self.lbl_busy.setText(
+            f"{done['loaded']} starting value{'s' if done['loaded'] != 1 else ''} loaded from "
+            f"{Path(path).name}" + (f"; hand-set values replaced: {', '.join(done['dropped'])}"
+                                    if done["dropped"] else "")
+            + ". Estimates use them now.")
+        self.tuningChanged.emit()
+        self.refresh()
+
+    def clear_fit(self) -> None:
+        if self.state.start:
+            box = QMessageBox(QMessageBox.Question, "Shop tuning",
+                              "Go back to the shipped values?\n\nThe library and hand-set "
+                              "rows are kept either way.", parent=self)
+            fitted_only = box.addButton("Fitted values only", QMessageBox.AcceptRole)
+            everything = box.addButton("Starting values too", QMessageBox.DestructiveRole)
+            box.addButton(QMessageBox.Cancel)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked not in (fitted_only, everything):
+                return
+            forget_start = clicked is everything
+        else:
+            if QMessageBox.question(self, "Shop tuning",
+                                    "Go back to the shipped values?\n\nThe fitted values "
+                                    "are removed; the library and hand-set rows are "
+                                    "kept.") != QMessageBox.Yes:
+                return
+            forget_start = False
+        tuning.clear_fit(self.library.folder)
+        if forget_start:
+            tuning.clear_start(self.library.folder)
+        self.profile, self.state = tuning.load_tuned_profile(self.library.folder)
+        self.lbl_busy.setText("Back to the starting values." if self.state.start
+                              else "Back to the shipped values.")
         self.tuningChanged.emit()
         self.refresh()
 

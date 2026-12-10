@@ -692,6 +692,7 @@ tuning\
     parts.csv          the library: one row per part (edit it in Excel too)
     captured\<id>.json each part's captured geometry
     shop_tuning.csv    the adjustments in use, laid over shop_profile.csv
+    shop_start.csv     your starting values, in place of the shipped ones
     last_fit.json      a summary of that fit
     README.txt         what every column means
 ```
@@ -851,6 +852,28 @@ the Cycle Time panel says so. **Back to shipped values** undoes it. The fit
 always starts from the shipped values, so re-fitting after adding parts gives
 a fresh answer rather than compounding the last one.
 
+**Make these the starting values** moves the saved tuning into
+`shop_start.csv`, in your tuning folder. Estimates do not change, but from
+then on every fit holds each setting near your shop's value instead of the
+published one, and the table's Shipped column becomes Start. Use it once a
+fit is one you trust: a shop that roughs 1.5x slower than the published
+rates no longer has a firm hold pulling it back toward 1.0 on every fit.
+Starting values are not hand-set: the fits still move them, only near
+where they start. On a real library of 37 parts, a firm fit from the
+starting values moved no setting more than 1.05x, with the same 17%
+typical error on unseen parts as the fit they came from. The shipped
+values themselves stay as published. **Back to shipped values** asks
+whether to forget the starting values too.
+
+**Load starting values...** takes the starting values from a file made
+elsewhere: another machine's `shop_start.csv`, or values worked out from a
+library. The file is `key,value` rows (`source` and `notes` columns
+optional), one per shop_profile setting; an unknown setting or a value out
+of range refuses the whole file. Loading replaces the starting values and
+clears the saved fit, which was fitted from the old ones. If any of the
+file's settings are also set by hand, you are asked whether the file's
+values replace them (a hand-set value would otherwise win).
+
 How the fit works:
 
 - It compares estimate and measured time as ratios, so a 2-minute part counts
@@ -976,6 +999,40 @@ first, so a one-op part gets none and a three-op part gets it twice. It is
 fits it. Left at 0 when your measured times include it, the fits take it up
 as slow tool changes and load/unload (a two-op part has twice of both) and
 quick cutting, and the time split shows a large per-tool time.
+
+**Load / unload** (`load_unload_base_min` for the mill, per operation, and
+`lathe_load_unload_min`) is set by hand only, like the time between
+operations: double-click its In use cell. Neither Fit nor Deep tune moves
+it, and it cannot be ticked. Fitted, it took up whatever time does not grow
+with the part, whichever kind it really was.
+
+**Thin parts.** `thin_part_op_min` (Thin part, per operation) is the extra
+time a milled part with thin walls or floors takes in each operation: soft
+jaws or a vacuum plate, light step-downs, chatter, checking it has not
+moved. It is scaled by how thin the part is: none at a median wall of
+`thin_part_wall_in` (0.25") and thicker, the full figure as the walls go
+to nothing, so a part with 0.125" walls gets half. It is 0 as shipped and
+ticked for the standard Fit. On a real library of 30 milled parts the
+misses followed wall thickness more than anything else (parts under 0.2"
+ran 1.5 to 2.8 times their estimate), and fixed time per operation
+explained it better on parts left out than slower cutting did.
+
+**Turned cutting.** `calibrate_turning` (Turned cutting x) multiplies every
+cutting term of a turned part: turning, live-tool work, holes, grooves and
+part-off, but not deburring or load/unload. Only lathe parts can move it,
+so a lathe that runs slower than the published rates no longer pulls
+Roughing time x up for the milled parts too. Ticked for the standard Fit.
+
+**Spline-only STEP files.** Some CAD systems, and some export settings,
+write every face as a B-spline, the flat ones included. Read as they are,
+such a part has no planar faces and no holes: its whole surface is priced
+as ball-nose surfacing. Each spline face is now tested against the planes,
+cylinders, cones, spheres and tori; one that matches to within 0.001 mm is
+read as that surface, and neighbouring patches of the same surface are
+merged. A file with no spline faces is untouched, and a real freeform face
+stays freeform. Library records captured before this (analysis version 7)
+whose surface is mostly spline are marked in the Parts tab and flagged by
+the deep tune: select them and press Refresh geometry.
 
 **Small detail.** Finishing is priced by area, which assumes every pass
 sweeps a full stepover. A face narrower than that still takes a pass along

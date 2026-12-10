@@ -94,6 +94,10 @@ ENV_DIR = "PE_TUNING_DIR"
 FOLDER_NAME = "tuning"
 LIBRARY_FILE = "parts.csv"
 TUNING_FILE = "shop_tuning.csv"
+#: This shop's starting values: what the fits hold each setting near in
+#: place of the shipped value, and what estimates use where no fitted or
+#: hand-set value says otherwise (make_start).
+START_FILE = "shop_start.csv"
 SUMMARY_FILE = "last_fit.json"
 CAPTURED_DIR = "captured"
 # Bump if the captured record changes shape. Records are never thrown away
@@ -105,8 +109,11 @@ CAPTURE_FORMAT = 1
 # still estimates -- the estimate falls back where a feature is missing --
 # but not as a part captured today would, so the library offers to capture
 # it again from its STEP file (refresh_entries).
-ANALYSIS_VERSION = 6          # 3: detail edges and regions; 4: the envelope; 5: blends;
-                              # 6: wall passes
+ANALYSIS_VERSION = 7          # 3: detail edges and regions; 4: the envelope; 5: blends;
+                              # 6: wall passes; 7: spline faces read as planes etc.
+#: Version 7 changes only files exported with spline faces: a version-6
+#: record counts as outdated only if most of its surface was read as splines.
+SPLINE_SHARE = 0.5
 # What a record written before ANALYSIS_VERSION was recorded must carry to
 # count as current.
 CURRENT_FEATURES = ("area_planar_in2", "access_checked", "detail_region_count",
@@ -169,8 +176,13 @@ shop_tuning.csv  The adjustments in use, over the tool's shop_profile.csv.
                  e.g. tool_change_s,8,manual,timed at the VF-2 -- the fit
                  holds them as they are and fits the rest around them.
 
-Delete shop_tuning.csv (or press "Back to shipped values") to go back to the
-published values.
+shop_start.csv   Your shop's starting values, in place of the published ones
+                 ("Make these the starting values"). Estimates use them where
+                 shop_tuning.csv says nothing, and the fits hold each setting
+                 near them rather than near the published value.
+
+Delete shop_tuning.csv and shop_start.csv (or press "Back to shipped values")
+to go back to the published values.
 """
 
 
@@ -909,9 +921,25 @@ def is_outdated(snap: dict | None, entry=None) -> bool:
         if prof is not None and faces_for(snap, prof) is None:
             return True
     if "analysis" in snap:
-        return int(snap.get("analysis") or 0) < ANALYSIS_VERSION
+        version = int(snap.get("analysis") or 0)
+        if version == 6:
+            return read_as_splines(snap)
+        return version < ANALYSIS_VERSION
     feats = snap.get("features") or {}
     return not all(k in feats for k in CURRENT_FEATURES)
+
+
+def read_as_splines(snap: dict | None) -> bool:
+    """Was most of this record's surface read as splines by an analysis
+    that did not recognise a spline plane or cylinder (before version 7)?
+    Such a file prices its flat faces as ball-nose surfacing and finds no
+    holes; captured again, they are read as what they are."""
+    if not snap or int(snap.get("analysis") or 0) >= 7:
+        return False
+    feats = snap.get("features") or {}
+    free = float(feats.get("area_freeform_in2") or 0.0)
+    total = float(feats.get("surface_area_in2") or 0.0)
+    return total > 0 and free >= SPLINE_SHARE * total
 
 
 @dataclass
@@ -972,6 +1000,11 @@ def import_library(src, dest: Library) -> ImportResult:
         res.outdated += is_outdated(snap, e)
     dest.save()
 
+    their_start, _errs = read_overrides(other.folder, START_FILE)
+    our_start, _errs = read_overrides(dest.folder, START_FILE)
+    if their_start and not our_start:
+        write_overrides(their_start, dest.folder, START_FILE)
+        res.settings.append(f"its starting values ({len(their_start)})")
     theirs, _errs = read_overrides(other.folder)
     ours, _errs = read_overrides(dest.folder)
     if theirs and not ours:
@@ -1052,6 +1085,7 @@ class Prepared:
     tapped: int | None
     measured: float | None
     tolerance: float | None = None
+    spline_read: bool = False   # read_as_splines: captured again, it changes
 
 
 def prepare(e: Entry, snap: dict, profile=None) -> Prepared:
@@ -1083,7 +1117,8 @@ def prepare(e: Entry, snap: dict, profile=None) -> Prepared:
     return Prepared(entry=e, features=feats, results=results, material=e.material,
                     finish_uin=float(e.finish_uin), removal=removal,
                     operations=int(e.operations), tapped=e.tapped_holes,
-                    measured=e.measured_min, tolerance=e.tolerance_in)
+                    measured=e.measured_min, tolerance=e.tolerance_in,
+                    spline_read=read_as_splines(snap))
 
 
 def estimate(p: Prepared, table, profile):
@@ -1134,9 +1169,10 @@ class Override:
     notes: str = ""
 
 
-def read_overrides(folder: Path | None = None) -> tuple[dict[str, Override], list[str]]:
+def read_overrides(folder: Path | None = None,
+                   name: str = TUNING_FILE) -> tuple[dict[str, Override], list[str]]:
     """({key: Override}, problems). A missing file is no overrides."""
-    path = (Path(folder) if folder is not None else tuning_dir()) / TUNING_FILE
+    path = (Path(folder) if folder is not None else tuning_dir()) / name
     out: dict[str, Override] = {}
     errors: list[str] = []
     if not path.is_file():
@@ -1149,22 +1185,23 @@ def read_overrides(folder: Path | None = None) -> tuple[dict[str, Override], lis
             try:
                 value = float((row.get("value") or "").strip())
             except ValueError:
-                errors.append(f"{TUNING_FILE} line {line}: {key} is not a number")
+                errors.append(f"{name} line {line}: {key} is not a number")
                 continue
             source = (row.get("source") or "").strip().lower() or "manual"
             out[key] = Override(key, value, source, (row.get("notes") or "").strip())
     for key, why in RETIRED_KEYS.items():
         old = out.pop(key, None)
         if old is not None and old.source != "fit":
-            errors.append(f"{TUNING_FILE}: {key} = {old.value:g}, set by hand, is no longer "
+            errors.append(f"{name}: {key} = {old.value:g}, set by hand, is no longer "
                           f"used: {why}. Set that instead if you need it.")
     return out, errors
 
 
-def write_overrides(overrides: dict[str, Override], folder: Path | None = None) -> Path:
+def write_overrides(overrides: dict[str, Override], folder: Path | None = None,
+                    name: str = TUNING_FILE) -> Path:
     folder = Path(folder) if folder is not None else tuning_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / TUNING_FILE
+    path = folder / name
     tmp = path.with_suffix(".tmp")
     rows = sorted(overrides.values(), key=lambda o: (o.source == "fit", o.key))
     with tmp.open("w", newline="", encoding="utf-8-sig") as fh:
@@ -1185,12 +1222,13 @@ class TuningState:
     folder: Path
     fitted: dict = field(default_factory=dict)     # key -> value from the fit
     manual: dict = field(default_factory=dict)     # key -> value set by hand
+    start: dict = field(default_factory=dict)      # key -> starting value (START_FILE)
     summary: dict | None = None                    # last_fit.json
     errors: list = field(default_factory=list)
 
     @property
     def active(self) -> bool:
-        return bool(self.fitted or self.manual)
+        return bool(self.fitted or self.manual or self.start)
 
     def describe(self) -> str:
         """One line, or "" for none."""
@@ -1210,6 +1248,9 @@ class TuningState:
         if self.manual:
             bits.append(f"{len(self.manual)} setting{'s' if len(self.manual) != 1 else ''} "
                         f"set by hand")
+        if self.start:
+            bits.append(f"{len(self.start)} starting value{'s' if len(self.start) != 1 else ''}"
+                        f" in place of the shipped ones")
         return "Shop tuning: " + "; ".join(bits) + "."
 
 
@@ -1220,13 +1261,18 @@ def load_tuned_profile(folder: Path | None = None, base_path=None):
     folder = Path(folder) if folder is not None else tuning_dir()
     state = TuningState(folder=folder)
     overrides, state.errors = read_overrides(folder)
+    start, start_errors = read_overrides(folder, START_FILE)
+    state.errors += start_errors
     for o in overrides.values():
         (state.fitted if o.source == "fit" else state.manual)[o.key] = o.value
+    state.start = {k: o.value for k, o in start.items()}
     try:
-        profile = shop.load_profile(base_path, overrides={k: o.value for k, o in overrides.items()})
+        profile = shop.load_profile(base_path, overrides={
+            **state.start, **{k: o.value for k, o in overrides.items()}})
     except ValueError as exc:
-        state.errors.append(f"{TUNING_FILE}: {exc} -- using the shipped values")
-        state.fitted, state.manual = {}, {}
+        state.errors.append(f"{TUNING_FILE} or {START_FILE}: {exc} -- using the shipped "
+                            f"values")
+        state.fitted, state.manual, state.start = {}, {}, {}
         profile = shop.load_profile(base_path)
     summary = folder / SUMMARY_FILE
     if state.fitted and summary.is_file():
@@ -1238,12 +1284,86 @@ def load_tuned_profile(folder: Path | None = None, base_path=None):
 
 
 def fit_baseline(folder: Path | None = None, base_path=None):
-    """The profile a fit starts from: shipped values plus the hand-set rows,
-    without any earlier fit. Fitting from here every time makes re-fitting
-    give the same answer, rather than compounding on the last one."""
+    """The profile a fit starts from: shipped values, this shop's starting
+    values over them (START_FILE) and the hand-set rows over those, without
+    any earlier fit. Fitting from here every time makes re-fitting give the
+    same answer, rather than compounding on the last one. The fits hold
+    each setting near its value here."""
     overrides, _errors = read_overrides(folder)
+    start, _errors = read_overrides(folder, START_FILE)
     manual = {k: o.value for k, o in overrides.items() if o.source != "fit"}
-    return shop.load_profile(base_path, overrides=manual)
+    return shop.load_profile(base_path, overrides={
+        **{k: o.value for k, o in start.items()}, **manual})
+
+
+def make_start(folder: Path | None = None) -> int:
+    """Make the saved fit this shop's starting values: its fitted rows move
+    from TUNING_FILE to START_FILE (over any starting values already there),
+    so estimates do not change, but from now on the fits hold each setting
+    near this shop's own value rather than the shipped one. Hand-set rows
+    stay as they are. Returns how many values moved."""
+    folder = Path(folder) if folder is not None else tuning_dir()
+    overrides, _errors = read_overrides(folder)
+    fitted = {k: o for k, o in overrides.items() if o.source == "fit"}
+    if not fitted:
+        return 0
+    start, _errors = read_overrides(folder, START_FILE)
+    day = date.today().isoformat()
+    for k, o in fitted.items():
+        start[k] = Override(k, o.value, "start", f"starting value from the fit saved {day}"
+                            + (f" ({o.notes})" if o.notes else ""))
+    write_overrides(start, folder, START_FILE)
+    clear_fit(folder)
+    return len(fitted)
+
+
+def read_start_file(path) -> dict[str, Override]:
+    """The starting values in a file someone made: shop_start.csv's layout
+    (key,value[,source,notes]). Every key must be a shop_profile setting and
+    every value one it accepts; raises ValueError naming what is wrong."""
+    path = Path(path)
+    rows, errors = read_overrides(path.parent, path.name)
+    if errors:
+        raise ValueError("; ".join(errors))
+    if not rows:
+        raise ValueError(f"{path.name} holds no settings (key,value rows)")
+    shipped = shop.load_profile()
+    unknown = sorted(k for k in rows if k not in shipped.values
+                     and not k.startswith("machinability_"))
+    if unknown:
+        raise ValueError(f"not shop_profile settings: {', '.join(unknown)}")
+    shop.load_profile(overrides={k: o.value for k, o in rows.items()})   # range checks
+    return {k: Override(k, o.value, "start", o.notes) for k, o in rows.items()}
+
+
+def load_start(path, folder: Path | None = None, drop_hand_set: bool = True) -> dict:
+    """Make the starting values in `path` this shop's (read_start_file),
+    replacing any there were. The saved fit is cleared: it was fitted from
+    the old starting values. With `drop_hand_set`, a hand-set row for a
+    setting the file gives is removed, so the file's value is the one used.
+    Returns {"loaded": n, "dropped": [keys of hand-set rows removed]}."""
+    folder = Path(folder) if folder is not None else tuning_dir()
+    start = read_start_file(path)
+    overrides, _errors = read_overrides(folder)
+    dropped = sorted(k for k, o in overrides.items()
+                     if o.source != "fit" and k in start) if drop_hand_set else []
+    keep = {k: o for k, o in overrides.items() if o.source != "fit" and k not in dropped}
+    write_overrides(start, folder, START_FILE)
+    if keep:
+        write_overrides(keep, folder)
+    elif (folder / TUNING_FILE).exists():
+        (folder / TUNING_FILE).unlink()
+    summary = folder / SUMMARY_FILE
+    if summary.exists():
+        summary.unlink()
+    return {"loaded": len(start), "dropped": dropped}
+
+
+def clear_start(folder: Path | None = None) -> None:
+    """Forget this shop's starting values: back to the shipped ones."""
+    path = (Path(folder) if folder is not None else tuning_dir()) / START_FILE
+    if path.exists():
+        path.unlink()
 
 
 # ---------------------------------------------------------------------------
@@ -1376,6 +1496,11 @@ KNOBS = (
     Knob("calibrate_holes", "Hole and tapping time ×",
          "Multiplies drilling and tapping, cycle overheads included.",
          limits=(0.33, 3.0)),
+    Knob("calibrate_turning", "Turned cutting ×",
+         "Multiplies every cutting term of a turned part: turning, live-tool\n"
+         "work, holes, grooves, part-off. Only lathe parts can move it, so\n"
+         "the lathe's own speed does not drag the milled roughing with it.",
+         limits=(0.33, 3.0)),
     # Handling is not ticked by default: it is time you can time at the
     # machine, and fitted it takes up whatever else a shop's parts miss
     # (see shipped_findings). Time it, set it by hand; the fit holds it.
@@ -1386,12 +1511,12 @@ KNOBS = (
     Knob("load_unload_base_min", "Load / unload, mill (min)",
          "Minutes to load and unload a part, per operation, before the\n"
          "allowance for its weight: blowing out the chips included.\n"
-         "Better timed and set by hand than fitted.", False,
-         group="Handling and overheads", limits=(0.2, 3.0)),
+         "Set by hand only (In use column): no fit moves it.", False,
+         group="Handling and overheads", limits=(0.2, 6.0)),
     Knob("lathe_load_unload_min", "Load / unload, lathe (min)",
          "Minutes per lathe operation to load and unload, blowing out the\n"
-         "chips included. Only lathe parts can move it. Better timed and\n"
-         "set by hand than fitted.", False, group="Lathe", limits=(0.15, 3.0)),
+         "chips included. Set by hand only (In use column): no fit\n"
+         "moves it.", False, group="Lathe", limits=(0.15, 6.0)),
     Knob("calibrate_overall", "Whole estimate ×",
          "Multiplies the door-to-door total, handling included. A blanket\n"
          "correction: it takes up a miss before the setting for the time that\n"
@@ -1485,6 +1610,15 @@ KNOBS = (
          "comes with more operations.",
          False, "Handling and overheads", additive=True, neutral=0.0, prior=2.0,
          limits=(0.0, 15.0)),
+    Knob("thin_part_op_min", "Thin part, per operation (min)",
+         "Milled parts with thin walls or floors: extra minutes per\n"
+         "operation for the care they take (soft jaws or a vacuum plate,\n"
+         "light step-downs, chatter). Scaled by how thin: none at a median\n"
+         "wall of 0.25 in and thicker, the full figure as the walls go to\n"
+         "nothing. 0 as shipped; fitted in minutes. Needs the wall\n"
+         "thickness, which every captured part has.",
+         True, "Handling and overheads", additive=True, neutral=0.0, prior=10.0,
+         limits=(0.0, 40.0)),
     Knob("load_unload_per_lb_min", "Load / unload per lb (min)",
          "Minutes added per pound of stock. Separates heavy parts from light.",
          False, "Handling and overheads",
@@ -1837,7 +1971,8 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     parts = [p for p in parts if p.measured and p.measured > 0]
     if not parts:
         raise ValueError("no parts with a measured time to fit to")
-    knobs = [kn for kn in _as_knobs(keys) if kn.usable(base) and kn.key not in held]
+    knobs = [kn for kn in _as_knobs(keys) if kn.usable(base) and kn.key not in held
+             and kn.key not in HAND_ONLY_KEYS]
     if progress:
         progress("Fitting…")
     # The same ties as the deep tune: with the material factors ticked
@@ -2101,10 +2236,11 @@ INTERCEPT_WIDTH = 4.0
 #: Per-part overhead is the additive twin of the whole-estimate factor:
 #: fitted, it pads small parts by minutes no machine spends on them.
 BLANKET_KEYS = (INTERCEPT_KEY, "part_overhead_min")
-#: Settings a shop sets by hand from its own practice. The deep tune never
-#: fits them: the time between operations would take up whatever comes with
-#: more operations (tool changes, load/unload, the cutting split over setups).
-HAND_ONLY_KEYS = ("between_operations_min",)
+#: Settings a shop sets by hand from its own practice. No fit moves them,
+#: standard or deep: the time between operations would take up whatever
+#: comes with more operations (tool changes, the cutting split over setups),
+#: and load/unload whatever does not grow with the part. Time them.
+HAND_ONLY_KEYS = ("between_operations_min", "load_unload_base_min", "lathe_load_unload_min")
 
 
 #: How firmly the machinability factors are tied to average 1 (ln units).
@@ -2432,6 +2568,8 @@ def _attributes(p: Prepared, est):
         "hole count": float(f.get("hole_count") or 0.0),
         "finished area": total_area,
         "edge length": float(f.get("convex_edge_length_in") or 0.0),
+        **({"wall thickness": float(f["wall_thickness_median_in"])}
+           if f.get("wall_thickness_median_in") else {}),
         **({"sharp edge length": float(f.get("detail_edge_length_in") or 0.0),
             "face regions": float(f.get("detail_region_count") or 0)}
            if "detail_region_count" in f else {}),
@@ -2453,7 +2591,7 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
             out.append(cycle_time.machinability_family_key(fam))
         return out
     if attr == "Process":
-        return (["lathe_load_unload_min", "turn_rough_duty", "turret_index_s"]
+        return (["lathe_load_unload_min", "calibrate_turning", "turn_rough_duty"]
                 if group == "lathe" else ["calibrate_roughing", "load_unload_base_min"])
     if attr == "Operations":
         # The time between operations is charged only after the first: a
@@ -2482,6 +2620,7 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
         "hole count": ["hole_position_s", "calibrate_holes"],
         "finished area": ["calibrate_finishing"],
         "edge length": ["deburr_rate_ipm", "detail_edge_s_per_in"],
+        "wall thickness": ["thin_part_op_min"],
         "sharp edge length": ["detail_edge_s_per_in", "detail_face_s"],
         "face regions": ["detail_face_s", "detail_edge_s_per_in"],
         "estimated time": ["part_overhead_min", "load_unload_base_min"],
@@ -2746,11 +2885,14 @@ def _split_columns(parts, table, base):
         put(i, "Holes and tapping", "x", 1.0, holes)
         put(i, "Hand deburr", "x", 1.0, hand)
         put(i, "Per operation, mill", "min", load_mill, ops)
+        thin_min = base.values.get("thin_part_op_min", 0.0)
+        if est.thinness > 0:
+            put(i, "Thin part, per operation", "min", thin_min, est.thinness * ops)
         put(i, "Per tool, mill", "s", tool_s, est.tool_count * ops / 60.0)
         if have_regions:
             put(i, "Per face region, mill", "s", face_s, regions / 60.0)
         known[i] = (est.door_to_door_minutes - cut - holes - detail - hand
-                    - load_mill * ops - tool_min)
+                    - load_mill * ops - tool_min - est.thin_part_minutes)
     out = []
     for label, x in cols.items():
         x = np.array(x)
@@ -2946,6 +3088,14 @@ def shipped_findings(parts, table, base, split: Split | None = None) -> list[Fin
         return []
     before = [estimate(p, table, base).door_to_door_minutes for p in parts]
     out: list[Finding] = []
+    for p in parts:
+        if p.spline_read:
+            out.append(Finding("suspect", (
+                f"{p.entry.part}: its STEP file was exported with every face as a spline, "
+                f"and this record was captured before such faces were read as the planes "
+                f"and cylinders they are. Its flat faces are priced as ball-nose surfacing "
+                f"and its holes are not found. Select it and press Refresh geometry (it "
+                f"needs the STEP file), or untick it."), part=p.entry.part))
     fit = range_slope(before, [p.measured for p in parts])
     if fit is not None:
         b, lo, hi = fit
@@ -3004,7 +3154,7 @@ def save_fit(result: Fit, folder: Path | None = None) -> Path:
         if k.key in keep:       # a hand-set row wins; it was the fit's baseline
             continue
         keep[k.key] = Override(k.key, k.fitted, "fit",
-                               f"fitted {day} to {n} parts; shipped {k.baseline:.4g}")
+                               f"fitted {day} to {n} parts; from {k.baseline:.4g}")
     path = write_overrides(keep, folder)
     summary = {
         "date": day, "parts": n,
