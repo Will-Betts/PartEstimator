@@ -284,6 +284,30 @@ def custom_cylindrical(diameter_in: float, length_in: float,
     )
 
 
+def sheet_stock(thickness_in: float, width_in: float, length_in: float,
+                basis: str = RECOMMENDED) -> StockSize:
+    """Sheet for a flat blank (the sheet metal tab): the thickness as it is,
+    whatever it is -- a formed part is bent from material of its own
+    thickness and never faced -- and the blank's width and length plus the
+    work-holding allowances, up to the next 1/4 in, as the machining tab
+    sizes sheet. `basis` MINIMUM gives the blank itself."""
+    t = round(float(thickness_in), 6)
+    length, width = sorted((round(float(width_in), 6), round(float(length_in), 6)),
+                           reverse=True)
+    if basis != MINIMUM:
+        width = ceil_to_increment(width + _allowances["width_in"])
+        length = ceil_to_increment(length + _allowances["length_in"])
+    return StockSize(
+        kind="rectilinear",
+        thickness_or_diameter_in=t,
+        width_in=width,
+        length_in=length,
+        is_sheet=True,
+        volume_in3=t * width * length,
+        basis=MINIMUM if basis == MINIMUM else RECOMMENDED,
+    )
+
+
 def minimum_rectilinear(extents_mm) -> StockSize:
     """The part's own box: no cleanup, no grip, no rounding."""
     t_l, t_w, t_t = _sorted_in(extents_mm)

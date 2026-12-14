@@ -62,6 +62,9 @@ class SimpleControls(QWidget):
         self._unit = None
 
         box = QGroupBox("Part Inputs")
+        # Bold titles, plain contents: the machining tab's look.
+        box.setStyleSheet("QGroupBox { font-weight: bold; }"
+                          "QGroupBox * { font-weight: normal; }")
         form = QFormLayout(box)
         form.setLabelAlignment(Qt.AlignRight)
 
@@ -144,6 +147,15 @@ class SimpleControls(QWidget):
         )
         self.btn_pick.clicked.connect(lambda: self.pick_sheet.emit())
         form.addRow("", self.btn_pick)
+
+        # The sheet the blank is cut from, as the machining tab shows stock.
+        from .stock import SheetStockControls
+
+        stock_title = QLabel("Stock")
+        stock_title.setStyleSheet("font-weight: bold; margin-top: 6px;")
+        form.addRow(stock_title)
+        self.stock = SheetStockControls()
+        form.addRow(self.stock)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)

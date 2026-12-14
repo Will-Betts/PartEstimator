@@ -265,6 +265,22 @@ class TestUnifiedLogic(unittest.TestCase):
         self.assertEqual((w.mode, w.lbl_file.text()), ("machined", "g.step"))
         self.assertIn("tuning library", w.banner.text())
 
+    def test_machine_flat_opens_on_the_machining_tab(self):
+        """Issue #37: the flat written by "Machine flat" opens on the
+        Machining tab without being classified (a blank reads as sheet
+        metal), in the sheet tab's material."""
+        w = self.w
+        p = self.tmp / "bracket_flat_machined.step"
+        material = w.mach.material_combo.values()[1]
+        with mock.patch.object(w.mach, "_load_and_process") as load,                 mock.patch.object(w, "_submit") as submit:
+            w.sheet.flatForMachining.emit(p, "2 relief(s) for a 0.0625\" minimum cut radius.",
+                                          material)
+        load.assert_called_once_with(str(p))
+        submit.assert_not_called()
+        self.assertEqual((w.mode, w.lbl_file.text()), ("machined", p.name))
+        self.assertEqual(w.mach.material_combo.currentText(), material)
+        self.assertIn("2 relief(s)", w.banner.text())
+
     def test_export_sheet(self):
         w = self.w
         with mock.patch.object(QMessageBox, "information") as info:

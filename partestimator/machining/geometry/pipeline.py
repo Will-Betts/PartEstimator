@@ -60,11 +60,13 @@ def fit_extrusion(primary, rect_box, cyl, plate_stock, points, triangles,
     Only for a part that is not round-bar work, and only when a profile
     holds the whole part and needs less material than the recommended
     plate: otherwise plate is the simpler buy and stays the default.
+    Never a hex bar (extrusions.NOT_AUTO_SHAPES).
     """
     if primary != "rectilinear" or rect_box is None or plate_stock is None:
         return None
     pts = extrusions._sample(extrusions.surface_samples(points, triangles))
-    pool = extrusions.load_profiles() if profiles is None else profiles
+    pool = extrusions.auto_profiles(
+        extrusions.load_profiles() if profiles is None else profiles)
     prof = extrusions.best_profile(pool, rect_box, cyl, part_volume_in3=part_volume_in3,
                                    points_mm=pts)
     if prof is None:

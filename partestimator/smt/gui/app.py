@@ -29,13 +29,15 @@ from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -59,8 +61,12 @@ from .panels import (
     SimpleControls,
 )
 from .colours import ROLE_COLOURS
+from .stock import StockPanel
 from .view3d_vtk import View3D
-from .worker import ExportWorker, OpenWorker, run_in_thread
+from .worker import ExportWorker, MachineFlatWorker, OpenWorker, run_in_thread
+
+#: The minimum cut radius "Machine flat..." offers first: a 1/8 in end mill.
+DEFAULT_CUT_RADIUS_IN = 0.0625
 
 
 
@@ -68,6 +74,10 @@ STALL_SECONDS = 30
 
 
 class MainWindow(QMainWindow):
+    #: "Machine flat...": (STEP file written, what was done, material name).
+    #: The combined tool opens the file on the Machining tab.
+    flatForMachining = Signal(object, str, str)
+
     def __init__(self, opts: UnfoldOptions | None = None):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} -- Sheet Metal Tool")
@@ -86,6 +96,8 @@ class MainWindow(QMainWindow):
         self._job = None
         self._table = None
         self._picking = False
+        self._new_part = True             # the next refresh opens on recommended stock
+        self.cut_radius_in = DEFAULT_CUT_RADIUS_IN
         # Colouring is remembered PER VIEW. The formed part is a reference --
         # you want it to look like the model, plain and quick to read. The flat
         # is where the feature colours earn their keep, because that is where
@@ -153,6 +165,7 @@ class MainWindow(QMainWindow):
         self.controls.changed.connect(self._recompute)
         self.controls.rescan.connect(self._reopen)
         self.controls.pick_sheet.connect(self._arm_picking)
+        self.controls.stock.stockChanged.connect(self._on_stock_changed)
         rv.addWidget(self.controls)
 
         self.advanced = AdvancedPanel()
@@ -160,7 +173,17 @@ class MainWindow(QMainWindow):
         rv.addWidget(self.advanced)
 
         self.blank = BlankPanel()
-        rv.addWidget(self.blank)
+        blank_box = QGroupBox("Flat Pattern")
+        blank_box.setStyleSheet("QGroupBox { font-weight: bold; }")
+        bl = QVBoxLayout(blank_box)
+        bl.setContentsMargins(4, 4, 4, 4)
+        bl.addWidget(self.blank)
+        rv.addWidget(blank_box)
+
+        self.stock_panel = StockPanel()
+        self.stock_panel.setStyleSheet("QGroupBox { font-weight: bold; }"
+                                       "QGroupBox * { font-weight: normal; }")
+        rv.addWidget(self.stock_panel)
 
         self.tabs = QTabWidget()
         self.t_features = DetailTable()
@@ -217,6 +240,14 @@ class MainWindow(QMainWindow):
         self._views["flat"].setChecked(True)
 
         row.addStretch(1)
+
+        self.btn_machine = QPushButton("Machine flat...")
+        self.btn_machine.setToolTip(
+            "Make the flat pattern a STEP part to machine, with an obround\n"
+            "dogbone relief in every inside corner a cutter of your minimum\n"
+            "cut radius cannot reach, and open it on the Machining tab.")
+        self.btn_machine.clicked.connect(self.machine_flat)
+        row.addWidget(self.btn_machine)
 
         self.btn_export = QPushButton("Export...")
         self.btn_export.clicked.connect(self.export)
@@ -290,6 +321,7 @@ class MainWindow(QMainWindow):
 
     def _enable(self, on: bool) -> None:
         self.btn_export.setEnabled(on)
+        self.btn_machine.setEnabled(on)
         for b in self._views.values():
             b.setEnabled(on)
 
@@ -339,6 +371,9 @@ class MainWindow(QMainWindow):
         self.activity.clear()
         self.blank.clear()
         self.log(f"Opening {name_only(path)}")
+        self._new_part = True
+        self.controls.stock.clear()
+        self.stock_panel.show_stock(None)
         self.source_dir = path.parent
         self.current_path = path
         self.stem = path.stem
@@ -510,6 +545,11 @@ class MainWindow(QMainWindow):
             f"{unit.length(flat.blank_width)}",
             f"t {unit.length(part.thickness)}{gauge}",
         )
+        # The sheet it is cut from: a new part opens on the recommended size.
+        self.controls.stock.set_blank(
+            flat.blank_length, flat.blank_width,
+            part.thickness, new_part=self._new_part)     # measured, as on machining
+        self._new_part = False
         self.blank.set("area", unit.area(area))
         self.blank.set("weight", f"{weight:.3f} kg")
         self.blank.set("bends", str(len(part.bends)) or "0")
@@ -543,6 +583,24 @@ class MainWindow(QMainWindow):
                 f"WARNING: {len(flat.missing_outlines)} flange(s) have no "
                 f"outline and are missing from the flat pattern."
             )
+
+    # -- stock ----------------------------------------------------------
+
+    def _on_stock_changed(self, stock) -> None:
+        from ..materials import get_material
+
+        try:
+            density = get_material(self.opts.material).density
+        except Exception:  # noqa: BLE001 -- the size still stands
+            density = None
+        self.stock_panel.show_stock(stock, density)
+
+    def stock(self):
+        return self.controls.stock.stock()
+
+    def refresh_stock_allowances(self) -> None:
+        """The stock allowances changed (Settings...)."""
+        self.controls.stock.refresh_allowances()
 
     # -- sheet face picking ---------------------------------------------
 
@@ -588,6 +646,50 @@ class MainWindow(QMainWindow):
             {"dxf": True, "step": True, "json": True}, {"stop": False},
         )
         self._job = run_in_thread(worker, self._exported, self._failed, self.log)
+
+    def machine_flat(self) -> None:
+        """The flat as a part to machine: a STEP with dogbone reliefs for the
+        minimum cut radius asked for, opened on the Machining tab."""
+        if self.part is None or self.btn_cancel.isEnabled():
+            return
+        radius, ok = QInputDialog.getDouble(
+            self, "Machine flat",
+            "Minimum cut radius (inches), the smallest cutter's radius.\n"
+            "Every inside corner it cannot reach gets an obround relief\n"
+            "cut into the part:",
+            self.cut_radius_in, 0.005, 2.0, 4)
+        if not ok:
+            return
+        self.cut_radius_in = radius
+        start = (self.source_dir or Path.cwd()) / f"{self.stem}_flat_machined.step"
+        out, _f = QFileDialog.getSaveFileName(
+            self, "Save the flat to machine", str(start), "STEP (*.step *.stp)")
+        if not out:
+            return
+        self.start_machine_flat(radius, Path(out))
+
+    def start_machine_flat(self, radius_in: float, out: Path) -> None:
+        """Write the machinable flat to `out` in the background."""
+        self._apply_options()
+        self._set_busy(True)
+        self.log(f'Making the flat machinable for a {radius_in:g}" minimum cut radius...')
+        worker = MachineFlatWorker(self.part, self.opts, radius_in * 25.4, Path(out),
+                                   {"stop": False})
+        self._job = run_in_thread(worker, self._flat_machined, self._failed, self.log)
+
+    def _flat_machined(self, done) -> None:
+        self._set_busy(False)
+        path, res = done
+        summary = res.summary()
+        self.log(f"Wrote {name_only(path)}: {summary}")
+        for point, why in res.too_narrow:
+            self.log(f"  left as drawn at ({point[0]:.2f}, {point[1]:.2f}) mm: {why}")
+        # Embedded in the combined tool, which opens it on the Machining
+        # tab; the sheet metal tool on its own also says where it went.
+        self.flatForMachining.emit(Path(path), summary, self.opts.material)
+        if self.isWindow():
+            QMessageBox.information(self, "Machine flat",
+                                    f"Wrote {name_only(path)}.\n\n{summary}")
 
     def _exported(self, written: dict) -> None:
         self._set_busy(False)
@@ -688,6 +790,9 @@ def run(opts: UnfoldOptions | None = None, path: Path | None = None) -> int:
 
     app = QApplication.instance() or QApplication([])
     app.setApplicationName(APP_NAME)
+    from partestimator.ui_common import install_wheel_guard
+
+    install_wheel_guard(app)
     window = MainWindow(opts)
     window.show()
     if path is not None:
