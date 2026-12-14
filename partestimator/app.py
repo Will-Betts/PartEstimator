@@ -392,6 +392,7 @@ class UnifiedWindow(QMainWindow):
         self.sheet.btn_open.hide()
         self.sheet.menuBar().clear()
         self.sheet.menuBar().hide()
+        self.sheet.flatForMachining.connect(self._open_machined_flat)
         self.stack.addWidget(self.sheet)
 
         from .machining.ui.main_window import MainWindow as MachWindow
@@ -715,6 +716,31 @@ class UnifiedWindow(QMainWindow):
         self.stack.setCurrentIndex(PAGE_MACHINED)
         self._show_banner(MACHINED, "Opened from the shop tuning library, with its saved inputs.")
 
+    def _open_machined_flat(self, path, summary: str, material: str) -> None:
+        """"Machine flat..." on the Sheet Metal tab wrote the flat, relieved
+        for the cutter: open it on the Machining tab, in the same material.
+        Not classified first -- a flat blank would read as sheet metal."""
+        p = Path(path)
+        if self._future is not None:
+            return
+        self.path = self.source_path = p
+        self._bodies, self._body = [], None
+        self.body_combo.hide()
+        self.detected = None
+        self._loaded_into = {SHEET: None, MACHINED: p}
+        self.lbl_file.setText(p.name)
+        self.setWindowTitle(f"{__appname__} -- {p.name}")
+        self.mode = MACHINED
+        self.mode_tabs.blockSignals(True)
+        self.mode_tabs.setCurrentIndex(PAGE_MACHINED)
+        self.mode_tabs.blockSignals(False)
+        self.stack.setCurrentIndex(PAGE_MACHINED)
+        if material:
+            self.mach.material_combo.setCurrentText(material)
+        self.mach.set_mesh_units(None)
+        self.mach._load_and_process(str(p))
+        self._show_banner(MACHINED, f"The flat pattern, to machine: {summary}")
+
     def _show_banner(self, kind, text: str) -> None:
         self.banner.setStyleSheet(BANNER_STYLE.get(kind, BANNER_STYLE[None]))
         prefix = f"<b>{KIND_LABEL[kind]}</b> &nbsp;" if kind else ""
@@ -743,6 +769,7 @@ class UnifiedWindow(QMainWindow):
         if (self.settings.stock_allowances(), self.settings.fixture()) != old:
             self.settings.apply()
             self.mach.refresh_stock_allowances()
+            self.sheet.refresh_stock_allowances()
         if (self.path is not None and self._future is None
                 and self.settings.sheet_cutoff_in != old_cutoff):
             if QMessageBox.question(
@@ -851,6 +878,9 @@ def run(path: Path | None = None) -> int:
     from . import theme
 
     theme.apply(app)
+    from .ui_common import install_wheel_guard
+
+    install_wheel_guard(app)      # no input anywhere changes under the wheel
     win = UnifiedWindow()
     win.show()
     if path is not None:

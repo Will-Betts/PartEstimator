@@ -75,6 +75,26 @@ class TestFitExtrusion(unittest.TestCase):
         self.assertIsNone(pipeline.fit_extrusion("rectilinear", b, None, plate,
                                                  pts, tris, 0.5 * 6.0))
 
+    def test_a_nearly_square_bar_never_opens_on_hex(self):
+        """Issue #36: a near-square bar fits a hex bar with less material
+        than plate (plate carries a side allowance), but is never cut from
+        one. Hex is only ever picked by hand."""
+        from partestimator.machining.geometry import extrusions as ex
+
+        for s in (0.9, 1.2):
+            sec = [(0, 0), (s, 0), (s, 0.97 * s), (0, 0.97 * s)]
+            b = box(6.0, s, 0.97 * s)
+            pts, tris = prism(sec, 6.0)
+            vol = 0.97 * s * s * 6.0
+            # The control: by material alone, hex wins.
+            raw = ex.best_profile(ex.load_profiles(), b, None, part_volume_in3=vol,
+                                  points_mm=ex._sample(ex.surface_samples(pts, tris)))
+            self.assertEqual(raw.shape, "hex_bar")
+            plate = st.rectilinear_stock(b.extents_mm)
+            self.assertIsNone(pipeline.fit_extrusion("rectilinear", b, None, plate,
+                                                     pts, tris, vol))
+        self.assertNotIn("hex_bar", {p.shape for p in ex.auto_profiles(ex.load_profiles())})
+
     def test_a_profile_that_needs_more_than_plate_is_not_used(self):
         b = box(6.0, 2.0, 2.0)
         pts, tris = prism(L_SECTION, 6.0)

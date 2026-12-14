@@ -5,6 +5,7 @@
                       extrusion profiles)
   material_picker()   a NestedPicker filled from the material library
   guard_wheel()       stop the mouse wheel changing inputs as you scroll past
+                      (any input in the application, windows made later too)
   make_copyable()     a table whose selected cells copy out as a spreadsheet
                       range (Ctrl+C, or right-click > Copy)
 """
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QMenu,
     QSlider,
+    QTabBar,
     QTableWidget,
     QWidget,
 )
@@ -293,34 +295,88 @@ class _WheelGuard(QObject):
     dropdown or number happens to pass under the pointer -- a quiet way to
     enter a wrong value. Inputs still change by clicking, typing and the
     arrow keys.
+
+    Installed on the application, so it covers every window and dialog and
+    every input made after the window was built (table cells, rows added
+    later, the tuning window), not only the ones there when it was set up.
     """
 
     def eventFilter(self, obj, event):  # noqa: N802 -- Qt override
-        if event.type() != QEvent.Wheel:
+        et = event.type()
+        if et == QEvent.Polish:
+            # An input made after guard_wheel ran: the wheel must not give
+            # it focus either (Qt does that before any filter sees the wheel).
+            if isinstance(obj, GUARDED) and obj.focusPolicy() == Qt.WheelFocus:
+                obj.setFocusPolicy(Qt.StrongFocus)
             return False
-        w = obj.parentWidget() if isinstance(obj, QWidget) else None
-        while w is not None and not isinstance(w, QAbstractScrollArea):
-            w = w.parentWidget()
-        if w is not None:
-            QApplication.sendEvent(w.verticalScrollBar(), event)
+        if et != QEvent.Wheel or not isinstance(obj, QWidget):
+            return False
+        guarded = guarded_input(obj)
+        if guarded is None:
+            return False
+        bar = _scroll_bar_for(guarded)
+        if bar is not None:
+            QApplication.sendEvent(bar, event)
         return True
 
 
-GUARDED = (QComboBox, QAbstractSpinBox, QSlider)
+def _scroll_bar_for(w: QWidget):
+    """The vertical scroll bar of the nearest panel round `w` that can
+    scroll, within its window; None when nothing round it scrolls."""
+    w = w.parentWidget()
+    while w is not None:
+        if isinstance(w, QAbstractScrollArea):
+            bar = w.verticalScrollBar()
+            if bar is not None and bar.isVisible() and bar.maximum() > bar.minimum():
+                return bar
+        if w.isWindow():
+            return None
+        w = w.parentWidget()
+    return None
+
+
+#: Inputs the wheel must not change. A tab bar is here too: the wheel over
+#: it flips between tabs.
+GUARDED = (QComboBox, QAbstractSpinBox, QSlider, QTabBar)
+
+
+def guarded_input(w: QWidget) -> QWidget | None:
+    """The input `w` is, or is part of (a spin box's text, an editable
+    dropdown's text), within its own window; None for anything else. A
+    dropdown's open list is a window of its own, so it still scrolls."""
+    while w is not None:
+        if isinstance(w, GUARDED):
+            return w
+        if w.isWindow():
+            return None
+        w = w.parentWidget()
+    return None
+
+
+def install_wheel_guard(app: QApplication | None = None) -> QObject | None:
+    """Guard every input in the application against the wheel (once)."""
+    app = app or QApplication.instance()
+    if app is None:
+        return None
+    guard = getattr(app, "_pe_wheel_guard", None)
+    if guard is None or not isValid(guard):
+        guard = _WheelGuard(app)
+        app.installEventFilter(guard)
+        app._pe_wheel_guard = guard
+    return guard
 
 
 def guard_wheel(root: QWidget) -> int:
-    """Stop the wheel changing any dropdown, number box or slider under
-    `root`. Call after the widgets exist. Returns how many were guarded."""
-    guard = root.findChild(_WheelGuard)
-    if guard is None:
-        guard = _WheelGuard(root)
+    """Stop the wheel changing any dropdown, number box, slider or tab under
+    `root` -- and, through the application-wide guard, any input anywhere,
+    made now or later. Returns how many inputs under `root` there are now."""
+    install_wheel_guard()
     n = 0
     for w in root.findChildren(QWidget):
         if isinstance(w, GUARDED):
-            w.installEventFilter(guard)
             # Wheel no longer gives focus either; a click or Tab does.
-            w.setFocusPolicy(Qt.StrongFocus)
+            if w.focusPolicy() == Qt.WheelFocus:
+                w.setFocusPolicy(Qt.StrongFocus)
             n += 1
     return n
 

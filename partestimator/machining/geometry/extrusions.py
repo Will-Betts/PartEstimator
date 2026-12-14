@@ -914,6 +914,17 @@ FILL_SHORT_FRACTION = 0.10
 #: Solid bars have no legs to leave empty: the least-material one that
 #: holds the part is already the right buy, so they skip the fill check.
 SOLID_SHAPES = ("hex_bar",)
+#: Never picked on their own: a part is only opened on one, or offered one
+#: when Extrusion is chosen, by hand. A nearly square part fits a hex bar
+#: with less material than plate (a plate carries a side allowance, the bar
+#: is just big enough), yet nobody turns a square block from hex; and there is
+#: no reliable sign in the shape that hex is what the part is drawn round.
+NOT_AUTO_SHAPES = ("hex_bar",)
+
+
+def auto_profiles(profiles):
+    """`profiles` without the shapes never picked on their own."""
+    return tuple(p for p in profiles if p.shape not in NOT_AUTO_SHAPES)
 
 
 @dataclass

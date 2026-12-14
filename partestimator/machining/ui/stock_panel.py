@@ -935,13 +935,16 @@ class StockControls(QWidget):
         """The profile that fits this part with the least material, from the
         catalog and the AND / AMS standards alike. One the part reaches
         across if there is one; asked for an extrusion by hand, any that
-        holds it will do."""
-        for fill in (True, False):
-            best = ex.best_profile(ex.load_profiles(), self._rect, self._cyl,
-                                   part_volume_in3=self._part_volume, points_mm=self._points,
-                                   require_fill=fill)
-            if best is not None:
-                return best
+        holds it will do. A hex bar only when nothing else holds the part
+        (ex.NOT_AUTO_SHAPES)."""
+        everything = ex.load_profiles()
+        for pool in (ex.auto_profiles(everything), everything):
+            for fill in (True, False):
+                best = ex.best_profile(pool, self._rect, self._cyl,
+                                       part_volume_in3=self._part_volume,
+                                       points_mm=self._points, require_fill=fill)
+                if best is not None:
+                    return best
         return None
 
     def _show_for_type(self) -> None:

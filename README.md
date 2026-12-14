@@ -381,7 +381,11 @@ overlay, feature row and export all follow it at once.
   less material than that plate, in which case it opens on the profile.
   The part must also reach across the profile's whole outline (within
   1/8", or 10% on a large profile, in both directions): a flat part that
-  only fills one leg of an angle stays on plate. Solid hex bar is exempt.
+  only fills one leg of an angle stays on plate. **Hex bar is never picked
+  on its own**: a nearly square part fits a hex bar with less material than
+  plate (plate carries a side allowance, the bar is only just big enough),
+  but nobody turns a square block from hex. Choose it by hand; switching to
+  Extrusion offers hex only when nothing else holds the part.
   Hover over the stock table for the rule behind the size.
 - **Snap to minimum** gives the part's own bounding box, with no cleanup or
   work-holding allowance. **Snap to recommended** goes back to the rules.
@@ -1093,6 +1097,31 @@ updates, unlike edits to the shipped file, and the fit is done on top of them.
 
 ---
 
+## Sheet metal: stock and machining the flat
+
+**Stock.** The Sheet Metal tab shows stock the way the Machining tab does.
+*Part Inputs* has the sheet's OD/ST, W and L (inches), opening on the
+recommended size, with **Snap to recommended**, **Snap to minimum**, or any
+size typed in. The recommended sheet is the flat blank plus the work-holding
+allowances on W and L (Settings…), rounded up to the next 1/4", at the
+sheet's own thickness. The **Stock Size** box under the flat pattern is a
+table: select the cells and press Ctrl+C, or use **Copy row** / **Copy with
+header**, to paste into Excel as three cells. The stock volume and weight
+are shown below it.
+
+**Machine flat…** (next to Export) makes the flat pattern a part to machine.
+Give it the **minimum cut radius** (the radius of the smallest cutter, 1/16"
+for a 1/8" end mill) and where to save the STEP. Every inside corner that
+cutter cannot reach gets an **obround dogbone relief cut into the part**:
+the cutter runs on along the corner's bisector until its edge touches the
+corner, so the corner is cut clean and the extra cut lies inside the flat,
+where nothing mates with it. The relief is the slot the cutter sweeps, one
+cutter wide; the sharper the corner, the longer the slot. Inside fillets
+smaller than the cutter are relieved the same way. A slot or notch narrower
+than the cutter can't be relieved and is listed in the Log, and holes
+smaller than the cutter are left to be drilled. The file then opens on the
+**Machining** tab, in the same material.
+
 ## Sheet metal DXF: what changed
 
 The DXF now contains **only the flat pattern and the bend lines**, and it is
@@ -1178,10 +1207,12 @@ turned up bugs in the originals. These fixes are included.
 
 ## Things you should know
 
-- **The mouse wheel never changes an input.** Over a dropdown, number box or
-  slider it scrolls the panel instead, so scrolling down the settings cannot
+- **The mouse wheel never changes an input**, anywhere in the tool: both
+  tabs, Shop tuning, Settings and every dialog, including table cells and
+  inputs added after a window opens. Over a dropdown, number box, slider or
+  tab bar it scrolls the panel instead, so scrolling down the settings cannot
   change a value by accident. Change inputs by clicking, typing or with the
-  arrow keys.
+  arrow keys. An open dropdown list still scrolls.
 - **Each tab keeps everything you enter in one place**, under *Part Inputs*
   at the top of the left panel, with the results below it. In the machining
   tab, the 3D display toggles moved to the bar under the viewer. When a new

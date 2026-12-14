@@ -273,6 +273,41 @@ class ExportWorker(_BaseWorker):
         return written
 
 
+class MachineFlatWorker(_BaseWorker):
+    """The flat as a STEP part to machine, with dogbone reliefs for the
+    minimum cut radius (occ.machinable). Returns (path, MachinableResult)."""
+
+    def __init__(self, part, opts, radius_mm: float, path: Path, flag: dict):
+        super().__init__(flag)
+        self.part = part
+        self.opts = opts
+        self.radius_mm = float(radius_mm)
+        self.path = Path(path)
+
+    def work(self):
+        from ..occ.machinable import write_machinable
+
+        stage = self._stage()
+        solid = getattr(self.part, "flat_solid", None)
+        if solid is None:
+            if self.part.flat is None:
+                from ..occ.flatten import build_flat
+                from ..unfold import solve
+
+                stage("Building the flat solid...")
+                result = solve(self.part, self.opts)
+                self.part.base_flange = result.base
+                self.part.transforms = result.transforms
+                self.part.flat = build_flat(self.part, result, self.opts)
+                stage.done()
+            solid = self.part.flat.solid
+        stage.check_cancelled()
+        stage("Cutting the reliefs...")
+        res = write_machinable(solid, self.radius_mm, self.path)
+        stage.done(f"{len(res.reliefs)} relief(s)")
+        return self.path, res
+
+
 class _Relay(QObject):
     """Carries a worker's signals back to the UI thread.
 

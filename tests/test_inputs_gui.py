@@ -173,6 +173,11 @@ class TestWheelGuard(QtCase):
 
     def test_unguarded_spin_box_would_have_changed(self):
         """The control: proves the wheel events above are real ones."""
+        from partestimator.ui_common import install_wheel_guard
+
+        guard = install_wheel_guard()
+        self.app.removeEventFilter(guard)
+        self.addCleanup(self.app.installEventFilter, guard)
         spin = QDoubleSpinBox()
         spin.setRange(0, 100)
         spin.setValue(50)
@@ -181,6 +186,57 @@ class TestWheelGuard(QtCase):
         self.wheel(spin)
         spin.hide()
         self.assertNotEqual(spin.value(), 50)
+
+
+    def test_inputs_made_later_and_in_other_windows_are_guarded(self):
+        """The guard is the application's: a dropdown added to a window
+        after it was built, in a dialog of its own, or in a table cell, a
+        spin box's own text, and a tab bar all ignore the wheel."""
+        from PySide6.QtWidgets import QDialog, QTabWidget, QTableWidget
+
+        from partestimator.ui_common import guard_wheel, guarded_input
+
+        guard_wheel(QWidget())                  # installs the app-wide guard
+        dlg = QDialog()
+        lay = QVBoxLayout(dlg)
+        combo = QComboBox()
+        combo.addItems(["a", "b", "c"])
+        combo.setCurrentIndex(1)
+        lay.addWidget(combo)
+        table = QTableWidget(1, 1)
+        cell = QComboBox()
+        cell.addItems(["x", "y", "z"])
+        cell.setCurrentIndex(1)
+        table.setCellWidget(0, 0, cell)
+        lay.addWidget(table)
+        spin = QDoubleSpinBox()
+        spin.setRange(0, 100)
+        spin.setValue(50)
+        lay.addWidget(spin)
+        tabs = QTabWidget()
+        for name in ("one", "two", "three"):
+            tabs.addTab(QWidget(), name)
+        tabs.setCurrentIndex(1)
+        lay.addWidget(tabs)
+        dlg.show()
+        self.addCleanup(dlg.close)
+        QApplication.processEvents()
+        self.assertEqual(combo.focusPolicy(), Qt.StrongFocus)
+        self.assertIs(guarded_input(spin.lineEdit()), spin)
+        for up in (True, False):
+            for w in (combo, cell, spin, spin.lineEdit(), tabs.tabBar()):
+                self.wheel(w, up)
+        self.assertEqual(combo.currentIndex(), 1)
+        self.assertEqual(cell.currentIndex(), 1)
+        self.assertEqual(spin.value(), 50)
+        self.assertEqual(tabs.currentIndex(), 1)
+
+    def test_an_open_dropdown_list_still_scrolls(self):
+        from partestimator.ui_common import guarded_input
+
+        combo = QComboBox()
+        combo.addItems([str(i) for i in range(50)])
+        self.assertIsNone(guarded_input(combo.view()))
 
 
 class TestStockControls(QtCase):

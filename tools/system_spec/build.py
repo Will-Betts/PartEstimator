@@ -208,7 +208,10 @@ def build_html(L: Live) -> str:
         "<b>sheet metal</b> (bent or flat blank at gauge thickness) or <b>machined</b>, and "
         "opens it on the matching tab. The user can override the decision.",
         "<b>Sheet Metal tab:</b> recognises the bends, develops the flat pattern with "
-        "K-factor bend allowances, and exports DXF, STEP and a report.",
+        "K-factor bend allowances, sizes the sheet stock, and exports DXF, STEP and a "
+        "report. <b>Machine flat</b> writes the flat as a STEP with an obround dogbone "
+        "relief in every inside corner the minimum cut radius cannot reach, and opens it "
+        "on the Machining tab.",
         "<b>Machining tab:</b> measures the part (volume, faces, holes, radii, walls, turned "
         "profile), sizes the stock (plate, bar or a standard extrusion), and builds a "
         "<b>door-to-door cycle-time estimate</b> term by term from published cutting data.",
@@ -400,7 +403,9 @@ def build_html(L: Live) -> str:
     add("<p>The user can choose <b>minimum</b> (the bare envelope), a <b>custom</b> size, plate "
         "or bar, and reorient the stock. A standard <b>extrusion</b> is chosen automatically "
         "when one holds the whole part, fills its outline (no more than 1/8\" or 10% short "
-        "anywhere) and needs less material than the plate. The stock volume feeds the "
+        "anywhere) and needs less material than the plate; never a hex bar, which a nearly "
+        "square part fits with less material than plate but is not cut from (hex is chosen "
+        "by hand). The stock volume feeds the "
         "roughing terms and the load/unload weight. With tabbed fixturing on, the plate "
         "grows wherever it must to leave a frame round the channel (section 9).</p>")
     add("<p><b>Extrusion sections and fit.</b> A profile's section is drawn with its root "
