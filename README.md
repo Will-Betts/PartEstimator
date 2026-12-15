@@ -138,7 +138,7 @@ override it, set `$env:PE_PYTHON` or put the full path to `python.exe` in
 |---|---|
 | `pe.ps1` | The entry point (see above). The `PIP_*` settings it applies last only while it runs; your shell is left as it was. |
 | `installed-lock.txt` | Written by the first `setup`: the exact package set that resolved. Later setups install from it. It is discarded when `requirements.txt` changes. |
-| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances, the tabbed-fixturing standard and the units for mesh files. |
+| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances, the tabbed-fixturing standard, the default units and the units for mesh files. |
 | `part_estimator.log` | Log of the last run (operations and counts only, no file paths). |
 | `last_error.log` | Written only if the app fails to start. |
 
@@ -158,6 +158,13 @@ To uninstall, delete this folder.
 
 0.190" matches the machining tool's own rule ("sheet bought to gauge, never
 faced"). To change the cutoff, use **Settings…**.
+
+**Units.** Both tabs open in the **Default units** set in *Settings… >
+General*: inches as shipped, or millimetres. This applies whatever unit the
+file was drawn in, so a part drawn in mm still shows in inches. Each tab can
+still be switched for the part in hand: *Units* in the Sheet Metal tab's Part
+Inputs (where "auto (from file)" follows the file), or the unit box on the
+Machining tab.
 
 **How uniform thickness is measured:** rays are fired straight through the
 material from points spread across every face, in proportion to each face's
@@ -1107,7 +1114,10 @@ allowances on W and L (Settings…), rounded up to the next 1/4", at the
 sheet's own thickness. The **Stock Size** box under the flat pattern is a
 table: select the cells and press Ctrl+C, or use **Copy row** / **Copy with
 header**, to paste into Excel as three cells. The stock volume and weight
-are shown below it.
+are shown below it. In the 3D view the flat sits in its stock, a translucent
+blue sheet centred on the blank and labelled with its size. That is on by
+default. As on the Machining tab, the ticks under the view switch **Stock
+size** and **Bounding box** (the blank's own box, grey) on and off.
 
 **Machine flat…** (next to Export) makes the flat pattern a part to machine.
 Give it the **minimum cut radius** (the radius of the smallest cutter, 1/16"

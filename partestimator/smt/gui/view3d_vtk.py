@@ -21,10 +21,14 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from partestimator.machining.ui.viewer import (
+    BOX_COLOR,
     EDGE_COLOR,
     EDGE_LINE_WIDTH,
     PART_COLOR,
     SHADING_FEATURE_ANGLE,
+    STOCK_FILL_COLOR,
+    STOCK_FILL_OPACITY,
+    STOCK_LINE_COLOR,
     _dash_segments,
     _dashed_polydata,
     _line_polydata,
@@ -34,7 +38,9 @@ from partestimator.machining.ui.viewer import (
 from .colours import ROLE_COLOURS
 
 HIGHLIGHT = (0.20, 0.72, 0.35)
-BOX_COLOR = (0.12, 0.40, 0.90)          # same blue as the machining stock outline
+# As on the machining tab: the bounding box a grey dashed outline, the stock
+# a translucent light-blue body with a blue dashed outline.
+BOX_LABEL_COLOR = (0.30, 0.30, 0.30)
 LABEL_COLOR = (0.10, 0.25, 0.55)
 CLICK_TOLERANCE_PX = 4
 
@@ -63,7 +69,8 @@ class View3D(QWidget):
 
         self.colour_by_feature = True
         self.show_edges = True
-        self.show_box = True
+        self.show_box = False                # the bounding box, off by default
+        self.show_stock = True               # the stock, on by default
         self._scene = None
         self._roles: dict = {}
         self._mesh = None
@@ -73,6 +80,8 @@ class View3D(QWidget):
         self._box_actors: list = []
         self._box = None
         self._box_labels = ()
+        self._stock = None
+        self._stock_labels = ()
         self._highlight = None
         self._press = None
 
@@ -147,6 +156,19 @@ class View3D(QWidget):
 
     def set_show_box(self, on: bool) -> None:
         self.show_box = bool(on)
+        self._draw_box()
+        self.plotter.render()
+
+    def set_stock_box(self, lo=None, hi=None, labels=()) -> None:
+        """The stock the flat is cut from, as an axis-aligned box (mm)."""
+        self._stock = None if lo is None or hi is None else (np.asarray(lo, float),
+                                                            np.asarray(hi, float))
+        self._stock_labels = tuple(labels)
+        self._draw_box()
+        self.plotter.render()
+
+    def set_show_stock(self, on: bool) -> None:
+        self.show_stock = bool(on)
         self._draw_box()
         self.plotter.render()
 
@@ -228,11 +250,23 @@ class View3D(QWidget):
         for a in self._box_actors:
             self.plotter.remove_actor(a)
         self._box_actors = []
-        if not (self.show_box and self._box is not None and self._mesh is not None):
+        if self._mesh is None:
             return
-        lo, hi = self._box
+        if self.show_stock and self._stock is not None:
+            self._draw_one(self._stock, self._stock_labels, STOCK_LINE_COLOR,
+                           LABEL_COLOR, fill=True)
+        if self.show_box and self._box is not None:
+            self._draw_one(self._box, self._box_labels, BOX_COLOR, BOX_LABEL_COLOR)
+
+    def _draw_one(self, box, labels, line_color, label_color, fill=False) -> None:
+        lo, hi = box
         corners = np.array([[x, y, z] for x in (lo[0], hi[0])
                             for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        if fill:
+            body = pv.Box(bounds=(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]))
+            self._box_actors.append(self.plotter.add_mesh(
+                body, color=STOCK_FILL_COLOR, opacity=STOCK_FILL_OPACITY,
+                lighting=False, pickable=False))
         diag = float(np.linalg.norm(hi - lo)) or 1.0
         segs = []
         for a in range(8):
@@ -241,16 +275,16 @@ class View3D(QWidget):
                     segs += _dash_segments(corners[a], corners[b], diag * 0.02)
         if segs:
             self._box_actors.append(_style_line_actor(self.plotter.add_mesh(
-                _dashed_polydata(segs), color=BOX_COLOR, line_width=1.5, lighting=False)))
-        labels = list(self._box_labels)
+                _dashed_polydata(segs), color=line_color, line_width=1.5,
+                lighting=False)))
         pts, texts = [], []
-        for text, (a, b) in zip(labels, ((0, 4), (0, 2), (0, 1))):
+        for text, (a, b) in zip(list(labels), ((0, 4), (0, 2), (0, 1))):
             if text:
                 pts.append((corners[a] + corners[b]) / 2.0)
                 texts.append(text)
         if pts:
             self._box_actors.append(self.plotter.add_point_labels(
-                np.array(pts), texts, font_size=12, text_color=LABEL_COLOR,
+                np.array(pts), texts, font_size=12, text_color=label_color,
                 shape=None, show_points=False, always_visible=True))
 
     # -- picking ----------------------------------------------------------------
