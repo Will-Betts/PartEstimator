@@ -282,6 +282,45 @@ class TestSheetWindowStock(unittest.TestCase):
         w.stock_panel.table.selectAll()
         self.assertEqual(selection_tsv(w.stock_panel.table), "0.090\t5.000\t7.000")
 
+    def test_the_view_shows_the_stock_not_the_bounding_box(self):
+        """Issue 39: the stock drawn by default, the bounding box on a tick."""
+        import numpy as np
+
+        w = self.w
+        v = w.view3d
+        self.assertTrue(w.chk_stock.isChecked())
+        self.assertFalse(w.chk_box.isChecked())
+        self.assertTrue(v.show_stock)
+        self.assertFalse(v.show_box)
+        self.assertEqual(w._current_view, "flat")
+        # 5 x 7 in sheet round the 4 x 6 blank, concentric with it.
+        lo, hi = v._stock
+        blo, bhi = v._box
+        np.testing.assert_allclose((lo + hi) / 2, (blo + bhi) / 2, atol=1e-6)
+        size, bsize = hi - lo, bhi - blo
+        long_axis = 0 if bsize[0] >= bsize[1] else 1
+        self.assertAlmostEqual(size[long_axis], 7.0 * 25.4, places=3)
+        self.assertAlmostEqual(size[1 - long_axis], 5.0 * 25.4, places=3)
+        self.assertAlmostEqual(size[2], bsize[2], delta=0.01)
+        drawn = len(v._box_actors)
+        self.assertGreater(drawn, 0)
+        # Both ticked draws both; neither draws nothing.
+        w.chk_box.setChecked(True)
+        self.assertGreater(len(v._box_actors), drawn)
+        w.chk_box.setChecked(False)
+        w.chk_stock.setChecked(False)
+        self.assertEqual(v._box_actors, [])
+        w.chk_stock.setChecked(True)
+        # The box follows a size typed in.
+        w.controls.stock.spin_l.setValue(9.0)
+        lo, hi = v._stock
+        self.assertAlmostEqual((hi - lo)[long_axis], 9.0 * 25.4, places=3)
+        # Not on the formed part.
+        w.show_view("folded")
+        self.assertIsNone(v._stock)
+        w.show_view("flat")
+        self.assertIsNotNone(v._stock)
+
     def test_snap_and_type_a_size(self):
         from partestimator.machining.geometry import stock as st
 

@@ -129,6 +129,35 @@ class TestUnifiedLogic(unittest.TestCase):
             w.edit_settings()
         self.assertIn("read-only", warn.call_args[0][2])
 
+    def test_default_units_reach_both_tabs(self):
+        """Issue 40: the sheet metal tab opens on the default units too, not
+        on the file's (it followed the file, so mm parts came up in mm)."""
+        w = self.w
+        self.assertEqual(w.settings.default_units, "in")
+        self.assertEqual(w.mach.unit_combo.currentText(), "in")
+        self.assertEqual(w.sheet.controls.units.currentText(), "inch")
+        opts = w.sheet.controls.apply_to(w.sheet.opts)
+        self.assertEqual(opts.display_units, "in")      # not "auto": the file's
+
+        def pick(unit):
+            def run(dlg):
+                dlg.default_units.setCurrentIndex(dlg.default_units.findData(unit))
+                return QDialog.Accepted
+            return mock.patch.object(self.mod.SettingsDialog, "exec", run)
+
+        self.addCleanup(w.apply_default_units)
+        self.addCleanup(setattr, w.settings, "default_units", "in")
+        with pick("mm"):
+            w.edit_settings()
+        self.assertEqual(w.settings.default_units, "mm")
+        self.assertEqual(w.mach.unit_combo.currentText(), "mm")
+        self.assertEqual(w.sheet.controls.units.currentText(), "mm")
+        self.assertIn('"default_units": "mm"',
+                      (self.tmp / "settings.json").read_text(encoding="utf-8"))
+        with pick("in"):
+            w.edit_settings()
+        self.assertEqual(w.sheet.controls.units.currentText(), "inch")
+
     # -- tabs and opening ---------------------------------------------------
 
     def test_tab_clicks(self):

@@ -111,6 +111,12 @@ class TestSettingsFile(Restore):
         self.assertEqual(s.sheet_cutoff_in, 0.1)
         self.assertEqual(s.stock_allowances(), st.DEFAULT_ALLOWANCES)
 
+    def test_default_units(self):
+        self.assertEqual(Settings().default_units, "in")
+        for raw, want in (("mm", "mm"), ("in", "in"), ("auto", "in"), (3, "in")):
+            self.path.write_text(json.dumps({"default_units": raw}), encoding="utf-8")
+            self.assertEqual(Settings.load(self.path).default_units, want, raw)
+
     def test_bad_values_fall_back_one_by_one(self):
         self.path.write_text(json.dumps({"stock_length_pad_in": -1, "stock_width_pad_in": "x",
                                          "stock_thickness_pad_in": 0.25}), encoding="utf-8")

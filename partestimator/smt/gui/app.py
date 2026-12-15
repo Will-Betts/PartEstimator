@@ -285,10 +285,20 @@ class MainWindow(QMainWindow):
         self.chk_colour.toggled.connect(self._colour_toggled)
         row.addWidget(self.chk_colour)
 
+        # As on the machining tab: the stock on, the bounding box off.
         self.chk_box = QCheckBox("Bounding box")
-        self.chk_box.setChecked(True)
+        self.chk_box.setChecked(False)
+        self.chk_box.setToolTip("Grey dashed outline of the flat blank's bounding box.")
         self.chk_box.toggled.connect(self.view3d.set_show_box)
         row.addWidget(self.chk_box)
+
+        self.chk_stock = QCheckBox("Stock size")
+        self.chk_stock.setChecked(True)
+        self.chk_stock.setToolTip(
+            "Translucent blue sheet the flat is cut from (Stock in Part Inputs),\n"
+            "drawn concentric with the blank.")
+        self.chk_stock.toggled.connect(self.view3d.set_show_stock)
+        row.addWidget(self.chk_stock)
 
         row.addStretch(1)
         self.hint = QLabel("left-drag rotate   middle-drag pan   wheel zoom   click to pick")
@@ -476,6 +486,7 @@ class MainWindow(QMainWindow):
             self._apply_box(scene)
         else:
             self.view3d.set_box(None)
+            self.view3d.set_stock_box(None)
 
     def _apply_box(self, scene) -> None:
         if self.part is None:
@@ -495,6 +506,33 @@ class MainWindow(QMainWindow):
         if expected > 0 and abs(measured - expected) > max(0.02 * expected, 1e-4):
             labels[2] += f"  (detected {unit.length(expected, False)})"
         self.view3d.set_box(lo, hi, tuple(labels))
+        self._apply_stock_box(lo, hi, unit)
+
+    def _apply_stock_box(self, lo=None, hi=None, unit=None) -> None:
+        """The stock round the flat, concentric with its box: L along the
+        blank's long side (as blank_length is), W across it, ST through it."""
+        if lo is None:
+            if self.part is None or self._current_view != "flat" \
+                    or "flat" not in self.scenes:
+                return
+            from ..report import resolve_unit
+
+            lo, hi = (np.asarray(v, float) for v in self.scenes["flat"][0].bounds())
+            unit = resolve_unit(self.part, self.opts)
+        stock = self.stock()
+        if stock is None:
+            self.view3d.set_stock_box(None)
+            return
+        mm = 25.4
+        length = stock.length_in * mm
+        width = (stock.width_in or 0.0) * mm
+        thick = stock.thickness_or_diameter_in * mm
+        size = hi - lo
+        ext = np.array([length, width, thick]) if size[0] >= size[1] \
+            else np.array([width, length, thick])
+        centre = (lo + hi) / 2.0
+        labels = tuple(unit.length(float(v)) for v in ext)
+        self.view3d.set_stock_box(centre - ext / 2.0, centre + ext / 2.0, labels)
 
     # -- results --------------------------------------------------------
 
@@ -594,6 +632,10 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001 -- the size still stands
             density = None
         self.stock_panel.show_stock(stock, density)
+        try:
+            self._apply_stock_box()
+        except Exception:  # noqa: BLE001 -- the drawing is a convenience
+            LOGGER.exception("stock box failed to draw")
 
     def stock(self):
         return self.controls.stock.stock()

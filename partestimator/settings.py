@@ -51,6 +51,7 @@ MAX_PAD_IN = 12.0
 #: The allowed values of each text setting (the first is the default).
 CHOICES = {
     "mesh_units": ("ask", "mm", "in", "cm", "m"),
+    "default_units": ("in", "mm"),
 }
 
 #: Allowed range of each number in the file; anything else falls back.
@@ -106,6 +107,9 @@ class Settings:
     # How to read a mesh file that carries no units (STL, OBJ, PLY, OFF):
     # "ask" each time, or always one of the units in MESH_UNITS.
     mesh_units: str = "ask"
+    # The units both tabs open on, whatever unit the file was drawn in.
+    # Each tab can still be switched for the part in hand.
+    default_units: str = "in"
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":

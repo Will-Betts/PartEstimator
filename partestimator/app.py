@@ -51,6 +51,7 @@ PAGE_SHEET, PAGE_MACHINED = 0, 1
 SPEC_FILE = "PartEstimator_System_Spec.pdf"
 MESH_UNIT_LABELS = (("ask", "Ask each time"), ("mm", "Millimetres"), ("in", "Inches"),
                     ("cm", "Centimetres"), ("m", "Metres"))
+DEFAULT_UNIT_LABELS = (("in", "Inches"), ("mm", "Millimetres"))
 TAB_INDEX = {0: "sheet_metal", 1: "machined"}
 
 BANNER_STYLE = {
@@ -96,6 +97,16 @@ class SettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
         tabs.addTab(page, "General")
+        self.default_units = QComboBox()
+        for value, label in DEFAULT_UNIT_LABELS:
+            self.default_units.addItem(label, value)
+        self.default_units.setCurrentIndex(
+            max(0, self.default_units.findData(settings.default_units)))
+        self.default_units.setToolTip(
+            "What both tabs show sizes in, whatever unit the file was drawn in.\n"
+            "Either tab can still be switched for the part in hand.")
+        form.addRow("Default units:", self.default_units)
+
         self.cutoff = QDoubleSpinBox()
         self.cutoff.setDecimals(3)
         self.cutoff.setRange(0.010, 1.000)
@@ -210,6 +221,7 @@ class SettingsDialog(QDialog):
         settings.min_tabs = int(self.min_tabs.value())
         settings.fixture_enabled = self.fixture_enabled.isChecked()
         settings.mesh_units = str(self.mesh_units.currentData())
+        settings.default_units = str(self.default_units.currentData())
         if settings.channel_depth_2_in <= settings.channel_depth_1_in:
             settings.channel_depth_2_in = settings.channel_depth_1_in + 0.125
 
@@ -406,6 +418,14 @@ class UnifiedWindow(QMainWindow):
         outer.addWidget(self.stack, 1)
         self.setCentralWidget(central)
         self._menu()
+        self.apply_default_units()
+
+    def apply_default_units(self) -> None:
+        """Both tabs on the units in Settings. The sheet metal tab used to
+        follow the file, so a part drawn in mm came up in mm."""
+        unit = self.settings.default_units
+        self.mach.unit_combo.setCurrentText(unit)
+        self.sheet.controls.units.setCurrentText("inch" if unit == "in" else "mm")
 
     def _tab_clicked(self, index: int) -> None:
         if index < 0:
@@ -760,6 +780,7 @@ class UnifiedWindow(QMainWindow):
         if dlg.exec() != QDialog.Accepted:
             return
         old_cutoff = self.settings.sheet_cutoff_in
+        old_units = self.settings.default_units
         old = (self.settings.stock_allowances(), self.settings.fixture())
         dlg.apply_to(self.settings)
         try:
@@ -770,6 +791,8 @@ class UnifiedWindow(QMainWindow):
             self.settings.apply()
             self.mach.refresh_stock_allowances()
             self.sheet.refresh_stock_allowances()
+        if self.settings.default_units != old_units:
+            self.apply_default_units()
         if (self.path is not None and self._future is None
                 and self.settings.sheet_cutoff_in != old_cutoff):
             if QMessageBox.question(
