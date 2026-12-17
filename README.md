@@ -1020,9 +1020,10 @@ with the part, whichever kind it really was.
 **Thin parts.** `thin_part_op_min` (Thin part, per operation) is the extra
 time a milled part with thin walls or floors takes in each operation: soft
 jaws or a vacuum plate, light step-downs, chatter, checking it has not
-moved. It is scaled by how thin the part is: none at a median wall of
-`thin_part_wall_in` (0.25") and thicker, the full figure as the walls go
-to nothing, so a part with 0.125" walls gets half. It is 0 as shipped and
+moved. It is scaled by the part's thin area fraction, the share of the
+scanned surface under 1/16" that the part diagnostic reports: none below
+1%, so a part the diagnostic shows no thin area for is never charged, and
+a part with 40% of its area thin gets 40% of the figure. It is 0 as shipped and
 ticked for the standard Fit. On a real library of 30 milled parts the
 misses followed wall thickness more than anything else (parts under 0.2"
 ran 1.5 to 2.8 times their estimate), and fixed time per operation

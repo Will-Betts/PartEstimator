@@ -902,8 +902,8 @@ def build_html(L: Live) -> str:
         "set by hand and never fitted, like every value typed into the In use column of "
         "the Shop tuning window, which writes a manual row to shop_tuning.csv.",
         "Thin milled parts take extra time per operation (thin_part_op_min, 0 as shipped, "
-        "fitted): scaled by thinness, 0 at a median wall of thin_part_wall_in (0.25 in) and "
-        "rising to 1 as the walls go to nothing. On a real library the misses followed wall "
+        "fitted): scaled by the thin area fraction, the share of the scanned surface under "
+        "1/16 in (0 below 1%). On a real library the misses followed wall "
         "thickness more than anything else, and fixed time per operation explained them "
         "better on parts left out than slower cutting did. calibrate_turning (Turned cutting "
         "x) multiplies every cutting term of a turned part and only lathe parts move it, so "

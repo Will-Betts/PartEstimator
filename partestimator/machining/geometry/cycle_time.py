@@ -276,22 +276,25 @@ def between_operations_minutes(profile, operations: int) -> float:
 def thin_part_minutes(profile, features: dict, operations: int):
     """(minutes, thinness) for a thin milled part: the setup care a part
     with thin walls or floors takes in each operation -- soft jaws or a
-    vacuum plate, light step-downs, chatter, checking it has not moved --
-    which grows with how thin it is, not with how much is cut. thinness is
-    0 at a median wall of thin_part_wall_in and thicker, rising to 1 as the
-    walls go to nothing; minutes = thin_part_op_min x thinness x
-    operations. 0 as shipped."""
+    vacuum plate, light step-downs, chatter, checking it has not moved.
+    thinness is the thin-wall scan's thin_area_fraction: the share of the
+    measured surface below the scan threshold (1/16"), the same figure the
+    part diagnostic shows. It is 0 below MIN_THIN_AREA_FRACTION, where the
+    part is not flagged thin-walled; minutes = thin_part_op_min x thinness
+    x operations. 0 as shipped."""
     per = max(profile.get("thin_part_op_min", 0.0), 0.0) if profile else 0.0
-    t0 = profile.get("thin_part_wall_in", THIN_PART_WALL_IN) if profile else THIN_PART_WALL_IN
-    wall = features.get("wall_thickness_median_in")
-    if t0 <= 0 or wall is None or float(wall) <= 0:
+    frac = features.get("thin_area_fraction")
+    if frac is None:
         return 0.0, 0.0
-    thinness = min(max((t0 - float(wall)) / t0, 0.0), 1.0)
+    thinness = min(max(float(frac), 0.0), 1.0)
+    if thinness < MIN_THIN_AREA_FRACTION:
+        return 0.0, 0.0
     return per * thinness * max(int(operations), 1), thinness
 
 
-#: Median wall thickness (in) below which a milled part counts as thin.
-THIN_PART_WALL_IN = 0.25
+#: Below this thin area fraction the part is not thin-walled (matches
+#: features.MIN_THIN_AREA_FRACTION and the has_thin_walls flag).
+MIN_THIN_AREA_FRACTION = 0.01
 
 
 def fixture_plan(results: dict | None):
@@ -426,7 +429,7 @@ class CycleEstimate:
                          f"chips, re-clamp"))
         if self.thin_part_minutes > 0:
             rows.append(("Thin part", f"{self.thin_part_minutes:,.2f} min",
-                         f"thin walls ({self.thinness:.0%} of thin_part_op_min) x "
+                         f"{self.thinness:.0%} of area thin x thin_part_op_min x "
                          f"{self.operations} op(s): workholding, light cuts"))
         if self.part_overhead_minutes > 0:
             rows.append(("Per-part overhead", f"{self.part_overhead_minutes:,.2f} min",
