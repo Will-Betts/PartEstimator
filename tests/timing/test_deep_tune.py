@@ -373,8 +373,8 @@ class TestLinearCrossCheck(unittest.TestCase):
 
 def shop_parts(truth, n, rng, noise=0.05, materials=(AL, AL, AL2, SS, SS, ST), walls=False):
     """`n` varied milled parts whose measured times are `truth`'s estimates,
-    with a little lognormal scatter. With `walls`, each has a median wall
-    thickness too, from 0.05 to 0.6 in."""
+    with a little lognormal scatter. With `walls`, each has a thin area
+    fraction too, from 0 to 0.8."""
     out = []
     for i in range(n):
         vol = float(np.exp(rng.uniform(math.log(1.0), math.log(30.0))))
@@ -387,7 +387,7 @@ def shop_parts(truth, n, rng, noise=0.05, materials=(AL, AL, AL2, SS, SS, ST), w
             hole_count=len(holes), hole_distinct_diameters=1 if holes else 0,
             hole_total_depth_in=sum(h.depth_mm for h in holes) / 25.4)
         if walls:
-            feats["wall_thickness_median_in"] = float(rng.uniform(0.05, 0.6))
+            feats["thin_area_fraction"] = float(rng.uniform(0.0, 0.8))
         mat = materials[i % len(materials)]
         e = tuning.Entry(part=f"p{i:02d}", id=f"id{i}", material=mat,
                          operations=1 + i % 2, finish_uin=63.0)

@@ -2568,8 +2568,8 @@ def _attributes(p: Prepared, est):
         "hole count": float(f.get("hole_count") or 0.0),
         "finished area": total_area,
         "edge length": float(f.get("convex_edge_length_in") or 0.0),
-        **({"wall thickness": float(f["wall_thickness_median_in"])}
-           if f.get("wall_thickness_median_in") else {}),
+        **({"thin area": float(f["thin_area_fraction"])}
+           if f.get("thin_area_fraction") is not None else {}),
         **({"sharp edge length": float(f.get("detail_edge_length_in") or 0.0),
             "face regions": float(f.get("detail_region_count") or 0)}
            if "detail_region_count" in f else {}),
@@ -2620,7 +2620,7 @@ def _remedies(attr: str, group: str, part_material: str = "") -> list[str]:
         "hole count": ["hole_position_s", "calibrate_holes"],
         "finished area": ["calibrate_finishing"],
         "edge length": ["deburr_rate_ipm", "detail_edge_s_per_in"],
-        "wall thickness": ["thin_part_op_min"],
+        "thin area": ["thin_part_op_min"],
         "sharp edge length": ["detail_edge_s_per_in", "detail_face_s"],
         "face regions": ["detail_face_s", "detail_edge_s_per_in"],
         "estimated time": ["part_overhead_min", "load_unload_base_min"],

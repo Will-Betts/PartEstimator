@@ -366,16 +366,25 @@ class ThinPart(unittest.TestCase):
     """thin_part_op_min: setup care for thin milled parts, per operation."""
 
     def test_none_as_shipped_or_for_thick_walls(self):
-        thin = prismatic_features(wall_thickness_median_in=0.125)
+        thin = prismatic_features(thin_area_fraction=0.5)
         self.assertEqual(run(thin, make_profile()).thin_part_minutes, 0.0)
-        thick = prismatic_features(wall_thickness_median_in=0.5)
-        self.assertEqual(run(thick, make_profile(thin_part_op_min=10.0)).thin_part_minutes, 0.0)
+        for frac in (0.0, 0.005):
+            thick = prismatic_features(thin_area_fraction=frac)
+            self.assertEqual(run(thick, make_profile(thin_part_op_min=10.0))
+                             .thin_part_minutes, 0.0)
+
+    def test_median_wall_alone_does_not_charge(self):
+        # A thin median wall with no area under the scan threshold is not
+        # a thin part: the diagnostic shows no thin area, so no charge.
+        feats = prismatic_features(wall_thickness_median_in=0.125, thin_area_fraction=0.0)
+        self.assertEqual(run(feats, make_profile(thin_part_op_min=10.0))
+                         .thin_part_minutes, 0.0)
         self.assertEqual(run(prismatic_features(), make_profile(thin_part_op_min=10.0))
                          .thin_part_minutes, 0.0)
 
     def test_scales_with_thinness_and_operations(self):
-        prof = make_profile(thin_part_op_min=10.0, thin_part_wall_in=0.25)
-        feats = prismatic_features(wall_thickness_median_in=0.125)
+        prof = make_profile(thin_part_op_min=10.0)
+        feats = prismatic_features(thin_area_fraction=0.5)
         one = run(feats, prof, operations=1)
         two = run(feats, prof, operations=2)
         self.assertAlmostEqual(one.thinness, 0.5)
