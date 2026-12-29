@@ -119,6 +119,18 @@ class SettingsDialog(QDialog):
             "sheet metal; thicker is machined plate. Bent parts are always "
             "sheet metal."))
 
+        self.bend_tol = QDoubleSpinBox()
+        self.bend_tol.setDecimals(3)
+        self.bend_tol.setRange(0.000, 1.000)
+        self.bend_tol.setSingleStep(0.005)
+        self.bend_tol.setSuffix(" in")
+        self.bend_tol.setValue(settings.bend_radius_tol_in)
+        form.addRow("Bend radius match tolerance:", self.bend_tol)
+        form.addRow(_note(
+            "A bend is put on an in-house tool automatically only when the "
+            "tool's radius is within this of the modelled radius. Any tool can "
+            "still be picked by hand on the Bends tab."))
+
         form.addRow(QLabel("<b>Machining stock allowances</b>"))
         self.pads = {}
         rows = (
@@ -216,6 +228,7 @@ class SettingsDialog(QDialog):
     def apply_to(self, settings: Settings) -> None:
         """Copy what was entered into `settings`."""
         settings.sheet_cutoff_in = float(self.cutoff.value())
+        settings.bend_radius_tol_in = float(self.bend_tol.value())
         for key, spin in {**self.pads, **self.fx}.items():
             setattr(settings, key, float(spin.value()))
         settings.min_tabs = int(self.min_tabs.value())
@@ -419,6 +432,7 @@ class UnifiedWindow(QMainWindow):
         self.setCentralWidget(central)
         self._menu()
         self.apply_default_units()
+        self.sheet.set_radius_match_tol(self.settings.bend_radius_tol_in * 25.4)
 
     def apply_default_units(self) -> None:
         """Both tabs on the units in Settings. The sheet metal tab used to
@@ -793,6 +807,7 @@ class UnifiedWindow(QMainWindow):
             self.sheet.refresh_stock_allowances()
         if self.settings.default_units != old_units:
             self.apply_default_units()
+        self.sheet.set_radius_match_tol(self.settings.bend_radius_tol_in * 25.4)
         if (self.path is not None and self._future is None
                 and self.settings.sheet_cutoff_in != old_cutoff):
             if QMessageBox.question(

@@ -10,7 +10,8 @@ against the developed blank:
   * header extents are real, not the +/-1e20 placeholders;
   * the profile's extents equal the developed blank, in inches, to 0.0001";
   * hole diameters and bend-line positions land where the geometry says;
-  * nothing but outline, holes and bend lines is in the file -- no text;
+  * nothing but outline, holes, bend lines and one bend note per bend line
+    (TEXT, on its own BEND_NOTES layer) is in the file;
   * bend UP is DASHED and bend DOWN is PHANTOM, on one BEND layer.
 """
 from __future__ import annotations
@@ -90,10 +91,15 @@ class TestDxfScale(unittest.TestCase):
 
     def _assert_geometry_only(self, doc):
         msp = doc.modelspace()
-        kinds = {e.dxftype() for e in msp}
+        geometry = [e for e in msp if e.dxf.layer != "BEND_NOTES"]
+        kinds = {e.dxftype() for e in geometry}
         self.assertTrue(kinds <= {"LINE", "ARC", "CIRCLE", "LWPOLYLINE"}, kinds)
         layers = {e.dxf.layer for e in msp}
-        self.assertTrue(layers <= {"OUTLINE", "HOLES", "BEND"}, layers)
+        self.assertTrue(layers <= {"OUTLINE", "HOLES", "BEND", "BEND_NOTES"}, layers)
+        notes = [e for e in msp if e.dxf.layer == "BEND_NOTES"]
+        self.assertTrue(all(e.dxftype() == "TEXT" for e in notes))
+        # One note per bend line, and nothing else carries text.
+        self.assertEqual(len(notes), len([e for e in msp if e.dxf.layer == "BEND"]))
         self.assertNotIn("NOTES", [lay.dxf.name for lay in doc.layers])
 
     def _profile_size(self, doc):
@@ -138,6 +144,9 @@ class TestDxfScale(unittest.TestCase):
         bends = [e for e in doc.modelspace() if e.dxf.layer == "BEND"]
         self.assertEqual(len(bends), 1)
         self.assertEqual(bends[0].dxf.linetype, "DASHED")
+        notes = [e.dxf.text for e in doc.modelspace() if e.dxf.layer == "BEND_NOTES"]
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], r"^UP 90° R\d\.\d{3} \[CAD\]$")
         s, e = bends[0].dxf.start, bends[0].dxf.end
         length = math.hypot(e.x - s.x, e.y - s.y)
         self.assertAlmostEqual(length, 4.000, delta=TOL)

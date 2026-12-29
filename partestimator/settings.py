@@ -1,6 +1,8 @@
 """User settings, kept in `settings.json` beside the launcher.
 
 - the sheet metal thickness cutoff;
+- the bend radius match tolerance: how close an in-house tool's radius must
+  be to a bend's CAD radius to be picked for it automatically (smt/tooling.py);
 - the stock allowances: how much the recommended stock adds to the part
   on length, width, plate thickness and bar diameter before rounding up to
   the next 1/4 in (machining/geometry/stock.py);
@@ -57,6 +59,7 @@ CHOICES = {
 #: Allowed range of each number in the file; anything else falls back.
 RANGES = {
     "sheet_cutoff_in": (0.0, 2.0, False),          # (low, high, low allowed)
+    "bend_radius_tol_in": (0.0, 1.0, True),
     **{k: (0.0, MAX_PAD_IN, True) for k in ALLOWANCE_FIELDS},
     "tab_height_in": (0.0, 1.0, False),
     "tab_width_in": (0.0, 2.0, False),
@@ -79,6 +82,10 @@ RANGES = {
 class Settings:
     # Flat, uniform-thickness parts at or under this are sheet metal (inches).
     sheet_cutoff_in: float = DEFAULT_CUTOFF_IN
+    # A bend is put on an in-house tool automatically only when the tool's
+    # radius is within this of the CAD radius (inches). Any tool can still be
+    # chosen by hand.
+    bend_radius_tol_in: float = 0.030
     # Added to the part before rounding up, for the recommended stock (inches).
     # Length and width: work-holding. Thickness (plate over the sheet break)
     # and diameter (round bar): cleanup.

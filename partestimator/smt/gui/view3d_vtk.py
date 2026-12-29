@@ -84,6 +84,10 @@ class View3D(QWidget):
         self._stock_labels = ()
         self._highlight = None
         self._press = None
+        #: World point of the last successful pick, for callers that need WHERE
+        #: rather than which face (picking a bend on the flat, whose faces
+        #: carry no bend identity).
+        self.last_pick_point = None
 
         try:
             self.plotter.iren.add_observer("LeftButtonPressEvent", self._on_press)
@@ -322,6 +326,10 @@ class View3D(QWidget):
             return None
         if picker.GetDataSet() is None:
             return None
+        try:
+            self.last_pick_point = np.asarray(picker.GetPickPosition(), dtype=float)
+        except Exception:  # noqa: BLE001 -- the face index still stands
+            self.last_pick_point = None
         cid = picker.GetCellId()
         if cid < 0 or self._face_of_cell is None or cid >= len(self._face_of_cell):
             return None

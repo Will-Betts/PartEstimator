@@ -179,11 +179,36 @@ class Bend:
     direction: int = 1            # +1 up, -1 down, relative to the base flange
     kind: BendKind = BendKind.AIR
 
+    # How the shop forms it (smt.tooling). `r_inner` above is the CAD radius
+    # and stays the geometry; these choose the radius the bend is DEVELOPED at.
+    # A library tool, or a radius typed in by hand (mm), or neither: the CAD
+    # radius. `radius_matched` records the auto-pick: True a tool was in range,
+    # False none was, None no library to pick from.
+    tool: Any = None
+    r_manual: float | None = None
+    radius_matched: bool | None = None
+
     # Filled in by the allowance pass.
     k_factor: float = 0.0
     bend_allowance: float = 0.0
     bend_deduction: float = 0.0
     allowance_source: str = ""
+    # The radius the allowances were worked at, and where it came from
+    # ("tool", "manual", "cad").
+    r_actual: float = 0.0
+    radius_source: str = "cad"
+    # V-die opening used for this bend (mm): the tool's own, else the global.
+    v_die: float = 0.0
+    # The distance, in the flat, between the CAD tangent lines either side of
+    # the bend. Equal to the bend allowance when the actual radius is the CAD
+    # radius. When it is not, the formed part's OUTSIDE dimensions are held, so
+    # each flange's flat length moves by the change in setback:
+    #
+    #     flat_width = 2 * OSSB(R_cad) - BD(R_actual)
+    #
+    # which is the bend deduction formulation (flat = sum(outside) - sum(BD))
+    # applied to flange outlines that are still at their CAD tangent lines.
+    flat_width: float = 0.0
 
     inner_face: Any = None
     outer_face: Any = None
@@ -202,7 +227,22 @@ class Bend:
 
     def neutral_radius(self) -> float:
         """rho = R + K*t. The layer that neither stretches nor compresses."""
-        return self.r_inner + self.k_factor * self.thickness
+        return self.r_actual_or_cad + self.k_factor * self.thickness
+
+    @property
+    def r_actual_or_cad(self) -> float:
+        return self.r_actual if self.r_actual > 0 else self.r_inner
+
+    def develop_radius(self) -> float:
+        """The radius the CAD bend face is unrolled at, in the flat.
+
+        rho * theta must span `flat_width`, so the strip joins flange outlines
+        that sit at their CAD tangent lines. At the CAD radius this is the
+        neutral radius R + K*t exactly.
+        """
+        if self.angle > 0 and self.flat_width:
+            return self.flat_width / self.angle
+        return self.neutral_radius()
 
     def __post_init__(self) -> None:
         self.axis_point = np.asarray(self.axis_point, dtype=float)
@@ -354,12 +394,23 @@ class Part:
     def bend_count(self) -> int:
         return len(self.bends)
 
+    def bend_of_face(self, face_index: int) -> int | None:
+        """The bend a B-rep face of the FORMED part belongs to, if any."""
+        for b in self.bends.values():
+            for group in (b.inner_face, b.outer_face):
+                for f in getattr(group, "faces", None) or ():
+                    if getattr(f, "index", None) == face_index:
+                        return b.id
+        return None
+
     def distinct_radii(self, tol: float = 1e-3) -> list[float]:
-        """Unique inside radii -- i.e. the punch nose radii you need to own."""
+        """Unique inside radii the part is FORMED at (the actual radius of each
+        bend, which is the CAD radius unless a tool or a hand value says not)."""
         out: list[float] = []
-        for b in sorted(self.bends.values(), key=lambda x: x.r_inner):
-            if not any(abs(b.r_inner - r) < tol for r in out):
-                out.append(b.r_inner)
+        for b in sorted(self.bends.values(), key=lambda x: x.r_actual_or_cad):
+            r = b.r_actual_or_cad
+            if not any(abs(r - x) < tol for x in out):
+                out.append(r)
         return out
 
     def total_bend_length(self) -> float:

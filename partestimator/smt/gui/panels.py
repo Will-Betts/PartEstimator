@@ -337,6 +337,7 @@ class BlankPanel(QWidget):
             ("area", "Profile area"),
             ("weight", "Weight"),
             ("bends", "Bends"),
+            ("setups", "Tool setups"),
             ("features", "Features"),
             ("cut", "Cut length"),
             ("cost", "Material cost"),

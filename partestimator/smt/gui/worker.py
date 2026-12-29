@@ -167,6 +167,13 @@ class OpenWorker(_BaseWorker):
 
         stage.check_cancelled()
         stage("Unfolding...")
+        # Every bend onto the closest in-house tool within tolerance; the
+        # rest stay at their CAD radius and are flagged. Never remembered
+        # between opens: the pick is redone each time.
+        from ..tooling import auto_assign
+
+        auto_assign(part, opts.tooling, opts.material, opts.method,
+                    opts.radius_match_tol)
         assign_allowances(part, opts, self.table)
         result = solve(part, opts)
         part.base_flange = result.base
@@ -233,6 +240,61 @@ class OpenWorker(_BaseWorker):
             LOGGER.warning("extruded blank also failed: %s", exc)
             stage.detail("no 3D flat could be built")
             return None, True
+
+
+@dataclass
+class FlatRebuild:
+    """A redrawn flat, for the generation of the part it was built from."""
+
+    generation: int
+    solid: Any = None
+    extruded: bool = True
+    flat: Any = None              # the extruded FlatPattern, when that is the fallback
+    scene: Any = None
+    roles: dict = field(default_factory=dict)
+
+
+class FlatRebuildWorker(_BaseWorker):
+    """Rebuild the 3D flat after a bend's radius changed.
+
+    The numbers are already right by then (the fast numpy path); this redraws
+    the solid so the view, the STEP and the machined flat match them. Nothing
+    is written to the part here -- the window adopts the result only if no
+    further change was made while this ran (`generation`).
+    """
+
+    def __init__(self, part, result, opts, generation: int, flag: dict):
+        super().__init__(flag)
+        self.part = part
+        self.result = result
+        self.opts = opts
+        self.generation = generation
+
+    def work(self) -> FlatRebuild:
+        from ..model2d import oriented_flat_frame
+        from ..occ.detect import classify_shape
+        from ..occ.tess import build_scene
+        from ..occ.unfold3d import unfold_solid
+
+        stage = self._stage()
+        out = FlatRebuild(generation=self.generation)
+        M_frame, _a, _s = oriented_flat_frame(self.part, self.result, self.opts)
+
+        stage("Redrawing the flat...")
+        solid = unfold_solid(self.part, self.result, self.opts, M_frame, stage)
+        if solid is not None:
+            out.solid, out.extruded = solid, False
+        else:
+            from ..occ.flatten import build_flat
+
+            out.flat = build_flat(self.part, self.result, self.opts)
+            out.solid, out.extruded = out.flat.solid, True
+        stage.check_cancelled()
+        roles, infos = classify_shape(out.solid, self.part.thickness, self.opts.tol)
+        out.scene = build_scene(out.solid, infos)
+        out.roles = roles
+        stage.done()
+        return out
 
 
 class ExportWorker(_BaseWorker):

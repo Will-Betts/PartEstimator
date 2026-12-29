@@ -92,6 +92,13 @@ class UnfoldOptions:
     scrap_factor: float = 0.0
     # Explicit V-die width (mm). None = selected from the die table.
     v_die: float | None = None
+    # The in-house tooling library (smt.tooling.Tool). Bends are auto-matched
+    # to it when a part is opened; empty means every bend stays at its CAD
+    # radius until one is set by hand.
+    tooling: list = field(default_factory=list)
+    # Auto-pick window: a tool is matched only when its radius is within this
+    # of the CAD radius (mm). 0.030 in. Set from Settings.
+    radius_match_tol: float = 0.762
     # Press capacity for the tonnage warning (metric tonnes). None = no check.
     press_capacity_t: float | None = None
     # Material unit cost for the cost estimate (currency per kg).

@@ -1135,17 +1135,22 @@ smaller than the cutter are left to be drilled. The file then opens on the
 
 ## Sheet metal DXF: what changed
 
-The DXF now contains **only the flat pattern and the bend lines**, and it is
-**always in inches**.
+The DXF contains **the flat pattern, the bend lines and one note per bend
+line**, and it is **always in inches**.
 
 | Layer | Contents | Line type |
 |---|---|---|
 | `OUTLINE` | Outer profile | Continuous |
 | `HOLES` | Every internal cutout | Continuous |
 | `BEND` | Every bend centerline | **Up = `DASHED`, Down = `PHANTOM`** |
+| `BEND_NOTES` | One `TEXT` per bend line, e.g. `UP 90° R0.062 [PB-1/16-V0.50]` | -- |
 
-There is no text, no dimensions and no blocks. Lines and arcs are written as
-true `LINE` / `ARC` / `CIRCLE` entities.
+The note gives the direction, the angle, the inside radius the bend is formed
+at and the tool that forms it (`[CAD]` at the modelled radius, `[MANUAL]` for
+a radius typed in by hand); see *Sheet metal: bend tooling* below. The notes
+are on their own layer so a nesting package can drop them without touching
+the bend lines. There are no dimensions and no blocks. Lines and arcs are
+written as true `LINE` / `ARC` / `CIRCLE` entities.
 
 **About the oversized DXFs.** The geometry numbers in the old files were
 correct: on test parts the outline read back at exactly the blank size. What
@@ -1172,7 +1177,42 @@ the developed blank:
 - hole diameters and positions are correct
 - bend line lengths are correct
 - up and down bends use different line types
-- the file contains no text
+- the only text is one bend note per bend line, on `BEND_NOTES`
+
+## Sheet metal: bend tooling
+
+Each bend can be formed at the radius your own tooling gives, not just the
+radius in the model. The **Bends** tab has a **Tool** and an **Actual R**
+column for every bend.
+
+- **The library** is `partestimator/data/tooling.csv`, one row per punch and
+  die set: `name, punch_radius, v_opening, units, notes` (`units` is `in` or
+  `mm`). Edit it in Excel or with **Tooling...** on the Bends tab. It ships
+  empty.
+- **The radius a tool forms** is worked out, not typed in. Air bending gives
+  the larger of the punch radius and the material's natural air-bend radius
+  for that V-opening; bottoming and coining give the punch radius. So the
+  same tool forms a different radius in a different material.
+- **When a part opens,** each bend is put on the closest tool whose radius is
+  within the match tolerance of the CAD radius (**Settings > Bend radius
+  match tolerance**, 0.030 in by default). A bend with no tool in range stays
+  at its CAD radius and gets a warning on the Notes tab. Choices are not
+  saved: the auto-pick runs again each time a file is opened.
+- **By hand,** pick any tool for a bend, including one out of range (listed
+  after the in-range ones), choose **Manual radius** to type a radius in, or
+  go back to **CAD radius**. **Re-match** reruns the auto-pick. Clicking a
+  bend on the formed part or on the flat selects its row.
+- **The flat follows straight away.** The formed part's outside dimensions
+  are held: K, the bend allowance and the bend deduction are worked out at
+  the actual radius, and each flange's flat length moves by the change in
+  bend deduction. The blank size, report and DXF update, and the 3D flat is
+  redrawn in the background.
+- **A bend with a tool uses that tool's V-opening** for tonnage, minimum
+  flange length and the measured-deduction lookup. The Advanced V-die setting
+  applies only to bends at a CAD or manual radius.
+- **Setups:** the Flat Pattern panel and the report count the distinct tool
+  setups (one per tool; bends with no tool count once per distinct radius).
+  The report's bend table shows CAD R, actual R, the tool and its V-opening.
 
 ---
 
