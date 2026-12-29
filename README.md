@@ -164,6 +164,14 @@ and `.venv` are rebuilt. **Settings...** shows the folder and has an **Open
 folder** button. It is in `.gitignore`, so your shop's data never goes into
 the repository.
 
+**`shop_template\` in the repository** is a reference copy you can look at
+(the program never reads it): header-only `punches.csv` and `dies.csv`,
+`punches_example.csv` and `dies_example.csv` with filled-in rows (a straight
+and a gooseneck punch, inch and metric dies), an empty `tuning\`, and a
+README explaining every column. Copy it to `shop\` only for a new install
+that has no shop folder yet. A test keeps its headers in step with what the
+program reads.
+
 `PE_SHOP_DIR` points the tool at a shop folder somewhere else (a network share,
 say). The older `PE_SETTINGS` and `PE_TUNING_DIR` still override their own
 file or folder.
@@ -1269,6 +1277,22 @@ column for every bend.
   **Manual radius** to type a radius in, and **CAD radius**. **Re-match**
   reruns the auto-pick. Clicking a bend on the formed part or on the flat
   selects its row.
+- **Recommended tooling.** When no pair in the library suits a bend within
+  the match tolerance, the program says what to buy or make -- in the bend's
+  warning on the Notes tab and as **Recommended** entries in its Tooling
+  list:
+  - **the mate for a tool you have**, where one works: a die (V-opening and
+    angle) for one of your punches, or a punch (tip radius and angle) for one
+    of your dies;
+  - otherwise **a whole pair**.
+
+  Each passes the same rules as a library pair and forms the CAD radius
+  within the tolerance; the closest radius wins, then a tool other bends
+  already use, then the V nearest 8t. Sizes come from common catalogue
+  series (inch or metric, as the tool you have, or the part) -- a
+  specification, not a vendor part number. Choosing one shows the flat with
+  it, and the bend is flagged as formed with tooling not in the library
+  until you add it with **Tooling...**.
 - **The flat follows straight away.** The formed part's outside dimensions
   are held: K, the bend allowance and the bend deduction are worked out at
   the actual radius, and each flange's flat length moves by the change in
@@ -1328,7 +1352,9 @@ pair's bends together), then the **fewest times the part is handled**
 (turned over -- the next bend goes the other way -- or turned round end for
 end or 90°). If no collision-free order exists, or none is found within a few
 seconds, the best order found is shown and the steps that hit are errors on
-the Notes tab, naming what they hit.
+the Notes tab, naming what they hit -- and, where one exists, the least
+tooling change that would clear the step where it stands: a taller straight
+punch, a gooseneck (smallest relief first), a narrower die or a taller die.
 
 **On the Bends tab**, **Step** (with "flip over" / "turn round") and **Back
 gauge** -- from the die's centre line to the part edge on the gauge fingers,
@@ -1385,7 +1411,8 @@ What is checked:
 | **Interrupted bend**: a cut-out across the whole bend zone splits it into segments | CAUTION |
 | **Bend segment shorter than 1 x V** (Settings) | CAUTION |
 | **Notch or cut edge within 2t + R of a bend zone** (Settings) | CAUTION |
-| **A bend sequence step hits the tooling or the press** | ERROR |
+| Bend formed with recommended tooling that is not in the library | CAUTION |
+| **A bend sequence step hits the tooling or the press** (with the least punch or die change that clears it: a taller or gooseneck punch, a narrower or taller die) | ERROR |
 | No collision-free order found within the search time | CAUTION |
 
 The geometric checks (the last seven) probe the flat for material around each

@@ -125,6 +125,7 @@ class Punch:
     height: float | None = None     # mm, tip to holder; None = standard
     style: str = "straight"         # or "gooseneck"
     relief: float | None = None     # mm, gooseneck set-back; None = standard
+    recommended: bool = False       # a tool to buy or make (recommend.py)
 
     @property
     def height_or_standard(self) -> float:
@@ -147,6 +148,7 @@ class Die:
     notes: str = ""
     width: float | None = None      # mm; None = standard for its V
     height: float | None = None     # mm; None = standard
+    recommended: bool = False       # a tool to buy or make (recommend.py)
 
     @property
     def width_or_standard(self) -> float:
@@ -451,6 +453,13 @@ def candidates(bend, lib: Library, part, material, method: str,
     out.sort(key=lambda c: (not c.ok, not c.in_range, round(c.diff, 3),
                             abs(c.pair.v_opening / t - rules.vt_pref), c.pair.name))
     return out
+
+
+def needs_rec(bend, lib: Library, part, material, method: str, rules: Rules) -> bool:
+    """No library pair suits `bend` within the match tolerance, so tooling
+    to buy or make is worth recommending (recommend.py)."""
+    return not any(c.ok and c.in_range
+                   for c in candidates(bend, lib, part, material, method, rules))
 
 
 def auto_assign(part, lib: Library, material, method: str, rules: Rules) -> None:

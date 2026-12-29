@@ -179,6 +179,30 @@ class TestBendTooling(unittest.TestCase):
         self.assertIs(bend.radius_matched, False)
         self.assertIn("no tooling in range", self.w.bends_page.summary.text())
 
+    def test_recommended_tooling_can_be_chosen(self):
+        from partestimator.smt.gui.bends import COL_TOOL
+
+        r, t = self.geometry()
+        w = self.w
+        with mock.patch.object(w.advanced, "apply_to", side_effect=lambda o: o):
+            # A punch that works and a die far too wide for it.
+            bend = self.open_with(self.lib([r], [("V30t", 30 * t)]))
+            self.assertIsNone(bend.tool)
+            self.assertTrue(any(f.code == "tool_none" and "Recommended: die" in f.text
+                                for f in w.findings))
+            combo = w.t_bends.cellWidget(0, COL_TOOL)
+            recs = [i for i in range(combo.count())
+                    if combo.itemText(i).startswith("Recommended:")]
+            self.assertTrue(recs)
+            self.assertIn("for your punch P0", combo.itemText(recs[0]))
+            combo.setCurrentIndex(recs[0])
+            self.pump(until=lambda: w._flat_job is None and bend.tool is not None)
+            self.assertTrue(bend.tool.die.recommended)
+            self.assertTrue(any(f.code == "tool_new" for f in w.findings))
+            combo = w.t_bends.cellWidget(0, COL_TOOL)
+            self.assertTrue(combo.currentText().startswith("Recommended"),
+                            combo.currentText())
+
     def test_click_a_bend_on_the_formed_part(self):
         from partestimator.smt.tooling import Library
 

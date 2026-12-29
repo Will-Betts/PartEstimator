@@ -688,7 +688,7 @@ class MainWindow(QMainWindow):
         self.sequence = self._work_out_sequence()
         self._show_sequence(unit)
         self.findings = sort_findings(find_problems(part, self.opts, flat)
-                                      + sequence_findings(part, self.sequence))
+                                      + sequence_findings(part, self.sequence, self.opts))
         self._focus = None
         self.t_notes.show_findings(self.findings, part.notes)
         e, c = counts(self.findings)
