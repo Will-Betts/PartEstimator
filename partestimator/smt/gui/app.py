@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QColor, QKeySequence
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -62,6 +62,7 @@ from .panels import (
 )
 from .bends import BendsPage, ToolingDialog
 from .colours import ROLE_COLOURS
+from .findings import FindingsTable, WarningBanner, build_overlay, face_marks
 from .stock import StockPanel
 from .view3d_vtk import View3D
 from .worker import (
@@ -96,6 +97,9 @@ class MainWindow(QMainWindow):
         self.part = None
         self.flat2d = None
         self.result = None
+        self.findings: list = []      # checks.Finding, errors first
+        self._sheet_info = None       # the last title block entered
+        self._focus = None            # the finding last clicked
         self.scenes = {}          # "flat" / "folded" -> (scene, roles)
         self.stem = "part"
         self.current_path: Path | None = None
@@ -151,6 +155,10 @@ class MainWindow(QMainWindow):
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(5)
 
+        self.banner = WarningBanner()
+        self.banner.clicked.connect(self._show_warnings)
+        lv.addWidget(self.banner)
+
         self.view3d = View3D()
         self.view3d.picked.connect(self._face_picked)
         lv.addWidget(self.view3d, 1)
@@ -205,7 +213,8 @@ class MainWindow(QMainWindow):
         self.t_bends.bendChanged.connect(self._bend_changed)
         self.bends_page.btn_tooling.clicked.connect(self.edit_tooling)
         self.bends_page.btn_rematch.clicked.connect(self.rematch_tooling)
-        self.t_notes = DetailTable()
+        self.t_notes = FindingsTable()
+        self.t_notes.activated.connect(self._go_to_finding)
         self.activity = ActivityLog()
         self.tabs.addTab(self.t_features, "Features")
         self.tabs.addTab(self.bends_page, "Bends")
@@ -266,6 +275,14 @@ class MainWindow(QMainWindow):
         self.btn_machine.clicked.connect(self.machine_flat)
         row.addWidget(self.btn_machine)
 
+        self.btn_sheet = QPushButton("Setup sheet...")
+        self.btn_sheet.setToolTip(
+            "A one-page PDF for the shop: the flat with its dimensions and grain,\n"
+            "the bend table with each bend's punch and die, a sketch of each\n"
+            "setup, the warnings and a title block.")
+        self.btn_sheet.clicked.connect(self.setup_sheet)
+        row.addWidget(self.btn_sheet)
+
         self.btn_export = QPushButton("Export...")
         self.btn_export.clicked.connect(self.export)
         row.addWidget(self.btn_export)
@@ -317,6 +334,15 @@ class MainWindow(QMainWindow):
         self.chk_stock.toggled.connect(self.view3d.set_show_stock)
         row.addWidget(self.chk_stock)
 
+        self.chk_drawing = QCheckBox("Drawing")
+        self.chk_drawing.setChecked(True)
+        self.chk_drawing.setToolTip(
+            "On the flat: bend lines, flange dimensions, the punch and die at\n"
+            "each bend and a sketch of each setup -- what the DXF's drawing\n"
+            "layers and the setup sheet carry. Warnings are always marked.")
+        self.chk_drawing.toggled.connect(self.view3d.set_show_overlay)
+        row.addWidget(self.chk_drawing)
+
         row.addStretch(1)
         self.hint = QLabel("left-drag rotate   middle-drag pan   wheel zoom   click to pick")
         self.hint.setStyleSheet("color:#555; font-size:11px;")
@@ -348,6 +374,7 @@ class MainWindow(QMainWindow):
 
     def _enable(self, on: bool) -> None:
         self.btn_export.setEnabled(on)
+        self.btn_sheet.setEnabled(on)
         self.btn_machine.setEnabled(on)
         for b in self._views.values():
             b.setEnabled(on)
@@ -406,6 +433,10 @@ class MainWindow(QMainWindow):
         self.current_path = path
         self.stem = path.stem
         self.scenes = {}
+        self.findings, self._focus = [], None
+        self.banner.show_findings([])
+        self.view3d.set_overlay(None)
+        self.view3d.set_marks(None)
         self.view3d.clear()
         self._flat_gen += 1                 # any redraw in flight is for the old part
         self._enable(False)
@@ -506,6 +537,7 @@ class MainWindow(QMainWindow):
         else:
             self.view3d.set_box(None)
             self.view3d.set_stock_box(None)
+        self._apply_marks()
 
     def _apply_box(self, scene) -> None:
         if self.part is None:
@@ -586,7 +618,7 @@ class MainWindow(QMainWindow):
 
     def _refresh(self) -> None:
         from ..materials import get_material
-        from ..report import manufacturability_warnings, resolve_unit
+        from ..report import resolve_unit
 
         part, flat = self.part, self.flat2d
         unit = resolve_unit(part, self.opts)
@@ -630,7 +662,6 @@ class MainWindow(QMainWindow):
 
         from ..tooling import setup_count
 
-        self.t_bends.show_part(part, self.opts, unit)
         setups = setup_count(part) if part.bends else 0
         self.blank.set("setups", str(setups))
         if not self.opts.tooling:
@@ -645,9 +676,21 @@ class MainWindow(QMainWindow):
                 + (f", {unmatched} with no tooling in range" if unmatched else ""))
         self.t_features.show_features(part, unit)
 
-        warnings = part.warnings + manufacturability_warnings(part, self.opts)
-        self.t_notes.show_notes(warnings, part.notes)
-        self.tabs.setTabText(2, f"Notes ({len(warnings)})" if warnings else "Notes")
+        from ..checks import counts, find_problems
+
+        self.findings = find_problems(part, self.opts, flat)
+        self._focus = None
+        self.t_notes.show_findings(self.findings, part.notes)
+        e, c = counts(self.findings)
+        self.tabs.setTabText(
+            2, "Notes" if not (e or c) else
+            f"Notes ({e} error{'s' if e != 1 else ''}, {c} caution{'s' if c != 1 else ''})"
+            if e else f"Notes ({c} caution{'s' if c != 1 else ''})")
+        self.tabs.tabBar().setTabTextColor(
+            2, QColor("#c81a1a" if e else "#b86e00" if c else "#000000"))
+        self.banner.show_findings(self.findings)
+        self.t_bends.show_part(part, self.opts, unit, self.findings)
+        self._apply_marks()
 
         if flat.missing_outlines:
             self.log(
@@ -732,6 +775,19 @@ class MainWindow(QMainWindow):
         self.opts.vt_min, self.opts.vt_max = float(vt_min), float(vt_max)
         self.opts.vt_pref = float(vt_pref)
         self.opts.springback_deg = float(springback_deg)
+        if self.part is not None:
+            try:
+                self._refresh()
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("results panels failed to refresh")
+
+    def set_check_rules(self, cut_clearance_t: float, min_segment_v: float,
+                        dxf_drawing_layers: bool = True) -> None:
+        """The manufacturability check thresholds and the DXF drawing layers
+        (Settings). The warnings are worked out again straight away."""
+        self.opts.cut_clearance_t = float(cut_clearance_t)
+        self.opts.min_segment_v = float(min_segment_v)
+        self.opts.dxf_drawing_layers = bool(dxf_drawing_layers)
         if self.part is not None:
             try:
                 self._refresh()
@@ -841,6 +897,79 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.bends_page)
         self.t_bends.select_bend(bend_id)
         self.status(f"Bend {self._bend_number(bend_id)} selected.")
+
+    # -- warnings on the part --------------------------------------------
+
+    def _apply_marks(self) -> None:
+        """Mark the warnings on whichever view is showing: the flat gets the
+        drawing and a ring at each finding, the formed part its flagged
+        bends coloured."""
+        try:
+            if self.part is None or self.flat2d is None:
+                self.view3d.set_overlay(None)
+                self.view3d.set_marks(None)
+                return
+            if self._current_view == "flat":
+                from ..report import resolve_unit
+
+                self.view3d.set_marks(None)
+                self.view3d.set_overlay(build_overlay(
+                    self.part, self.flat2d, self.findings,
+                    resolve_unit(self.part, self.opts), focus=self._focus))
+            else:
+                self.view3d.set_overlay(None)
+                self.view3d.set_marks(face_marks(self.part, self.findings))
+        except Exception:  # noqa: BLE001 -- the marks are a convenience
+            LOGGER.exception("warnings could not be drawn on the part")
+
+    def _show_warnings(self) -> None:
+        self.tabs.setCurrentWidget(self.t_notes)
+        if self.findings:
+            self.t_notes.selectRow(0)
+
+    def _go_to_finding(self, finding) -> None:
+        """A finding clicked on the Notes tab: select its bend and ring it."""
+        self._focus = finding
+        if finding.bends:
+            self.t_bends.select_bend(finding.bends[0])
+        if finding.xy is not None and self._current_view != "flat" \
+                and "flat" in self.scenes:
+            self.show_view("flat")
+        else:
+            self._apply_marks()
+        self.status(("ERROR: " if finding.is_error else "CAUTION: ") + finding.text)
+
+    def setup_sheet(self) -> None:
+        """Ask for the title block, then write the setup sheet PDF."""
+        if self.part is None or self.flat2d is None:
+            return
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+        from .setup_sheet import SheetInfo, write_setup_sheet
+        from .sheet_dialog import SetupSheetDialog
+
+        source = self.current_path.name if self.current_path is not None else ""
+        info = self._sheet_info
+        if info is None or info.source != source:
+            info = SheetInfo(part_no=self.stem, source=source)
+        dlg = SetupSheetDialog(info, self)
+        if not dlg.exec():
+            return
+        self._sheet_info = info = dlg.info()
+        start = str((self.source_dir or Path.home()) / f"{self.stem}_setup.pdf")
+        path, _ = QFileDialog.getSaveFileName(self, "Save setup sheet", start,
+                                              "PDF (*.pdf)")
+        if not path:
+            return
+        try:
+            out = write_setup_sheet(path, self.part, self.opts, self.flat2d, info,
+                                    self.findings)
+        except Exception as exc:  # noqa: BLE001
+            LOGGER.exception("setup sheet failed")
+            QMessageBox.warning(self, "Setup sheet", f"The setup sheet was not written:\n{exc}")
+            return
+        self.log(f"Setup sheet written: {name_only(out)}")
+        self.status(f"Setup sheet saved: {out}")
 
     def _bend_number(self, bend_id: int) -> int:
         ids = sorted(self.part.bends)

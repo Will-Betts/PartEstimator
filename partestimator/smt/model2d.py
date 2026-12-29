@@ -66,6 +66,19 @@ class Flat2D:
     bbox_min: np.ndarray = field(default_factory=lambda: np.zeros(2))
     bbox_max: np.ndarray = field(default_factory=lambda: np.zeros(2))
 
+    # The 4x4 that took the base flange's plane onto this flat (oriented and
+    # moved to the origin), so a point on the formed part can be found on
+    # the flat: frame @ part.transforms[flange_id] @ point.
+    frame: np.ndarray | None = None
+
+    def to_flat(self, part, flange_id, point) -> np.ndarray | None:
+        """Where a point on flange `flange_id` of the formed part lands on
+        the flat (mm), or None if that flange was not unfolded."""
+        M = (part.transforms or {}).get(flange_id)
+        if M is None or self.frame is None:
+            return None
+        return _project(np.asarray(point, float), self.frame @ M)[0]
+
     def bend_at(self, xy, reach: float = 6.0) -> int | None:
         """The bend whose line passes nearest `xy` (flat coordinates, mm), if
         any is within `reach`. For picking a bend on the flat view, whose
@@ -257,7 +270,7 @@ def build(part: Part, result: UnfoldResult, opts=None) -> Flat2D:
     part.flat_rotation = angle
     part.flat_rotation_saving = saved
 
-    flat = Flat2D()
+    flat = Flat2D(frame=M_frame)
     missing: list[int] = []
 
     for fid, M in result.transforms.items():

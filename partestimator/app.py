@@ -171,6 +171,31 @@ class SettingsDialog(QDialog):
             "for the sheet thickness, and its angle is at least the margin "
             "tighter than the bend's included angle."))
 
+        self.cut_clear = QDoubleSpinBox()
+        self.cut_clear.setDecimals(1)
+        self.cut_clear.setRange(0.0, 20.0)
+        self.cut_clear.setSingleStep(0.5)
+        self.cut_clear.setSuffix(" x t + R")
+        self.cut_clear.setValue(settings.cut_clearance_t)
+        form.addRow("Keep cuts clear of a bend by:", self.cut_clear)
+        self.min_seg = QDoubleSpinBox()
+        self.min_seg.setDecimals(1)
+        self.min_seg.setRange(0.0, 20.0)
+        self.min_seg.setSingleStep(0.5)
+        self.min_seg.setSuffix(" x V")
+        self.min_seg.setValue(settings.min_segment_v)
+        form.addRow("Shortest bend segment:", self.min_seg)
+        self.dxf_layers = QCheckBox("Flange dimensions and setup sketches in the DXF")
+        self.dxf_layers.setChecked(bool(settings.dxf_drawing_layers))
+        self.dxf_layers.setToolTip(
+            "On their own layers (FLANGE_DIMS, TOOL_SECTIONS). Turn off for a\n"
+            "DXF that goes straight to nesting software that imports every layer.")
+        form.addRow("Sheet metal DXF:", self.dxf_layers)
+        form.addRow(_note(
+            "A notch or cut edge closer than this to a bend zone is flagged, and "
+            "a bend segment shorter than this many V-openings. The DXF drawing "
+            "layers are on their own layers, so they can be switched off in CAD."))
+
         form.addRow(QLabel("<b>Machining stock allowances</b>"))
         self.pads = {}
         rows = (
@@ -282,6 +307,9 @@ class SettingsDialog(QDialog):
         settings.die_vt_min, settings.die_vt_max = lo, hi
         settings.die_vt_pref = min(max(float(self.vt_pref.value()), lo), hi)
         settings.springback_deg = float(self.springback.value())
+        settings.cut_clearance_t = float(self.cut_clear.value())
+        settings.min_segment_v = float(self.min_seg.value())
+        settings.dxf_drawing_layers = self.dxf_layers.isChecked()
         for key, spin in {**self.pads, **self.fx}.items():
             setattr(settings, key, float(spin.value()))
         settings.min_tabs = int(self.min_tabs.value())
@@ -486,6 +514,7 @@ class UnifiedWindow(QMainWindow):
         self._menu()
         self.apply_default_units()
         self.sheet.set_tooling_rules(**self.settings.tooling_rules())
+        self.sheet.set_check_rules(**self.settings.check_rules())
 
     def apply_default_units(self) -> None:
         """Both tabs on the units in Settings. The sheet metal tab used to
@@ -861,6 +890,7 @@ class UnifiedWindow(QMainWindow):
         if self.settings.default_units != old_units:
             self.apply_default_units()
         self.sheet.set_tooling_rules(**self.settings.tooling_rules())
+        self.sheet.set_check_rules(**self.settings.check_rules())
         if (self.path is not None and self._future is None
                 and self.settings.sheet_cutoff_in != old_cutoff):
             if QMessageBox.question(

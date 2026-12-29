@@ -1,0 +1,488 @@
+"""The press brake setup sheet: one PDF page with everything the shop needs to
+cut and form the part.
+
+    +--------------------------------------------+--------------------------+
+    | FLAT PATTERN                               | BENDS                    |
+    |  the blank to scale, holes, bend lines     |  #, direction, angle,    |
+    |  numbered, flange dimensions, the grain    |  CAD / actual radius,    |
+    |  arrow, a ring at every warning            |  setup, punch / die, V   |
+    |                                            +--------------------------+
+    |                                            | SETUPS                   |
+    |                                            |  a to-scale side view of |
+    +--------------------------------------------+  each punch / die setup  |
+    | WARNINGS  ERROR / CAUTION, errors first    |                          |
+    +--------------------------------------------+--------------------------+
+    | PART NO | REV | DESCRIPTION | MATERIAL | THICKNESS | GRAIN | BLANK |QTY|
+    +-----------------------------------------------------------------------+
+
+Bends are listed in table order: the forming sequence is not worked out yet
+and is the operator's to confirm (the sheet says so).
+
+Drawn with Qt's own PDF writer (QPdfWriter + QPainter), so it needs no
+package beyond the GUI's and works offline. Needs a Q(Gui)Application.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QMarginsF, QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QImage,
+    QPageLayout,
+    QPageSize,
+    QPainter,
+    QPdfWriter,
+    QPen,
+    QPolygonF,
+)
+
+PAGE_W_IN, PAGE_H_IN = 11.0, 8.5         # US Letter, landscape
+DPI = 300
+MARGIN_IN = 0.4
+
+
+@dataclass
+class SheetInfo:
+    """What the title block says that the part does not."""
+
+    part_no: str = ""
+    rev: str = ""
+    description: str = ""
+    qty: str = ""
+    source: str = ""                     # the CAD file name
+
+
+def _grain_text(opts) -> str:
+    g = getattr(opts, "grain_deg", None)
+    return "Not specified" if g is None else "Along arrow"
+
+
+def write_setup_sheet(path, part, opts, flat, info: SheetInfo, findings=None) -> Path:
+    """Write the setup sheet to `path` (PDF). `flat` is the current Flat2D."""
+
+    from ..checks import find_problems
+    from ..report import resolve_unit
+
+    path = Path(path)
+    unit = resolve_unit(part, opts)
+    if findings is None:
+        findings = find_problems(part, opts, flat)
+
+    writer = QPdfWriter(str(path))
+    writer.setResolution(DPI)
+    writer.setTitle(f"Setup sheet {info.part_no}".strip())
+    writer.setCreator("Part Estimator")
+    writer.setPageLayout(QPageLayout(QPageSize(QPageSize.Letter), QPageLayout.Landscape,
+                                     QMarginsF(0, 0, 0, 0)))
+
+    p = QPainter(writer)
+    try:
+        _paint(p, part, opts, flat, info, findings, unit)
+    finally:
+        p.end()
+    return path
+
+
+
+def render_setup_sheet_image(part, opts, flat, info: SheetInfo, findings=None,
+                             dpi: int = 150):
+    """The same page as a QImage (for a preview, and the tests)."""
+
+    from ..checks import find_problems
+    from ..report import resolve_unit
+
+    if findings is None:
+        findings = find_problems(part, opts, flat)
+    img = QImage(int(PAGE_W_IN * DPI), int(PAGE_H_IN * DPI), QImage.Format_RGB32)
+    img.setDotsPerMeterX(int(DPI / 0.0254))
+    img.setDotsPerMeterY(int(DPI / 0.0254))
+    img.fill(Qt.white)
+    p = QPainter(img)
+    try:
+        p.setRenderHint(QPainter.Antialiasing)
+        _paint(p, part, opts, flat, info, findings, resolve_unit(part, opts))
+    finally:
+        p.end()
+    if dpi != DPI:
+        img = img.scaledToWidth(int(PAGE_W_IN * dpi), Qt.SmoothTransformation)
+    return img
+
+
+def _paint(p, part, opts, flat, info, findings, unit) -> None:
+
+    pg = _Page(p, unit)
+    m = MARGIN_IN
+    W, H = PAGE_W_IN - 2 * m, PAGE_H_IN - 2 * m
+    title_h = 0.75
+    left_w = W * 0.60
+    warn_h = 1.55
+    flat_box = QRectF(*pg.px(m, m, left_w, H - title_h - warn_h - 0.1))
+    warn_box = QRectF(*pg.px(m, m + H - title_h - warn_h, left_w, warn_h - 0.05))
+    right_x = m + left_w + 0.12
+    right_w = W - left_w - 0.12
+    bends_h = min(0.45 + 0.19 * (len(part.bends) + 1), (H - title_h) * 0.45)
+    bend_box = QRectF(*pg.px(right_x, m, right_w, bends_h))
+    setup_box = QRectF(*pg.px(right_x, m + bends_h + 0.1, right_w,
+                              H - title_h - bends_h - 0.15))
+    title_box = QRectF(*pg.px(m, m + H - title_h + 0.05, W, title_h - 0.05))
+
+    pg.flat(flat_box, part, flat, findings, opts)
+    pg.bends(bend_box, part, opts, findings)
+    pg.setups(setup_box, part)
+    pg.warnings(warn_box, findings)
+    pg.title(title_box, part, opts, flat, info)
+
+
+class _Page:
+    """Drawing helpers in page inches; QPainter works in device pixels."""
+
+    def __init__(self, painter, unit):
+        self.p = painter
+        self.unit = unit
+
+    # -- basics ---------------------------------------------------------------
+
+    @staticmethod
+    def px(*inches):
+        return [v * DPI for v in inches]
+
+    def font(self, size, bold=False):
+
+        f = QFont("Arial")
+        f.setPointSizeF(size)
+        f.setBold(bold)
+        self.p.setFont(f)
+
+    def pen(self, colour="#000000", width_pt=0.6, dash=False):
+
+        pen = QPen(QColor(colour))
+        pen.setWidthF(width_pt / 72.0 * DPI)
+        if dash:
+            pen.setStyle(Qt.DashLine)
+        self.p.setPen(pen)
+
+    def brush(self, colour=None):
+
+        self.p.setBrush(QBrush(QColor(colour)) if colour else Qt.NoBrush)
+
+    def text(self, rect, s, align=None, size=8, bold=False, colour="#000000"):
+
+        self.font(size, bold)
+        self.pen(colour)
+        self.p.drawText(rect, align if align is not None
+                        else (Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap), s)
+
+    def heading(self, box, s):
+
+        self.pen("#000000", 0.8)
+        self.brush(None)
+        self.p.drawRect(box)
+        bar = QRectF(box.left(), box.top(), box.width(), 0.22 * DPI)
+        self.brush("#1f3b57")
+        self.pen("#1f3b57", 0.1)
+        self.p.drawRect(bar)
+        self.text(QRectF(bar.left() + 0.06 * DPI, bar.top(), bar.width(), bar.height()),
+                  s, size=8.5, bold=True, colour="#ffffff")
+        return QRectF(box.left() + 0.06 * DPI, bar.bottom() + 0.05 * DPI,
+                      box.width() - 0.12 * DPI, box.bottom() - bar.bottom() - 0.1 * DPI)
+
+    # -- flat pattern ---------------------------------------------------------------
+
+    def flat(self, box, part, flat, findings, opts):
+
+        from ..checks import ERROR
+        from ..drawing import bend_frames, flange_dimensions
+
+        inner = self.heading(box, "FLAT PATTERN")
+        pts = flat.all_points()
+        if not len(pts):
+            self.text(inner, "No flat pattern.")
+            return
+        dims = flange_dimensions(part, flat)
+        ext = [pts]
+        for d in dims:
+            ext.append(np.vstack([d.base, d.base + d.direction * d.value]))
+        allp = np.vstack(ext)
+        lo, hi = allp.min(axis=0), allp.max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        pad = 0.25 * DPI
+        sx = (inner.width() - 2 * pad) / span[0]
+        sy = (inner.height() - 2 * pad - 0.25 * DPI) / span[1]
+        s = min(sx, sy)
+        ox = inner.left() + (inner.width() - span[0] * s) / 2.0
+        oy = inner.top() + 0.25 * DPI + (inner.height() - 0.25 * DPI - span[1] * s) / 2.0
+
+        def q(xy):
+            return QPointF(ox + (xy[0] - lo[0]) * s, oy + (hi[1] - xy[1]) * s)
+
+        def poly(loop):
+            return QPolygonF([q(v) for v in loop])
+
+        # Material, then holes knocked out.
+        self.pen("#9aa7b4", 0.3)
+        self.brush("#dde3ea")
+        for loop in list(flat.flange_loops) + list(flat.strips):
+            self.p.drawPolygon(poly(loop))
+        self.brush("#ffffff")
+        self.pen("#000000", 0.7)
+        for loop in flat.hole_loops:
+            self.p.drawPolygon(poly(loop))
+
+        from ..checks import by_bend
+
+        flagged = by_bend(findings)
+        frames = bend_frames(part, flat)
+        for f in frames:
+            b = part.bends[f.bend_id]
+            mine = flagged.get(f.bend_id, [])
+            bubble = "#ffffff"
+            if mine:
+                bubble = "#f6b3b3" if any(x.severity == ERROR for x in mine) else "#ffd48a"
+            self.pen("#c0392b" if b.direction >= 0 else "#2457a6", 0.9, dash=True)
+            self.p.drawLine(q(f.a), q(f.b))
+            # Number bubble just past the end of the line.
+            c = q(f.b + f.d * (0.04 * max(span) + 0.0))
+            r = 0.09 * DPI
+            self.pen("#000000", 0.6)
+            self.brush(bubble)
+            self.p.drawEllipse(c, r, r)
+            self.text(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), str(f.number),
+                      Qt.AlignCenter, size=7, bold=True)
+
+        # Dimensions.
+        self.font(6.5)
+        for d in dims:
+            along = np.array([-d.direction[1], d.direction[0]])
+            row = float(d.base @ along)
+            q1 = d.p1 + along * (row - float(d.p1 @ along))
+            q2 = d.p2 + along * (row - float(d.p2 @ along))
+            self.pen("#00677a", 0.4)
+            self.p.drawLine(q(d.p1), q(q1))
+            self.p.drawLine(q(d.p2), q(q2))
+            self.p.drawLine(q(q1), q(q2))
+            for a_pt, b_pt in ((q1, q2), (q2, q1)):
+                self._arrow(q(a_pt), q(b_pt))
+            mid = q((q1 + q2) / 2.0)
+            w = 0.9 * DPI
+            self.text(QRectF(mid.x() - w / 2, mid.y() - 0.17 * DPI, w, 0.14 * DPI),
+                      self.unit.length(d.value, False), Qt.AlignCenter,
+                      size=7 if d.overall else 6.5, bold=d.overall, colour="#00677a")
+
+        # Grain arrow.
+        from ..checks import _grain_dir
+
+        g = _grain_dir(part, opts)
+        if g is not None:
+            base = QPointF(inner.left() + 0.15 * DPI, inner.bottom() - 0.15 * DPI)
+            tip = QPointF(base.x() + g[0] * 0.6 * DPI, base.y() - g[1] * 0.6 * DPI)
+            self.pen("#000000", 1.0)
+            self.p.drawLine(base, tip)
+            self._arrow(tip, base)
+            self.text(QRectF(tip.x() + 0.05 * DPI, tip.y() - 0.08 * DPI, 0.8 * DPI,
+                             0.16 * DPI), "GRAIN", size=7, bold=True)
+
+        # Warning rings, for findings at one place; a finding about a whole
+        # bend fills its number bubble and tints its row in the bend table.
+        from ..checks import BEND_WIDE
+
+        ring = 0.12 * DPI
+        for f in findings:
+            if f.xy is None or f.code in BEND_WIDE:
+                continue
+            col = "#c81a1a" if f.severity == ERROR else "#e08a00"
+            self.pen(col, 1.4)
+            self.brush(None)
+            self.p.drawEllipse(q(f.xy), ring, ring)
+
+        self.text(QRectF(inner.left(), inner.top(), inner.width(), 0.2 * DPI),
+                  f"Scale fits page.  Dimensions in {self.unit.label}, measured square "
+                  f"to the bend lines.  Red dashed = bend UP, blue dashed = bend DOWN.",
+                  Qt.AlignRight | Qt.AlignVCenter, size=6, colour="#555555")
+
+    def _arrow(self, tip, tail):
+
+        dx, dy = tail.x() - tip.x(), tail.y() - tip.y()
+        n = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / n, dy / n
+        L, w = 0.06 * DPI, 0.022 * DPI
+        a = QPointF(tip.x() + ux * L - uy * w, tip.y() + uy * L + ux * w)
+        b = QPointF(tip.x() + ux * L + uy * w, tip.y() + uy * L - ux * w)
+        self.brush(self.p.pen().color().name())
+        self.p.drawPolygon(QPolygonF([tip, a, b]))
+        self.brush(None)
+
+    # -- bend table -----------------------------------------------------------------
+
+    def bends(self, box, part, opts, findings):
+
+        from ..checks import ERROR, by_bend
+        from ..drawing import setup_letters
+        from ..report import bend_table
+        from ..tooling import tool_label
+
+        inner = self.heading(box, "BENDS  (in table order -- operator to confirm sequence)")
+        rows = bend_table(part, opts)
+        letters = setup_letters(part)
+        flagged = by_bend(findings)
+        u = self.unit
+        cols = [("#", 0.06), ("DIR", 0.09), ("ANGLE", 0.10), ("R CAD", 0.11),
+                ("R ACT", 0.11), ("SET", 0.07), ("PUNCH / DIE", 0.36), ("V", 0.10)]
+        rh = 0.19 * DPI
+        y = inner.top()
+
+        def row(cells, bold=False, fill=None):
+            nonlocal y
+            x = inner.left()
+            if fill:
+                self.pen(fill, 0.1)
+                self.brush(fill)
+                self.p.drawRect(QRectF(inner.left(), y, inner.width(), rh))
+                self.brush(None)
+            for (name, frac), val in zip(cols, cells):
+                w = frac * inner.width()
+                self.text(QRectF(x + 0.03 * DPI, y, w - 0.03 * DPI, rh), val,
+                          Qt.AlignLeft | Qt.AlignVCenter, size=7, bold=bold)
+                x += w
+            self.pen("#bbbbbb", 0.3)
+            self.p.drawLine(inner.left(), y + rh, inner.right(), y + rh)
+            y += rh
+
+        row([c[0] for c in cols], bold=True, fill="#e8edf2")
+        for r, b in zip(rows, sorted(part.bends.values(), key=lambda x: x.id)):
+            if y + rh > inner.bottom():
+                self.text(QRectF(inner.left(), y, inner.width(), rh),
+                          "... more bends on the Bends tab", size=7)
+                break
+            mine = flagged.get(b.id, [])
+            fill = None
+            if mine:
+                fill = "#fde3e3" if any(f.severity == ERROR for f in mine) else "#fff1d6"
+            row([str(r.n), r.direction, f"{r.angle_deg:.1f}°",
+                 u.length(b.r_inner, False), u.length(b.r_actual_or_cad, False),
+                 letters.get(b.id, ""), tool_label(b), u.length(r.v_die, False)],
+                fill=fill)
+
+    # -- setups -------------------------------------------------------------------------
+
+    def setups(self, box, part):
+
+        from ..drawing import sections
+
+        inner = self.heading(box, "SETUPS  (side view at the formed angle, to scale "
+                                  "within each sketch)")
+        secs = sections(part, self.unit)
+        if not secs:
+            self.text(inner, "No bends.")
+            return
+        n = len(secs)
+        ncol = 2 if n > 1 else 1
+        nrow = math.ceil(n / ncol)
+        cw, ch = inner.width() / ncol, inner.height() / nrow
+        for i, sec in enumerate(secs):
+            cx = inner.left() + (i % ncol) * cw
+            cy = inner.top() + (i // ncol) * ch
+            cap_h = 0.45 * DPI
+            area = QRectF(cx + 0.05 * DPI, cy + 0.05 * DPI, cw - 0.1 * DPI,
+                          ch - cap_h - 0.1 * DPI)
+            lo, hi = sec.lo, sec.hi
+            span = np.maximum(hi - lo, 1e-6)
+            s = min(area.width() / span[0], area.height() / span[1])
+            ox = area.left() + (area.width() - span[0] * s) / 2
+            oy = area.top() + (area.height() - span[1] * s) / 2
+
+            def q(xy, lo=lo, hi=hi, s=s, ox=ox, oy=oy):
+                return QPointF(ox + (xy[0] - lo[0]) * s, oy + (hi[1] - xy[1]) * s)
+
+            for name, fill in (("die", "#d9dde2"), ("punch", "#d9dde2"), ("sheet", "#7f8c99")):
+                self.pen("#000000", 0.5)
+                self.brush(fill)
+                self.p.drawPolygon(QPolygonF([q(v) for v in getattr(sec, name)]))
+            self.brush(None)
+            self.text(QRectF(cx + 0.05 * DPI, cy + ch - cap_h, cw - 0.1 * DPI, cap_h),
+                      "\n".join(sec.caption), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+                      size=6.5)
+            if i % ncol:
+                self.pen("#cccccc", 0.3)
+                self.p.drawLine(QPointF(cx, cy), QPointF(cx, cy + ch))
+
+    # -- warnings -----------------------------------------------------------------------
+
+    def warnings(self, box, findings):
+
+        from ..checks import ERROR, counts
+
+        e, c = counts(findings)
+        inner = self.heading(box, f"WARNINGS  ({e} error{'s' if e != 1 else ''}, "
+                                  f"{c} caution{'s' if c != 1 else ''})")
+        if not findings:
+            self.text(inner, "None.", size=7.5)
+            return
+        y = inner.top()
+        lh = 0.15 * DPI
+        for i, f in enumerate(findings):
+            lines = max(1, math.ceil(len(f.text) / 120))
+            h = lh * lines
+            if y + h > inner.bottom():
+                self.text(QRectF(inner.left(), y, inner.width(), lh),
+                          f"... and {len(findings) - i} more on the Notes tab.", size=6.5)
+                break
+            tag = "ERROR" if f.severity == ERROR else "CAUTION"
+            col = "#c81a1a" if f.severity == ERROR else "#b86e00"
+            self.text(QRectF(inner.left(), y, 0.62 * DPI, lh), tag,
+                      Qt.AlignLeft | Qt.AlignTop, size=6.5, bold=True, colour=col)
+            self.text(QRectF(inner.left() + 0.62 * DPI, y, inner.width() - 0.62 * DPI, h),
+                      f.text, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, size=6.5)
+            y += h
+
+    # -- title block --------------------------------------------------------------------
+
+    def title(self, box, part, opts, flat, info: SheetInfo):
+
+        from ..report import resolve_material
+
+        u = self.unit
+        try:
+            material = resolve_material(part, opts).name
+        except Exception:  # noqa: BLE001
+            material = str(getattr(opts, "material", ""))
+        cells = [
+            ("PART NO", info.part_no, 0.13), ("REV", info.rev, 0.05),
+            ("DESCRIPTION", info.description, 0.24), ("MATERIAL", material, 0.15),
+            ("THICKNESS", u.length(part.thickness), 0.09),
+            ("GRAIN", _grain_text(opts), 0.09),
+            ("BLANK", f"{u.length(flat.blank_length, False)} x "
+                      f"{u.length(flat.blank_width)}", 0.15),
+            ("QTY", info.qty, 0.10),
+        ]
+        self.pen("#000000", 1.0)
+        self.brush(None)
+        self.p.drawRect(box)
+        top_h = box.height() * 0.72
+        x = box.left()
+        for label, value, frac in cells:
+            w = frac * box.width()
+            r = QRectF(x, box.top(), w, top_h)
+            self.pen("#000000", 0.5)
+            self.p.drawRect(r)
+            self.text(QRectF(x + 0.04 * DPI, box.top() + 0.02 * DPI, w, 0.14 * DPI),
+                      label, Qt.AlignLeft | Qt.AlignTop, size=5.5, colour="#555555")
+            self.text(QRectF(x + 0.04 * DPI, box.top() + 0.14 * DPI, w - 0.08 * DPI,
+                             top_h - 0.16 * DPI), value or "",
+                      Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap,
+                      size=9 if label != "DESCRIPTION" else 8, bold=label == "PART NO")
+            x += w
+        foot = QRectF(box.left() + 0.04 * DPI, box.top() + top_h, box.width() - 0.08 * DPI,
+                      box.height() - top_h)
+        stamp = _dt.date.today().isoformat()
+        src = f"   {info.source}" if info.source else ""
+        self.text(foot, f"SHEET METAL SETUP SHEET{src}   Generated {stamp} by Part "
+                        f"Estimator.  Bend sequence is not worked out: confirm the "
+                        f"forming order at the brake.", Qt.AlignLeft | Qt.AlignVCenter,
+                  size=6, colour="#333333")

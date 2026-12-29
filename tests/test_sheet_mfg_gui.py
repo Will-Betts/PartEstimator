@@ -1,0 +1,152 @@
+"""The sheet metal window as manufacturing instructions: the warning banner,
+the Notes tab by severity, flagged rows on the Bends tab, the drawing and
+warning marks on the flat and the formed part, the check settings, and the
+setup sheet PDF.
+
+Needs the CAD kernel and Qt; skipped in the light CI environment.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import shutil
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+if os.name != "nt" and not os.environ.get("DISPLAY"):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+try:
+    import OCP  # noqa: F401
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    HAVE = True
+except Exception:  # noqa: BLE001
+    HAVE = False
+
+
+@unittest.skipUnless(HAVE, "needs the CAD kernel and Qt")
+class TestManufacturingWindow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from partestimator.smt.gui.app import MainWindow
+        from tests import occparts
+
+        cls.app = QApplication.instance() or QApplication([])
+        cls.tmp = Path(tempfile.mkdtemp())
+        with contextlib.redirect_stdout(io.StringIO()):
+            cls.path = occparts.z_section(cls.tmp)
+        cls.w = MainWindow()
+        with mock.patch.object(cls.w.advanced, "apply_to", side_effect=lambda o: o):
+            cls.w.load(cls.path)
+            t0 = time.time()
+            while cls.w.part is None or cls.w.btn_cancel.isEnabled():
+                cls.app.processEvents()
+                time.sleep(0.02)
+                if time.time() - t0 > 120:
+                    raise RuntimeError("never finished")
+        for _ in range(10):
+            cls.app.processEvents()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.w.close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_banner_counts_the_findings(self):
+        from partestimator.smt.checks import counts
+
+        w = self.w
+        e, c = counts(w.findings)
+        self.assertTrue(e + c > 0, "the Z-section should have at least a caution")
+        self.assertFalse(w.banner.isHidden())
+        self.assertIn(f"{c} caution", w.banner.text.text())
+        self.assertIn("Notes (", w.tabs.tabText(2))
+        w._show_warnings()
+        self.assertIs(w.tabs.currentWidget(), w.t_notes)
+
+    def test_notes_list_errors_first_and_jump_to_the_bend(self):
+        w = self.w
+        sev = [w.t_notes.item(r, 0).text() for r in range(w.t_notes.rowCount())]
+        flagged = [s for s in sev if s in ("ERROR", "CAUTION")]
+        self.assertEqual(flagged, sorted(flagged, key=lambda s: s != "ERROR"))
+        row = next(r for r in range(w.t_notes.rowCount())
+                   if w.t_notes.finding(r) is not None and w.t_notes.finding(r).bends)
+        f = w.t_notes.finding(row)
+        w.t_bends.clearSelection()
+        w.t_notes._clicked(row, 1)
+        self.assertEqual(w.t_bends.selected_bend(), f.bends[0])
+        self.assertIs(w._focus, f)
+
+    def test_bends_table_marks_flagged_bends_and_setups(self):
+        from partestimator.smt.checks import by_bend
+
+        w = self.w
+        flagged = by_bend(w.findings)
+        ids = sorted(w.part.bends)
+        for r, bid in enumerate(ids):
+            mark = w.t_bends.item(r, 0).text()
+            self.assertEqual(mark.startswith(("⚠", "⛔")), bid in flagged, mark)
+            self.assertEqual(w.t_bends.item(r, 10).text(), "A")
+
+    def test_drawing_on_the_flat_and_marks_on_the_formed_part(self):
+        w = self.w
+        w.show_view("flat")
+        ov = w.view3d._overlay
+        self.assertIsNotNone(ov)
+        self.assertTrue(any(lb.text.startswith("1  A:") for lb in ov.labels))
+        self.assertTrue(any(lb.text.startswith("SETUP A") for lb in ov.labels))
+        shown = len(w.view3d._overlay_actors)
+        w.chk_drawing.setChecked(False)
+        self.assertLess(len(w.view3d._overlay_actors), shown)
+        w.chk_drawing.setChecked(True)
+        w.show_view("folded")
+        self.assertIsNone(w.view3d._overlay)
+        self.assertTrue(w.view3d._marks)
+        w.show_view("flat")
+
+    def test_check_settings_apply_straight_away(self):
+        w = self.w
+        before = len(w.findings)
+        w.set_check_rules(cut_clearance_t=3.0, min_segment_v=1000.0)
+        self.assertTrue(any(f.code == "short_segment" for f in w.findings))
+        self.assertGreater(len(w.findings), before)
+        w.set_check_rules(cut_clearance_t=2.0, min_segment_v=1.0)
+        self.assertFalse(any(f.code == "short_segment" for f in w.findings))
+
+    def test_setup_sheet_pdf(self):
+        from partestimator.smt.gui import sheet_dialog
+        from partestimator.smt.gui.setup_sheet import SheetInfo
+
+        w = self.w
+        out = self.tmp / "sheet.pdf"
+        entered = SheetInfo("PN-7", "C", "Test bracket", "12", self.path.name)
+        with mock.patch.object(sheet_dialog.SetupSheetDialog, "exec",
+                               return_value=1), \
+                mock.patch.object(sheet_dialog.SetupSheetDialog, "info",
+                                  return_value=entered), \
+                mock.patch.object(QFileDialog, "getSaveFileName",
+                                  return_value=(str(out), "PDF (*.pdf)")):
+            w.setup_sheet()
+        self.assertTrue(out.is_file())
+        self.assertEqual(out.read_bytes()[:5], b"%PDF-")
+        self.assertEqual(w._sheet_info.part_no, "PN-7")
+
+    def test_setup_sheet_image_is_a_full_page(self):
+        from partestimator.smt.gui.setup_sheet import SheetInfo, render_setup_sheet_image
+
+        w = self.w
+        img = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"), dpi=50)
+        self.assertEqual((img.width(), img.height()), (550, 425))
+        # Not blank: the title block and drawing put dark pixels on the page.
+        dark = sum(1 for x in range(0, 550, 5) for y in range(0, 425, 5)
+                   if img.pixelColor(x, y).lightness() < 128)
+        self.assertGreater(dark, 50)
+
+
+if __name__ == "__main__":
+    unittest.main()

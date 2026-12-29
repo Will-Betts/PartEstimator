@@ -13,10 +13,19 @@ What is in the file, and nothing else:
                     UP 90° R0.062 [P-1/16 / V0.50]
                 ([CAD] at the modelled radius, [MANUAL] for a hand value)
 
-No dimensions, no title block, no blocks. The bend direction is still carried
-by the linetype, so a nesting package that drops the BEND_NOTES layer (or
-strips text) loses nothing it needs: the notes are on their own layer so they
-can be turned off without touching the bend lines.
+    The drawing layers (Settings > "DXF drawing layers", on by default):
+
+    FLANGE_DIMS    true DIMENSION entities: for each set of parallel bend
+                   lines, edge to bend line to bend line to edge, measured
+                   square to them, plus the overall length (drawing.py)
+    TOOL_SECTIONS  a to-scale side view of each press brake setup -- die,
+                   sheet at the formed angle, punch -- under the flat, with
+                   its setup letter, punch and die and the bends it forms
+
+No title block. The bend direction is still carried by the linetype, so a
+nesting package that drops the note and drawing layers (or strips text and
+dimensions) loses nothing it needs; every one of them is on its own layer so
+it can be turned off without touching the profile or the bend lines.
 
 Why this was rewritten (v13 -> unified tool)
 --------------------------------------------
@@ -57,7 +66,15 @@ LAYER_COLOURS = {
     "HOLES": 5,     # blue
     "BEND": 1,      # red
     "BEND_NOTES": 3,  # green
+    "FLANGE_DIMS": 4,     # cyan
+    "TOOL_SECTIONS": 6,   # magenta
 }
+
+#: Drawing text and arrow sizes (inches).
+DIM_TEXT_IN = 0.10
+DIM_ARROW_IN = 0.08
+CAPTION_HEIGHT_IN = 0.10
+DIMSTYLE = "PE_FLAT"
 
 #: Bend note height (inches), shrunk to fit along a short bend line.
 NOTE_HEIGHT_IN = 0.08
@@ -142,12 +159,18 @@ def new_inch_document(ezdxf):
     return doc
 
 
-def export_dxf(part: Part, path: str | Path, exact: bool = True, unit=None) -> Path:
+def export_dxf(part: Part, path: str | Path, exact: bool = True, unit=None,
+               opts=None, flat2d=None) -> Path:
     """Write the flat pattern to DXF, in inches.
 
     `unit` is accepted for compatibility with older callers and IGNORED: the
     DXF is always inches. Geometry is millimetres internally and is divided by
     25.4 exactly once, here, on the way out.
+
+    The drawing layers need the options the flat was built with (`opts`), so
+    they come out in the same frame as the profile; without them, or with
+    `opts.dxf_drawing_layers` off, the file is the profile, bends and notes.
+    `flat2d` is the current 2D flat if the caller has it.
     """
     del unit  # always inches -- see module docstring
     ezdxf = _require_ezdxf()
@@ -178,6 +201,13 @@ def export_dxf(part: Part, path: str | Path, exact: bool = True, unit=None) -> P
 
     _write_bend_lines(msp, part, scale)
     _write_bend_notes(msp, part, scale)
+    if opts is not None and getattr(opts, "dxf_drawing_layers", True) and part.bends:
+        if flat2d is None:
+            from .checks import _build_flat
+
+            flat2d = _build_flat(part, opts)
+        if flat2d is not None:
+            _write_drawing(doc, msp, part, flat2d, scale)
     _set_extents(doc, msp)
 
     path = Path(path)
@@ -313,6 +343,47 @@ def _write_bend_notes(msp, part: Part, scale: float) -> None:
             rotation=ang,
             dxfattribs={"layer": "BEND_NOTES"},
         ).set_placement((mx, my), align=TextEntityAlignment.MIDDLE_CENTER)
+
+
+def _write_drawing(doc, msp, part: Part, flat2d, scale: float) -> None:
+    """FLANGE_DIMS and TOOL_SECTIONS. See the module docstring."""
+    from ezdxf.enums import TextEntityAlignment
+
+    from .drawing import flange_dimensions, place_sections, sections
+
+    if DIMSTYLE not in doc.dimstyles:
+        doc.dimstyles.new(DIMSTYLE, dxfattribs={
+            "dimtxt": DIM_TEXT_IN, "dimasz": DIM_ARROW_IN,
+            "dimexo": 0.04, "dimexe": 0.06, "dimgap": 0.03,
+            "dimdec": 3, "dimlunit": 2, "dimzin": 0, "dimtad": 1,
+            "dimdsep": ord("."),
+            "dimtih": 0, "dimtoh": 0, "dimscale": 1.0, "dimlfac": 1.0,
+        })
+
+    def xy(p):
+        return (float(p[0]) * scale, float(p[1]) * scale)
+
+    for d in flange_dimensions(part, flat2d):
+        dim = msp.add_linear_dim(
+            base=xy(d.base), p1=xy(d.p1), p2=xy(d.p2), angle=d.angle_deg,
+            dimstyle=DIMSTYLE, dxfattribs={"layer": "FLANGE_DIMS"},
+        )
+        dim.render()
+
+    secs = sections(part, INCH)
+    place_sections(secs, flat2d)
+    for s in secs:
+        for shape in s.shapes().values():
+            msp.add_lwpolyline([xy(p) for p in shape], close=True,
+                               dxfattribs={"layer": "TOOL_SECTIONS"})
+        lo = (s.lo + s.origin) * scale
+        x = float(lo[0])
+        y = float(lo[1]) - 1.6 * CAPTION_HEIGHT_IN
+        for line in s.caption:
+            msp.add_text(line, height=CAPTION_HEIGHT_IN,
+                         dxfattribs={"layer": "TOOL_SECTIONS"}
+                         ).set_placement((x, y), align=TextEntityAlignment.LEFT)
+            y -= 1.6 * CAPTION_HEIGHT_IN
 
 
 def _set_extents(doc, msp) -> None:

@@ -107,6 +107,15 @@ class UnfoldOptions:
     vt_pref: float = 8.0
     # degrees the die must be tighter than the bend's included angle.
     springback_deg: float = 2.0
+    # Manufacturability checks (smt.checks), from Settings: keep cuts at
+    # least cut_clearance_t * t + R from a bend zone; warn of a bend segment
+    # shorter than min_segment_v * its V-opening.
+    cut_clearance_t: float = 2.0
+    min_segment_v: float = 1.0
+    # Write the drawing layers to the DXF too: FLANGE_DIMS (dimensions) and
+    # TOOL_SECTIONS (a sketch of each press brake setup). Off for a file that
+    # goes straight to nesting software that imports every layer.
+    dxf_drawing_layers: bool = True
     # Press capacity for the tonnage warning (metric tonnes). None = no check.
     press_capacity_t: float | None = None
     # Material unit cost for the cost estimate (currency per kg).

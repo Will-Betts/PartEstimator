@@ -72,6 +72,8 @@ RANGES = {
     "die_vt_max": (1.0, 50.0, True),
     "die_vt_pref": (1.0, 50.0, True),
     "springback_deg": (0.0, 30.0, True),
+    "cut_clearance_t": (0.0, 20.0, True),
+    "min_segment_v": (0.0, 20.0, True),
     **{k: (0.0, MAX_PAD_IN, True) for k in ALLOWANCE_FIELDS},
     "tab_height_in": (0.0, 1.0, False),
     "tab_width_in": (0.0, 2.0, False),
@@ -106,6 +108,14 @@ class Settings:
     # The die must be this much tighter (degrees) than the bend's included
     # angle, for springback.
     springback_deg: float = 2.0
+    # Sheet metal checks: keep cuts this many thicknesses plus the radius
+    # clear of a bend zone; warn of a bend segment shorter than this many
+    # V-openings.
+    cut_clearance_t: float = 2.0
+    min_segment_v: float = 1.0
+    # Write the drawing layers (flange dimensions, setup sketches) into the
+    # sheet metal DXF.
+    dxf_drawing_layers: bool = True
     # Added to the part before rounding up, for the recommended stock (inches).
     # Length and width: work-holding. Thickness (plate over the sheet break)
     # and diameter (round bar): cleanup.
@@ -185,6 +195,12 @@ class Settings:
             "vt_min": self.die_vt_min, "vt_max": self.die_vt_max,
             "vt_pref": self.die_vt_pref, "springback_deg": self.springback_deg,
         }
+
+    def check_rules(self) -> dict:
+        """The manufacturability check settings, as the sheet window takes them."""
+        return {"cut_clearance_t": self.cut_clearance_t,
+                "min_segment_v": self.min_segment_v,
+                "dxf_drawing_layers": bool(self.dxf_drawing_layers)}
 
     def save(self, path: Path | None = None) -> None:
         path = path or settings_path()

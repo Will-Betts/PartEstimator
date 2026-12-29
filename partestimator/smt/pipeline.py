@@ -110,7 +110,8 @@ def write_outputs(
         from .report import resolve_unit
 
         written["dxf"] = export_dxf(
-            part, out_dir / f"{stem}_flat.dxf", unit=resolve_unit(part, opts)
+            part, out_dir / f"{stem}_flat.dxf", unit=resolve_unit(part, opts),
+            opts=opts,
         )
 
     if want_step:

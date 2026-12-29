@@ -17,6 +17,7 @@ fast path the K-factor slider takes.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -44,7 +45,7 @@ MANUAL = "__manual__"
 OTHER = "__other__"
 
 COLUMNS = ("#", "Angle", "CAD R", "Tooling", "Actual R", "Dir", "Length", "K",
-           "Allowance", "V-die")
+           "Allowance", "V-die", "Setup")
 COL_TOOL, COL_ACTUAL = 3, 4
 
 
@@ -75,8 +76,14 @@ class BendTable(QTableWidget):
 
     # -- filling ----------------------------------------------------------
 
-    def show_part(self, part, opts, unit) -> None:
+    def show_part(self, part, opts, unit, findings=()) -> None:
+        """Fill the table. A bend a finding is about gets the warning sign
+        in its # cell and its row tinted (red for an error, amber for a
+        caution), with the findings as the tooltip."""
+        from ..checks import ERROR, by_bend
+        from ..drawing import setup_letters
         from ..report import bend_table
+        from .findings import severity_tint
 
         self._part, self._opts, self._unit = part, opts, unit
         mat, method, rules = _context(opts)
@@ -90,9 +97,16 @@ class BendTable(QTableWidget):
         self.setRowCount(len(bends))
         self._bend_ids = [b.id for b in bends]
 
+        flagged = by_bend(findings)
+        letters = setup_letters(part)
         for r, (b, row) in enumerate(zip(bends, rows)):
+            mine = flagged.get(b.id, [])
+            sev = None
+            if mine:
+                sev = ERROR if any(f.severity == ERROR for f in mine) else "caution"
             cells = {
-                0: str(row.n),
+                0: (("⛔ " if sev == ERROR else "⚠ ") if sev else "") + str(row.n),
+                10: letters.get(b.id, ""),
                 1: f"{row.angle_deg:.1f} deg",
                 2: f"{conv(b.r_inner):.{dp}f}",
                 5: str(row.direction).lower(),
@@ -109,6 +123,12 @@ class BendTable(QTableWidget):
                     item.setToolTip(
                         "No suitable punch and die within "
                         f"{unit.length(opts.radius_match_tol)} of this radius.")
+                if sev is not None:
+                    item.setBackground(QColor(severity_tint(sev)))
+                    if c == 0:
+                        item.setToolTip("\n\n".join(
+                            ("ERROR: " if f.severity == ERROR else "CAUTION: ") + f.text
+                            for f in mine))
                 self.setItem(r, c, item)
             cands = tooling.candidates(b, lib, part, mat, method, rules)
             self.setCellWidget(r, COL_TOOL, self._tool_combo(b, cands, unit))
