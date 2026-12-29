@@ -1,22 +1,24 @@
-"""The press brake setup sheet: one PDF page with everything the shop needs to
-cut and form the part.
+"""The press brake setup sheet: a PDF with everything the shop needs to cut
+and form the part. Page 1:
 
     +--------------------------------------------+--------------------------+
-    | FLAT PATTERN                               | BENDS                    |
-    |  the blank to scale, holes, bend lines     |  #, direction, angle,    |
-    |  numbered, flange dimensions, the grain    |  CAD / actual radius,    |
-    |  arrow, a ring at every warning            |  setup, punch / die, V   |
+    | FLAT PATTERN                               | BENDS (forming order)    |
+    |  the blank to scale, holes, bend lines     |  step + flip / turn,     |
+    |  numbered, flange dimensions, the grain    |  bend, direction, angle, |
+    |  arrow, a ring at every warning            |  radius, setup, punch /  |
+    |                                            |  die, V, back gauge      |
     |                                            +--------------------------+
     |                                            | SETUPS                   |
-    |                                            |  a to-scale side view of |
-    +--------------------------------------------+  each punch / die setup  |
-    | WARNINGS  ERROR / CAUTION, errors first    |                          |
+    +--------------------------------------------+  a to-scale side view of |
+    | WARNINGS  ERROR / CAUTION, errors first    |  each punch / die setup  |
     +--------------------------------------------+--------------------------+
     | PART NO | REV | DESCRIPTION | MATERIAL | THICKNESS | GRAIN | BLANK |QTY|
     +-----------------------------------------------------------------------+
 
-Bends are listed in table order: the forming sequence is not worked out yet
-and is the operator's to confirm (the sheet says so).
+Page 2, when there is a bend sequence (sequence.py): a side view of every
+step at the bottom of the stroke, the part in the tools at one scale, and the
+title block again. With no sequence the bends are listed in table order and
+the sheet says the order is the operator's to confirm.
 
 Drawn with Qt's own PDF writer (QPdfWriter + QPainter), so it needs no
 package beyond the GUI's and works offline. Needs a Q(Gui)Application.
@@ -64,16 +66,35 @@ def _grain_text(opts) -> str:
     return "Not specified" if g is None else "Along arrow"
 
 
-def write_setup_sheet(path, part, opts, flat, info: SheetInfo, findings=None) -> Path:
-    """Write the setup sheet to `path` (PDF). `flat` is the current Flat2D."""
+def _defaults(part, opts, flat, findings, sequence):
+    """The warnings and the bend sequence when the caller has none."""
+    from ..checks import find_problems, sequence_findings, sort_findings
 
-    from ..checks import find_problems
+    if sequence is None and part.bends:
+        from .. import sequence as seqmod
+
+        try:
+            sequence = seqmod.find(part, opts, budget_s=opts.sequence_budget_s)
+        except Exception:  # noqa: BLE001
+            sequence = None
+    if findings is None:
+        findings = sort_findings(find_problems(part, opts, flat)
+                                 + sequence_findings(part, sequence))
+    return findings, sequence
+
+
+def write_setup_sheet(path, part, opts, flat, info: SheetInfo, findings=None,
+                      sequence=None) -> Path:
+    """Write the setup sheet to `path` (PDF). `flat` is the current Flat2D,
+    `sequence` the bend sequence (sequence.Sequence; worked out if None).
+    Page 1: flat, bends in forming order, setups, warnings. Page 2, when
+    there is a sequence: a side view of every step."""
+
     from ..report import resolve_unit
 
     path = Path(path)
     unit = resolve_unit(part, opts)
-    if findings is None:
-        findings = find_problems(part, opts, flat)
+    findings, sequence = _defaults(part, opts, flat, findings, sequence)
 
     writer = QPdfWriter(str(path))
     writer.setResolution(DPI)
@@ -82,24 +103,33 @@ def write_setup_sheet(path, part, opts, flat, info: SheetInfo, findings=None) ->
     writer.setPageLayout(QPageLayout(QPageSize(QPageSize.Letter), QPageLayout.Landscape,
                                      QMarginsF(0, 0, 0, 0)))
 
+    pages = page_count(sequence)
     p = QPainter(writer)
     try:
-        _paint(p, part, opts, flat, info, findings, unit)
+        _paint(p, part, opts, flat, info, findings, unit, sequence, pages)
+        if pages > 1:
+            writer.newPage()
+            _paint_sequence(p, part, opts, flat, info, unit, sequence, pages)
     finally:
         p.end()
     return path
 
 
+def page_count(sequence) -> int:
+    return 2 if sequence is not None and sequence.steps else 1
+
+
 
 def render_setup_sheet_image(part, opts, flat, info: SheetInfo, findings=None,
-                             dpi: int = 150):
-    """The same page as a QImage (for a preview, and the tests)."""
+                             dpi: int = 150, sequence=None, page: int = 1):
+    """One page of the sheet as a QImage (for a preview, and the tests)."""
 
-    from ..checks import find_problems
     from ..report import resolve_unit
 
-    if findings is None:
-        findings = find_problems(part, opts, flat)
+    findings, sequence = _defaults(part, opts, flat, findings, sequence)
+    pages = page_count(sequence)
+    if not 1 <= page <= pages:
+        raise ValueError(f"the sheet has {pages} page(s), not a page {page}")
     img = QImage(int(PAGE_W_IN * DPI), int(PAGE_H_IN * DPI), QImage.Format_RGB32)
     img.setDotsPerMeterX(int(DPI / 0.0254))
     img.setDotsPerMeterY(int(DPI / 0.0254))
@@ -107,7 +137,11 @@ def render_setup_sheet_image(part, opts, flat, info: SheetInfo, findings=None,
     p = QPainter(img)
     try:
         p.setRenderHint(QPainter.Antialiasing)
-        _paint(p, part, opts, flat, info, findings, resolve_unit(part, opts))
+        unit = resolve_unit(part, opts)
+        if page == 1:
+            _paint(p, part, opts, flat, info, findings, unit, sequence, pages)
+        else:
+            _paint_sequence(p, part, opts, flat, info, unit, sequence, pages)
     finally:
         p.end()
     if dpi != DPI:
@@ -115,7 +149,7 @@ def render_setup_sheet_image(part, opts, flat, info: SheetInfo, findings=None,
     return img
 
 
-def _paint(p, part, opts, flat, info, findings, unit) -> None:
+def _paint(p, part, opts, flat, info, findings, unit, sequence=None, pages=1) -> None:
 
     pg = _Page(p, unit)
     m = MARGIN_IN
@@ -127,17 +161,28 @@ def _paint(p, part, opts, flat, info, findings, unit) -> None:
     warn_box = QRectF(*pg.px(m, m + H - title_h - warn_h, left_w, warn_h - 0.05))
     right_x = m + left_w + 0.12
     right_w = W - left_w - 0.12
-    bends_h = min(0.45 + 0.19 * (len(part.bends) + 1), (H - title_h) * 0.45)
+    bends_h = min(0.62 + 0.19 * (len(part.bends) + 1), (H - title_h) * 0.5)
     bend_box = QRectF(*pg.px(right_x, m, right_w, bends_h))
     setup_box = QRectF(*pg.px(right_x, m + bends_h + 0.1, right_w,
                               H - title_h - bends_h - 0.15))
     title_box = QRectF(*pg.px(m, m + H - title_h + 0.05, W, title_h - 0.05))
 
     pg.flat(flat_box, part, flat, findings, opts)
-    pg.bends(bend_box, part, opts, findings)
+    pg.bends(bend_box, part, opts, findings, sequence)
     pg.setups(setup_box, part)
     pg.warnings(warn_box, findings)
-    pg.title(title_box, part, opts, flat, info)
+    pg.title(title_box, part, opts, flat, info, 1, pages, sequence)
+
+
+def _paint_sequence(p, part, opts, flat, info, unit, sequence, pages) -> None:
+    pg = _Page(p, unit)
+    m = MARGIN_IN
+    W, H = PAGE_W_IN - 2 * m, PAGE_H_IN - 2 * m
+    title_h = 0.75
+    box = QRectF(*pg.px(m, m, W, H - title_h - 0.05))
+    title_box = QRectF(*pg.px(m, m + H - title_h + 0.05, W, title_h - 0.05))
+    pg.steps(box, part, sequence)
+    pg.title(title_box, part, opts, flat, info, 2, pages, sequence)
 
 
 class _Page:
@@ -320,24 +365,29 @@ class _Page:
 
     # -- bend table -----------------------------------------------------------------
 
-    def bends(self, box, part, opts, findings):
+    def bends(self, box, part, opts, findings, sequence=None):
 
         from ..checks import ERROR, by_bend
-        from ..drawing import setup_letters
+        from ..drawing import bend_numbers, setup_letters
         from ..report import bend_table
         from ..tooling import tool_label
 
-        inner = self.heading(box, "BENDS  (in table order -- operator to confirm sequence)")
-        rows = bend_table(part, opts)
+        ordered = sequence is not None and bool(sequence.steps)
+        inner = self.heading(box, "BENDS  (in forming order)" if ordered else
+                             "BENDS  (in table order -- no bend sequence)")
+        rows = {b.id: r for r, b in zip(bend_table(part, opts),
+                                        sorted(part.bends.values(), key=lambda x: x.id))}
+        nums = bend_numbers(part)
         letters = setup_letters(part)
         flagged = by_bend(findings)
         u = self.unit
-        cols = [("#", 0.06), ("DIR", 0.09), ("ANGLE", 0.10), ("R CAD", 0.11),
-                ("R ACT", 0.11), ("SET", 0.07), ("PUNCH / DIE", 0.36), ("V", 0.10)]
+        cols = [("STEP", 0.12), ("BEND", 0.09), ("DIR", 0.11), ("ANGLE", 0.10),
+                ("R ACT", 0.09), ("SET", 0.06), ("PUNCH / DIE", 0.24), ("V", 0.09),
+                ("GAUGE", 0.10)]
         rh = 0.19 * DPI
         y = inner.top()
 
-        def row(cells, bold=False, fill=None):
+        def row(cells, bold=False, fill=None, colour="#000000"):
             nonlocal y
             x = inner.left()
             if fill:
@@ -345,29 +395,131 @@ class _Page:
                 self.brush(fill)
                 self.p.drawRect(QRectF(inner.left(), y, inner.width(), rh))
                 self.brush(None)
-            for (name, frac), val in zip(cols, cells):
+            for i, ((name, frac), val) in enumerate(zip(cols, cells)):
                 w = frac * inner.width()
                 self.text(QRectF(x + 0.03 * DPI, y, w - 0.03 * DPI, rh), val,
-                          Qt.AlignLeft | Qt.AlignVCenter, size=7, bold=bold)
+                          Qt.AlignLeft | Qt.AlignVCenter, size=7, bold=bold or i == 0,
+                          colour=colour if i == 0 else "#000000")
                 x += w
             self.pen("#bbbbbb", 0.3)
             self.p.drawLine(inner.left(), y + rh, inner.right(), y + rh)
             y += rh
 
         row([c[0] for c in cols], bold=True, fill="#e8edf2")
-        for r, b in zip(rows, sorted(part.bends.values(), key=lambda x: x.id)):
-            if y + rh > inner.bottom():
+        if ordered:
+            order = [(st, part.bends[st.bend_id]) for st in sequence.steps]
+        else:
+            order = [(None, b) for b in sorted(part.bends.values(), key=lambda x: x.id)]
+        for st, b in order:
+            if y + 2 * rh > inner.bottom():
                 self.text(QRectF(inner.left(), y, inner.width(), rh),
                           "... more bends on the Bends tab", size=7)
+                y += rh
                 break
+            r = rows[b.id]
             mine = flagged.get(b.id, [])
             fill = None
             if mine:
                 fill = "#fde3e3" if any(f.severity == ERROR for f in mine) else "#fff1d6"
-            row([str(r.n), r.direction, f"{r.angle_deg:.1f}°",
-                 u.length(b.r_inner, False), u.length(b.r_actual_or_cad, False),
-                 letters.get(b.id, ""), tool_label(b), u.length(r.v_die, False)],
-                fill=fill)
+            step, colour, gauge = "", "#000000", ""
+            if st is not None:
+                how = {(True, True): "FLIP+TURN", (True, False): "FLIP",
+                       (False, True): "TURN"}.get((st.flip, st.turn), "")
+                step = f"{st.number}  {how}".rstrip()
+                colour = "#c81a1a" if st.hits else "#1f3b57" if how else "#000000"
+                gauge = u.length(st.gauge, False) if st.gauge is not None else ""
+            row([step, str(nums[b.id]), r.direction, f"{r.angle_deg:.1f}°",
+                 u.length(b.r_actual_or_cad, False), letters.get(b.id, ""),
+                 tool_label(b), u.length(r.v_die, False), gauge],
+                fill=fill, colour=colour)
+        if ordered:
+            self.text(QRectF(inner.left(), y + 0.02 * DPI, inner.width(), 2 * rh),
+                      "FLIP: turn the part over first.  TURN: turn it end for end or "
+                      "round 90°.  GAUGE: die centre line to the part edge on the back "
+                      "gauge fingers.", Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+                      size=6, colour="#333333")
+
+    # -- the steps ------------------------------------------------------------------------
+
+    def steps(self, box, part, sequence):
+
+        from ..drawing import bend_numbers, setup_letters
+        from ..sequence import step_view
+
+        inner = self.heading(
+            box, "BEND SEQUENCE  (side view of each step at the bottom of the stroke; "
+                 "operator side on the right)")
+        steps = sequence.steps
+        nums = bend_numbers(part)
+        letters = setup_letters(part)
+        n = len(steps)
+        ncol = min(n, 4) if n <= 8 else min(n, 5)
+        nrow = math.ceil(n / ncol)
+        cw, ch = inner.width() / ncol, inner.height() / nrow
+        u = self.unit
+        cap_h = min(0.62 * DPI, 0.4 * ch)
+        aw, ah = cw - 0.16 * DPI, ch - cap_h - 0.12 * DPI
+        views, scale = [], None
+        for i in range(n):
+            try:
+                view = step_view(sequence.sequencer, sequence, i) \
+                    if sequence.sequencer is not None else None
+            except Exception:  # noqa: BLE001
+                view = None
+            views.append(view)
+            if view is not None:
+                shapes = [view["die"], view["punch"]] + list(view["part"])
+                allp = np.vstack([np.asarray(s, float) for s in shapes if len(s)])
+                span = np.maximum(allp.max(axis=0) - allp.min(axis=0), 1e-6)
+                s = min(aw / span[0], ah / span[1])
+                scale = s if scale is None else min(scale, s)     # one scale for all
+        for i, st in enumerate(steps):
+            cx = inner.left() + (i % ncol) * cw
+            cy = inner.top() + (i // ncol) * ch
+            area = QRectF(cx + 0.08 * DPI, cy + 0.06 * DPI, aw, ah)
+            view = views[i]
+            if view is not None:
+                shapes = [view["die"], view["punch"]] + list(view["part"])
+                allp = np.vstack([np.asarray(s, float) for s in shapes if len(s)])
+                lo, hi = allp.min(axis=0), allp.max(axis=0)
+                span = np.maximum(hi - lo, 1e-6)
+                s = scale
+                ox = area.left() + (area.width() - span[0] * s) / 2
+                oy = area.top() + (area.height() - span[1] * s) / 2
+
+                def q(yz, lo=lo, hi=hi, s=s, ox=ox, oy=oy):
+                    return QPointF(ox + (yz[0] - lo[0]) * s, oy + (hi[1] - yz[1]) * s)
+
+                for shape in (view["die"], view["punch"]):
+                    self.pen("#000000", 0.5)
+                    self.brush("#d9dde2")
+                    self.p.drawPolygon(QPolygonF([q(v) for v in shape]))
+                self.brush(None)
+                self.pen("#c81a1a" if st.hits else "#1f3b57", 1.1)
+                for line in view["part"]:
+                    if len(line) >= 2:
+                        self.p.drawPolyline(QPolygonF([q(v) for v in line]))
+            b = part.bends[st.bend_id]
+            how = st.handling_text().upper()
+            lines = [f"STEP {st.number}   bend {nums[st.bend_id]}   setup "
+                     f"{letters.get(st.bend_id, '')}   "
+                     f"{'UP' if b.direction >= 0 else 'DOWN'} {b.angle_deg:.1f}°"]
+            lines.append((how + "   " if how else "")
+                         + (f"gauge {u.length(st.gauge, False)}"
+                            if st.gauge is not None else "gauge --"))
+            if st.hits:
+                lines.append("HITS: " + ", ".join(sorted({w for _when, w in st.hits})))
+            self.text(QRectF(cx + 0.08 * DPI, cy + ch - cap_h, cw - 0.16 * DPI, cap_h),
+                      "\n".join(lines), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+                      size=6.5, bold=False, colour="#c81a1a" if st.hits else "#000000")
+            self.pen("#cccccc", 0.3)
+            if i % ncol:
+                self.p.drawLine(QPointF(cx, cy), QPointF(cx, cy + ch))
+            if i >= ncol:
+                self.p.drawLine(QPointF(cx, cy), QPointF(cx + cw, cy))
+        if sequence.note:
+            self.text(QRectF(inner.left(), inner.bottom() - 0.18 * DPI, inner.width(),
+                             0.18 * DPI), sequence.note, size=6.5, colour="#c81a1a")
 
     # -- setups -------------------------------------------------------------------------
 
@@ -443,7 +595,8 @@ class _Page:
 
     # -- title block --------------------------------------------------------------------
 
-    def title(self, box, part, opts, flat, info: SheetInfo):
+    def title(self, box, part, opts, flat, info: SheetInfo, page=1, pages=1,
+              sequence=None):
 
         from ..report import resolve_material
 
@@ -482,7 +635,13 @@ class _Page:
                       box.height() - top_h)
         stamp = _dt.date.today().isoformat()
         src = f"   {info.source}" if info.source else ""
+        if sequence is None or not sequence.steps:
+            seq = "No bend sequence: confirm the forming order at the brake."
+        elif sequence.complete:
+            seq = (f"Bend sequence {'set by hand, ' if sequence.manual else ''}"
+                   "checked for collisions in 3D against the tooling and press.")
+        else:
+            seq = "Bend sequence has collisions: see the warnings."
         self.text(foot, f"SHEET METAL SETUP SHEET{src}   Generated {stamp} by Part "
-                        f"Estimator.  Bend sequence is not worked out: confirm the "
-                        f"forming order at the brake.", Qt.AlignLeft | Qt.AlignVCenter,
-                  size=6, colour="#333333")
+                        f"Estimator.  {seq}   SHEET {page} OF {pages}",
+                  Qt.AlignLeft | Qt.AlignVCenter, size=6, colour="#333333")

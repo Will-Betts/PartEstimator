@@ -45,7 +45,8 @@ MANUAL = "__manual__"
 OTHER = "__other__"
 
 COLUMNS = ("#", "Angle", "CAD R", "Tooling", "Actual R", "Dir", "Length", "K",
-           "Allowance", "V-die", "Setup")
+           "Allowance", "V-die", "Setup", "Step", "Back gauge")
+COL_STEP, COL_GAUGE = 11, 12
 COL_TOOL, COL_ACTUAL = 3, 4
 
 
@@ -69,6 +70,10 @@ class BendTable(QTableWidget):
         self.setAlternatingRowColors(True)
         self.setHorizontalHeaderLabels(COLUMNS)
         self.horizontalHeader().setStretchLastSection(True)
+        # Step and Back gauge are read first at the brake: shown next to #.
+        head = self.horizontalHeader()
+        head.moveSection(head.visualIndex(COL_STEP), 1)
+        head.moveSection(head.visualIndex(COL_GAUGE), 2)
         self._bend_ids: list[int] = []
         self._part = None
         self._opts = None
@@ -76,10 +81,11 @@ class BendTable(QTableWidget):
 
     # -- filling ----------------------------------------------------------
 
-    def show_part(self, part, opts, unit, findings=()) -> None:
+    def show_part(self, part, opts, unit, findings=(), sequence=None) -> None:
         """Fill the table. A bend a finding is about gets the warning sign
         in its # cell and its row tinted (red for an error, amber for a
-        caution), with the findings as the tooltip."""
+        caution), with the findings as the tooltip. With a `sequence`, each
+        bend's step, the handling before it and its back gauge setting."""
         from ..checks import ERROR, by_bend
         from ..drawing import setup_letters
         from ..report import bend_table
@@ -115,6 +121,12 @@ class BendTable(QTableWidget):
                 8: f"{conv(row.bend_allowance):.{dp}f}",
                 9: f"{conv(row.v_die):.{dp}f}",
             }
+            st = sequence.step_of(b.id) if sequence is not None else None
+            if st is not None:
+                how = st.handling_text()
+                cells[COL_STEP] = f"{st.number}" + (f"  ({how})" if how else "")
+                cells[COL_GAUGE] = (f"{conv(st.gauge):.{dp}f}"
+                                    if st.gauge is not None else "")
             for c, text in cells.items():
                 item = QTableWidgetItem(text)
                 if c == 2 and b.radius_matched is False and b.tool is None \
@@ -129,14 +141,23 @@ class BendTable(QTableWidget):
                         item.setToolTip("\n\n".join(
                             ("ERROR: " if f.severity == ERROR else "CAUTION: ") + f.text
                             for f in mine))
+                if c == COL_STEP:
+                    item.setToolTip(
+                        "The order the bends are made in. 'flip over': turn the "
+                        "part over first; 'turn round': turn it end for end or "
+                        "round 90°.")
+                elif c == COL_GAUGE:
+                    item.setToolTip("Back gauge: from the die's centre line to "
+                                    "the edge of the part on the fingers.")
                 self.setItem(r, c, item)
             cands = tooling.candidates(b, lib, part, mat, method, rules)
             self.setCellWidget(r, COL_TOOL, self._tool_combo(b, cands, unit))
             self.setCellWidget(r, COL_ACTUAL, self._radius_spin(b, unit))
 
         self.resizeColumnsToContents()
-        self.horizontalHeader().setSectionResizeMode(len(COLUMNS) - 1,
-                                                     QHeaderView.Stretch)
+        head = self.horizontalHeader()
+        head.setSectionResizeMode(head.logicalIndex(len(COLUMNS) - 1),
+                                  QHeaderView.Stretch)
         if selected is not None:
             self.select_bend(selected)
 
@@ -347,6 +368,22 @@ class BendsPage(QWidget):
         row.addWidget(self.btn_rematch)
         row.addWidget(self.summary, 1)
         lay.addLayout(row)
+
+        seq = QHBoxLayout()
+        self.btn_up = QPushButton("Move up")
+        self.btn_up.setToolTip("Make the selected bend one step earlier.")
+        self.btn_down = QPushButton("Move down")
+        self.btn_down.setToolTip("Make the selected bend one step later.")
+        self.btn_reseq = QPushButton("Re-sequence")
+        self.btn_reseq.setToolTip(
+            "Work out the bend order again, discarding the order set here.")
+        self.seq_summary = QLabel("")
+        self.seq_summary.setWordWrap(True)
+        self.seq_summary.setStyleSheet("color:#555;")
+        for w in (self.btn_up, self.btn_down, self.btn_reseq):
+            seq.addWidget(w)
+        seq.addWidget(self.seq_summary, 1)
+        lay.addLayout(seq)
         self.table = BendTable()
         lay.addWidget(self.table, 1)
 
@@ -359,7 +396,11 @@ class BendsPage(QWidget):
 class _LibTable(QTableWidget):
     """One editable list: punches or dies."""
 
-    def __init__(self, head, size_key, parse, items, parent=None):
+    def __init__(self, head, size_key, parse, items, extra=(), parent=None):
+        """`extra`: the optional shape columns after Notes, as (key, label,
+        kind) with kind "len" (a length in the row's units) or "style"."""
+        self.extra = tuple(extra)
+        head = tuple(head) + tuple(lbl for _k, lbl, _kind in self.extra)
         super().__init__(0, len(head), parent)
         self.head, self.size_key, self.parse = head, size_key, parse
         self.setHorizontalHeaderLabels(head)
@@ -396,6 +437,17 @@ class _LibTable(QTableWidget):
                 self.setCellWidget(r, c, combo)
             else:
                 self.setItem(r, c, QTableWidgetItem(v))
+        for i, (key, _lbl, kind) in enumerate(self.extra):
+            c = len(values) + i
+            v = getattr(item, key, None) if item is not None else None
+            if kind == "style":
+                combo = QComboBox()
+                combo.addItems(list(tooling.PUNCH_STYLES))
+                combo.setCurrentText(v or "straight")
+                self.setCellWidget(r, c, combo)
+            else:
+                self.setItem(r, c, QTableWidgetItem(
+                    "" if v is None else f"{_from_mm(v, units):.6g}"))
         if item is None:
             self.setCurrentCell(r, 0)
             self.editItem(self.item(r, 0))
@@ -417,6 +469,10 @@ class _LibTable(QTableWidget):
             rec["units"] = self.cellWidget(r, 4).currentText()
             if not any(v for k, v in rec.items() if k != "units"):
                 continue                     # an empty row added and never used
+            for i, (key, _lbl, kind) in enumerate(self.extra):
+                c = len(keys) + i
+                rec[key] = (self.cellWidget(r, c).currentText() if kind == "style"
+                            else text(c))
             n += 1
             try:
                 item = self.parse(rec, n)
@@ -437,7 +493,7 @@ class ToolingDialog(QDialog):
     def __init__(self, lib: Library, folder, parent=None):
         super().__init__(parent)
         self.setWindowTitle("In-house tooling")
-        self.resize(780, 460)
+        self.resize(1000, 460)
         self.folder = folder
         self.lib = lib
 
@@ -445,7 +501,9 @@ class ToolingDialog(QDialog):
         note = QLabel(
             "Punches and dies are kept separately; the program pairs them for each "
             "bend. Angle blank = 88°. Max load blank = not checked. Max load is tons "
-            "per foot on an inch row, tonnes per metre on a millimetre row.")
+            "per foot on an inch row, tonnes per metre on a millimetre row. Height, "
+            "style, relief and width are the tools' shape for the bend sequence's "
+            "collision check; blank = a standard shape.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#555;")
         lay.addWidget(note)
@@ -453,10 +511,13 @@ class ToolingDialog(QDialog):
         self.tabs = QTabWidget()
         self.punches = _LibTable(
             ("Name", "Tip radius", "Angle", "Max load", "Units", "Notes"),
-            "tip_radius", tooling.parse_punch, lib.punches)
+            "tip_radius", tooling.parse_punch, lib.punches,
+            extra=(("height", "Height", "len"), ("style", "Style", "style"),
+                   ("relief", "Gooseneck relief", "len")))
         self.dies = _LibTable(
             ("Name", "V-opening", "Angle", "Max load", "Units", "Notes"),
-            "v_opening", tooling.parse_die, lib.dies)
+            "v_opening", tooling.parse_die, lib.dies,
+            extra=(("width", "Width", "len"), ("height", "Height", "len")))
         self.tabs.addTab(self.punches, "Punches")
         self.tabs.addTab(self.dies, "Dies")
         lay.addWidget(self.tabs, 1)
