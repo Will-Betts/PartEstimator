@@ -66,6 +66,22 @@ class Flat2D:
     bbox_min: np.ndarray = field(default_factory=lambda: np.zeros(2))
     bbox_max: np.ndarray = field(default_factory=lambda: np.zeros(2))
 
+    def bend_at(self, xy, reach: float = 6.0) -> int | None:
+        """The bend whose line passes nearest `xy` (flat coordinates, mm), if
+        any is within `reach`. For picking a bend on the flat view, whose
+        faces carry no bend identity of their own."""
+        p = np.asarray(xy, dtype=float)[:2]
+        best = None
+        for a, b, bid, _d in self.bend_lines:
+            a, b = np.asarray(a, float)[:2], np.asarray(b, float)[:2]
+            ab = b - a
+            L2 = float(ab @ ab)
+            t = 0.0 if L2 < 1e-18 else min(max(float((p - a) @ ab) / L2, 0.0), 1.0)
+            d = float(np.linalg.norm(p - (a + t * ab)))
+            if d <= reach and (best is None or d < best[0]):
+                best = (d, bid)
+        return best[1] if best else None
+
     @property
     def width(self) -> float:
         """Literal X extent in the flat frame."""
@@ -344,7 +360,7 @@ def _develop_bend(bend, fb, M_frame, origin_2d, across_2d):
         return None
     axis_flat = axis_flat / n
 
-    rho = bend.neutral_radius()
+    rho = bend.develop_radius()
     out: list[np.ndarray] = []
 
     for loop in bend.inner_loops:

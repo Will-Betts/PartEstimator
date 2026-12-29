@@ -503,9 +503,11 @@ class TestText(unittest.TestCase):
     def test_tuning_folder(self):
         with unittest.mock.patch.dict("os.environ", {tuning.ENV_DIR: "C:/shop/tuning"}):
             self.assertEqual(tuning.tuning_dir(), Path("C:/shop/tuning"))
-        with unittest.mock.patch.dict("os.environ", {tuning.ENV_DIR: ""}):
-            # In the tool's own folder, beside the launcher.
-            self.assertEqual(tuning.tuning_dir(), tuning.tool_dir() / "tuning")
+        with unittest.mock.patch.dict("os.environ", {tuning.ENV_DIR: "",
+                                                     "PE_SHOP_DIR": ""}):
+            # In the shop folder, beside the launcher.
+            self.assertEqual(tuning.tuning_dir(),
+                             tuning.tool_dir() / "shop" / "tuning")
             self.assertTrue((tuning.tool_dir() / "pe.ps1").is_file())
 
 

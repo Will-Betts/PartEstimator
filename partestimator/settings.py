@@ -1,6 +1,10 @@
-"""User settings, kept in `settings.json` beside the launcher.
+"""User settings, kept in `settings.json` in the shop folder (shopdir.py).
 
 - the sheet metal thickness cutoff;
+- the press brake pairing rules (smt/tooling.py): how close a punch/die
+  pair's radius must be to a bend's CAD radius to be picked automatically,
+  the die V-opening range and preferred V as multiples of thickness, and the
+  springback margin on the die angle;
 - the stock allowances: how much the recommended stock adds to the part
   on length, width, plate thickness and bar diameter before rounding up to
   the next 1/4 in (machining/geometry/stock.py);
@@ -30,7 +34,13 @@ def tool_dir() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-SETTINGS_PATH = tool_dir() / "settings.json"
+def _default_path() -> Path:
+    from .shopdir import shop_path
+
+    return shop_path("settings.json")
+
+
+SETTINGS_PATH = _default_path()
 
 
 def settings_path() -> Path:
@@ -57,6 +67,11 @@ CHOICES = {
 #: Allowed range of each number in the file; anything else falls back.
 RANGES = {
     "sheet_cutoff_in": (0.0, 2.0, False),          # (low, high, low allowed)
+    "bend_radius_tol_in": (0.0, 1.0, True),
+    "die_vt_min": (1.0, 50.0, True),
+    "die_vt_max": (1.0, 50.0, True),
+    "die_vt_pref": (1.0, 50.0, True),
+    "springback_deg": (0.0, 30.0, True),
     **{k: (0.0, MAX_PAD_IN, True) for k in ALLOWANCE_FIELDS},
     "tab_height_in": (0.0, 1.0, False),
     "tab_width_in": (0.0, 2.0, False),
@@ -79,6 +94,18 @@ RANGES = {
 class Settings:
     # Flat, uniform-thickness parts at or under this are sheet metal (inches).
     sheet_cutoff_in: float = DEFAULT_CUTOFF_IN
+    # A bend is put on an in-house punch and die automatically only when the
+    # pair's radius is within this of the CAD radius (inches). Any pair can
+    # still be chosen by hand.
+    bend_radius_tol_in: float = 0.030
+    # Die V-opening as a multiple of the sheet thickness: the range a die must
+    # fall in to be paired with a bend, and the one preferred on a tie.
+    die_vt_min: float = 6.0
+    die_vt_max: float = 12.0
+    die_vt_pref: float = 8.0
+    # The die must be this much tighter (degrees) than the bend's included
+    # angle, for springback.
+    springback_deg: float = 2.0
     # Added to the part before rounding up, for the recommended stock (inches).
     # Length and width: work-holding. Thickness (plate over the sheet break)
     # and diameter (round bar): cleanup.
@@ -146,7 +173,18 @@ class Settings:
         if s.channel_depth_2_in <= s.channel_depth_1_in:
             s.channel_depth_1_in, s.channel_depth_2_in = (cls.channel_depth_1_in,
                                                           cls.channel_depth_2_in)
+        if not s.die_vt_min <= s.die_vt_pref <= s.die_vt_max:
+            s.die_vt_min, s.die_vt_pref, s.die_vt_max = (
+                cls.die_vt_min, cls.die_vt_pref, cls.die_vt_max)
         return s
+
+    def tooling_rules(self) -> dict:
+        """The pairing rules, as the sheet metal window takes them (mm)."""
+        return {
+            "tol_mm": self.bend_radius_tol_in * 25.4,
+            "vt_min": self.die_vt_min, "vt_max": self.die_vt_max,
+            "vt_pref": self.die_vt_pref, "springback_deg": self.springback_deg,
+        }
 
     def save(self, path: Path | None = None) -> None:
         path = path or settings_path()

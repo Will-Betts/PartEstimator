@@ -60,10 +60,17 @@ from .panels import (
     DetailTable,
     SimpleControls,
 )
+from .bends import BendsPage, ToolingDialog
 from .colours import ROLE_COLOURS
 from .stock import StockPanel
 from .view3d_vtk import View3D
-from .worker import ExportWorker, MachineFlatWorker, OpenWorker, run_in_thread
+from .worker import (
+    ExportWorker,
+    FlatRebuildWorker,
+    MachineFlatWorker,
+    OpenWorker,
+    run_in_thread,
+)
 
 #: The minimum cut radius "Machine flat..." offers first: a 1/8 in end mill.
 DEFAULT_CUT_RADIUS_IN = 0.0625
@@ -104,6 +111,11 @@ class MainWindow(QMainWindow):
         # you check a countersink came out on the side you meant.
         self._colour_pref = {"folded": False, "flat": True}
         self._current_view = "flat"
+        # Bumped by every recompute; a flat redrawn in the background is only
+        # adopted if nothing changed while it was being built.
+        self._flat_gen = 0
+        self._flat_job = None
+        self._tooling_problems: list[str] = []
 
         # BEFORE anything that could touch it. `_set_busy` and `log` both start
         # and stop this timer, and `_build_ui` calls `status`, so creating it
@@ -116,6 +128,7 @@ class MainWindow(QMainWindow):
         self._stall.timeout.connect(self._warn_stalled)
 
         self._build_ui()
+        self.reload_tooling()
         from partestimator.ui_common import guard_wheel
 
         guard_wheel(self)
@@ -187,11 +200,15 @@ class MainWindow(QMainWindow):
 
         self.tabs = QTabWidget()
         self.t_features = DetailTable()
-        self.t_bends = DetailTable()
+        self.bends_page = BendsPage()
+        self.t_bends = self.bends_page.table
+        self.t_bends.bendChanged.connect(self._bend_changed)
+        self.bends_page.btn_tooling.clicked.connect(self.edit_tooling)
+        self.bends_page.btn_rematch.clicked.connect(self.rematch_tooling)
         self.t_notes = DetailTable()
         self.activity = ActivityLog()
         self.tabs.addTab(self.t_features, "Features")
-        self.tabs.addTab(self.t_bends, "Bends")
+        self.tabs.addTab(self.bends_page, "Bends")
         self.tabs.addTab(self.t_notes, "Notes")
         self.tabs.addTab(self.activity, "Log")
         self.tabs.setMinimumHeight(260)
@@ -340,6 +357,7 @@ class MainWindow(QMainWindow):
         self.btn_cancel.setEnabled(busy)
         self.controls.setEnabled(not busy)
         self.advanced.setEnabled(not busy)
+        self.bends_page.setEnabled(not busy)
         if busy:
             self._stall.start()
         else:
@@ -389,6 +407,7 @@ class MainWindow(QMainWindow):
         self.stem = path.stem
         self.scenes = {}
         self.view3d.clear()
+        self._flat_gen += 1                 # any redraw in flight is for the old part
         self._enable(False)
         self._set_busy(True)
 
@@ -547,6 +566,7 @@ class MainWindow(QMainWindow):
         from ..model2d import recompute
 
         self._apply_options()
+        self._flat_gen += 1
         try:
             self.flat2d, self.result = recompute(self.part, self.opts, self._table)
         except Exception as exc:  # noqa: BLE001
@@ -566,7 +586,7 @@ class MainWindow(QMainWindow):
 
     def _refresh(self) -> None:
         from ..materials import get_material
-        from ..report import bend_table, manufacturability_warnings, resolve_unit
+        from ..report import manufacturability_warnings, resolve_unit
 
         part, flat = self.part, self.flat2d
         unit = resolve_unit(part, self.opts)
@@ -608,8 +628,21 @@ class MainWindow(QMainWindow):
         if self._current_view == "flat" and "flat" in self.scenes:
             self._apply_box(self.scenes["flat"][0])
 
-        rows = bend_table(part, self.opts)
-        self.t_bends.show_bends(rows, unit)
+        from ..tooling import setup_count
+
+        self.t_bends.show_part(part, self.opts, unit)
+        setups = setup_count(part) if part.bends else 0
+        self.blank.set("setups", str(setups))
+        if not self.opts.tooling:
+            self.bends_page.summary.setText(
+                "No punches and dies yet: add them with Tooling...")
+        else:
+            unmatched = sum(1 for b in part.bends.values()
+                            if b.radius_matched is False and b.tool is None
+                            and b.r_manual is None)
+            self.bends_page.summary.setText(
+                f"{len(part.bends)} bend(s), {setups} tool setup(s)"
+                + (f", {unmatched} with no tooling in range" if unmatched else ""))
         self.t_features.show_features(part, unit)
 
         warnings = part.warnings + manufacturability_warnings(part, self.opts)
@@ -654,7 +687,10 @@ class MainWindow(QMainWindow):
         self.status("Click the face that is the sheet surface.")
 
     def _face_picked(self, index: int) -> None:
-        if not self._picking or self.current_path is None:
+        if not self._picking:
+            self._bend_picked(index)
+            return
+        if self.current_path is None:
             return
         self._picking = False
         # Colouring is remembered PER VIEW. The formed part is a reference --
@@ -670,6 +706,145 @@ class MainWindow(QMainWindow):
         # are bends and which planes are sheet, so a patched number would leave
         # a part whose bends were still chosen against the old one.
         self.load(self.current_path)
+
+    # -- bends and tooling ----------------------------------------------
+
+    def reload_tooling(self) -> None:
+        """Read punches.csv and dies.csv from the shop folder into the options,
+        writing header-only files first where there are none. Bad rows are
+        skipped and logged."""
+        from ..tooling import Library, ensure_files, load_library
+
+        try:
+            ensure_files()
+            self.opts.tooling, self._tooling_problems = load_library()
+        except OSError as exc:
+            self.opts.tooling, self._tooling_problems = Library(), [f"tooling: {exc}"]
+        for msg in self._tooling_problems:
+            LOGGER.warning("%s", msg)
+            self.log(f"WARNING: {msg}")
+
+    def set_tooling_rules(self, tol_mm: float, vt_min: float, vt_max: float,
+                          vt_pref: float, springback_deg: float) -> None:
+        """The pairing rules (Settings). Apply from the next file opened, or
+        now with Re-match; the tooling already chosen is left alone."""
+        self.opts.radius_match_tol = float(tol_mm)
+        self.opts.vt_min, self.opts.vt_max = float(vt_min), float(vt_max)
+        self.opts.vt_pref = float(vt_pref)
+        self.opts.springback_deg = float(springback_deg)
+        if self.part is not None:
+            try:
+                self._refresh()
+            except Exception:  # noqa: BLE001
+                LOGGER.exception("results panels failed to refresh")
+
+    def edit_tooling(self) -> None:
+        from ..tooling import Library, ToolPair, library_dir
+
+        lib = self.opts.tooling or Library()
+        dlg = ToolingDialog(lib, library_dir(), self)
+        if dlg.exec() != ToolingDialog.Accepted:
+            return
+        lib = self.opts.tooling = dlg.lib
+        self.log(f"Tooling saved: {len(lib.punches)} punch(es), "
+                 f"{len(lib.dies)} die(s).")
+        if self.part is None:
+            return
+        # Bends keep their punch and die by NAME, so an edited V-opening takes
+        # effect; a bend whose punch or die was deleted goes back to its CAD
+        # radius.
+        lost = []
+        for b in self.part.bends.values():
+            if b.tool is not None:
+                p, d = lib.punch(b.tool.punch.name), lib.die(b.tool.die.name)
+                b.tool = ToolPair(p, d) if p and d else None
+                if b.tool is None:
+                    lost.append(b.id)
+        if lost:
+            self.log(f"Bend(s) {', '.join(map(str, lost))} lost their punch or die "
+                     f"and are back at the CAD radius.")
+        if QMessageBox.question(
+                self, "Tooling",
+                "Re-match every bend to the updated library?\n\n"
+                "Choices made on the Bends tab are replaced.") == QMessageBox.Yes:
+            self._auto_assign()
+        self._bend_changed()
+
+    def rematch_tooling(self) -> None:
+        if self.part is None:
+            return
+        self._auto_assign()
+        self._bend_changed()
+
+    def _auto_assign(self) -> None:
+        from ..tooling import Library, Rules, auto_assign
+
+        self._apply_options()
+        auto_assign(self.part, self.opts.tooling or Library(), self.opts.material,
+                    self.opts.method, Rules.from_opts(self.opts))
+
+    def _bend_changed(self) -> None:
+        """A bend's tool or radius changed: new numbers now, new solid soon."""
+        self._recompute()
+        if self.part is None or self.result is None or self.part.is_blank:
+            return
+        self._start_flat_rebuild()
+
+    def _start_flat_rebuild(self) -> None:
+        if self._flat_job is not None:
+            # One at a time. Whatever is running is now stale; its finish
+            # handler sees the generation moved on and starts the next.
+            self._flat_job.cancel()
+            return
+        gen = self._flat_gen
+        self.status("Redrawing the flat...")
+        worker = FlatRebuildWorker(self.part, self.result, self.opts, gen,
+                                   {"stop": False})
+        self._flat_job = run_in_thread(worker, self._flat_rebuilt,
+                                       self._flat_rebuild_failed)
+
+    def _flat_rebuilt(self, out) -> None:
+        self._flat_job = None
+        if out.generation != self._flat_gen or self.part is None:
+            if self.part is not None and not self.btn_cancel.isEnabled():
+                self._start_flat_rebuild()
+            return
+        self.part.flat_solid = out.solid
+        self.part.flat_is_extruded = out.extruded
+        if out.flat is not None:
+            self.part.flat = out.flat
+        self.scenes["flat"] = (out.scene, out.roles)
+        if self._current_view == "flat":
+            self.show_view("flat")
+        self.status("Flat redrawn at the new bend radii.")
+
+    def _flat_rebuild_failed(self, message: str, _tb: str) -> None:
+        self._flat_job = None
+        if message == "Cancelled.":
+            if self.part is not None and not self.btn_cancel.isEnabled():
+                self._start_flat_rebuild()
+            return
+        self.log(f"WARNING: the flat view could not be redrawn: {message}. "
+                 f"The numbers and the export are unaffected.")
+
+    def _bend_picked(self, index: int) -> None:
+        """A click on the part: select that bend's row on the Bends tab."""
+        if self.part is None:
+            return
+        bend_id = None
+        if self._current_view == "folded":
+            bend_id = self.part.bend_of_face(index)
+        elif self.flat2d is not None and self.view3d.last_pick_point is not None:
+            bend_id = self.flat2d.bend_at(self.view3d.last_pick_point[:2])
+        if bend_id is None:
+            return
+        self.tabs.setCurrentWidget(self.bends_page)
+        self.t_bends.select_bend(bend_id)
+        self.status(f"Bend {self._bend_number(bend_id)} selected.")
+
+    def _bend_number(self, bend_id: int) -> int:
+        ids = sorted(self.part.bends)
+        return ids.index(bend_id) + 1 if bend_id in ids else bend_id
 
     # -- export ---------------------------------------------------------
 

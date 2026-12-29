@@ -9,6 +9,7 @@ dimensional noise at the 1e-4 level that would fail a tight comparison.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass
@@ -92,6 +93,20 @@ class UnfoldOptions:
     scrap_factor: float = 0.0
     # Explicit V-die width (mm). None = selected from the die table.
     v_die: float | None = None
+    # The in-house punches and dies (smt.tooling.Library). Bends are put on
+    # the best pair when a part is opened; with an empty library every bend
+    # stays at its CAD radius until one is set by hand.
+    tooling: Any = None
+    # The pairing rules, from Settings (see smt.tooling.Rules):
+    # auto-pick window -- a pair is matched only when its radius is within
+    # this of the CAD radius (mm), 0.030 in;
+    radius_match_tol: float = 0.762
+    # die V-opening as a multiple of thickness: allowed range and preferred;
+    vt_min: float = 6.0
+    vt_max: float = 12.0
+    vt_pref: float = 8.0
+    # degrees the die must be tighter than the bend's included angle.
+    springback_deg: float = 2.0
     # Press capacity for the tonnage warning (metric tonnes). None = no check.
     press_capacity_t: float | None = None
     # Material unit cost for the cost estimate (currency per kg).

@@ -138,11 +138,45 @@ override it, set `$env:PE_PYTHON` or put the full path to `python.exe` in
 |---|---|
 | `pe.ps1` | The entry point (see above). The `PIP_*` settings it applies last only while it runs; your shell is left as it was. |
 | `installed-lock.txt` | Written by the first `setup`: the exact package set that resolved. Later setups install from it. It is discarded when `requirements.txt` changes. |
-| `settings.json` | Created when you change Settings. Holds the sheet metal thickness cutoff, the machining stock allowances, the tabbed-fixturing standard, the default units and the units for mesh files. |
+| `shop\` | **Everything that is your shop's own**, in one folder: `settings.json`, the tuning library (`shop\tuning\`), the press brake punches and dies, and your custom extrusions. See *The shop folder* below. |
 | `part_estimator.log` | Log of the last run (operations and counts only, no file paths). |
 | `last_error.log` | Written only if the app fails to start. |
 
 To uninstall, delete this folder.
+
+### The shop folder
+
+Everything the tool keeps that is yours lives in `shop\` beside the launcher:
+
+```text
+shop\
+    settings.json           Settings... (units, cutoffs, allowances, fixturing,
+                            press brake pairing rules)
+    custom_extrusions.csv   your own extrusion profiles
+    punches.csv             press brake punches  (Sheet Metal > Bends > Tooling...)
+    dies.csv                press brake dies
+    tuning\                 the shop tuning library (parts.csv, captured\, ...)
+```
+
+**To update, or to move to another PC, copy that one folder** into the new
+copy of the tool. Nothing else the tool writes is yours: logs, scratch files
+and `.venv` are rebuilt. **Settings...** shows the folder and has an **Open
+folder** button. It is in `.gitignore`, so your shop's data never goes into
+the repository.
+
+`PE_SHOP_DIR` points the tool at a shop folder somewhere else (a network share,
+say). The older `PE_SETTINGS` and `PE_TUNING_DIR` still override their own
+file or folder.
+
+**Coming from an older version.** These used to sit loose beside the launcher:
+`settings.json`, `custom_extrusions.csv` and `tuning\`. The first start after
+the update moves them into `shop\` and leaves `MOVED TO shop.txt` saying what
+went where. Nothing is overwritten: anything already in `shop\` is kept, and
+the old copy left where it was. If your tuning library had ended up one level
+down (`tuning\tuning\parts.csv`, as unzipping a copied tuning folder into
+`tuning\` does), that inner folder is the one moved, and a folder holding only
+a `shop_start.csv` (such as `tuning\ideal_start\`) becomes the library's
+starting values.
 
 ---
 
@@ -513,7 +547,7 @@ drawings are cancelled: check a die against the current AMS revision before
 ordering.
 
 **Your own profiles (custom library).** Dies your shop or supplier makes
-that are in neither list go in `custom_extrusions.csv`, beside the launcher.
+that are in neither list go in `custom_extrusions.csv`, in the shop folder.
 With Extrusion selected, **Edit custom library** creates the file (with
 instructions and two example rows) and opens it in your editor for .csv
 files. Save it, then press **Reload**. The profiles appear first in the
@@ -694,12 +728,12 @@ operations, tapped holes and the stock. They are applied to the captured
 geometry on every estimate, and give the same number the Machining tab
 shows.
 
-**Where it lives.** In the tool's own folder, in `tuning\` (the tool writes
+**Where it lives.** In the shop folder, in `shop\tuning\` (the tool writes
 nothing outside its folder). It is in `.gitignore`, so your shop's data never
 goes into the repository:
 
 ```text
-tuning\
+shop\tuning\
     parts.csv          the library: one row per part (edit it in Excel too)
     captured\<id>.json each part's captured geometry
     shop_tuning.csv    the adjustments in use, laid over shop_profile.csv
@@ -1093,7 +1127,7 @@ Compare that figure, or the error on unseen parts, between fits.
 
 ```powershell
 .\pe.ps1 tune --add .\jobs\*.step --material "Aluminum 6061-T6" --operations 2
-# ...fill in measured_min in tuning\parts.csv...
+# ...fill in measured_min in shop\tuning\parts.csv...
 .\pe.ps1 tune            # fit and report (nothing saved)
 .\pe.ps1 tune --save     # the same, and use the result
 .\pe.ps1 tune --deep --save   # the deep tune, and use the result
@@ -1135,17 +1169,22 @@ smaller than the cutter are left to be drilled. The file then opens on the
 
 ## Sheet metal DXF: what changed
 
-The DXF now contains **only the flat pattern and the bend lines**, and it is
-**always in inches**.
+The DXF contains **the flat pattern, the bend lines and one note per bend
+line**, and it is **always in inches**.
 
 | Layer | Contents | Line type |
 |---|---|---|
 | `OUTLINE` | Outer profile | Continuous |
 | `HOLES` | Every internal cutout | Continuous |
 | `BEND` | Every bend centerline | **Up = `DASHED`, Down = `PHANTOM`** |
+| `BEND_NOTES` | One `TEXT` per bend line, e.g. `UP 90° R0.062 [P-1/16 / V0.50]` | -- |
 
-There is no text, no dimensions and no blocks. Lines and arcs are written as
-true `LINE` / `ARC` / `CIRCLE` entities.
+The note gives the direction, the angle, the inside radius the bend is formed
+at and the tool that forms it (`[CAD]` at the modelled radius, `[MANUAL]` for
+a radius typed in by hand); see *Sheet metal: bend tooling* below. The notes
+are on their own layer so a nesting package can drop them without touching
+the bend lines. There are no dimensions and no blocks. Lines and arcs are
+written as true `LINE` / `ARC` / `CIRCLE` entities.
 
 **About the oversized DXFs.** The geometry numbers in the old files were
 correct: on test parts the outline read back at exactly the blank size. What
@@ -1172,7 +1211,63 @@ the developed blank:
 - hole diameters and positions are correct
 - bend line lengths are correct
 - up and down bends use different line types
-- the file contains no text
+- the only text is one bend note per bend line, on `BEND_NOTES`
+
+## Sheet metal: bend tooling
+
+Each bend can be formed at the radius your own tooling gives, not just the
+radius in the model. The **Bends** tab has a **Tooling** and an **Actual R**
+column for every bend.
+
+- **Punches and dies are kept separately**, because a punch is not tied to
+  one die: the program pairs them for each bend. Both files are in the shop
+  folder and start empty; edit them in Excel or with **Tooling...** on the
+  Bends tab.
+
+  | File | Columns |
+  |---|---|
+  | `shop\punches.csv` | `name, tip_radius, angle, max_tons_per_ft, units, notes` |
+  | `shop\dies.csv` | `name, v_opening, angle, max_tons_per_ft, units, notes` |
+
+  `units` (`in` or `mm`) covers that row's lengths and its rating: tons per
+  foot on an inch row, tonnes per metre on a millimetre row. A blank `angle`
+  is 88°; a blank `max_tons_per_ft` is not checked.
+- **The radius a pair forms** is worked out, not typed in. Air bending gives
+  the larger of the punch tip radius and the material's natural air-bend
+  radius for the die's V-opening; bottoming and coining give the punch
+  radius. So the same pair forms a different radius in a different material.
+- **A pair suits a bend** when the punch angle is no more than the die angle;
+  the V-opening is 6t to 12t for the sheet thickness; the die is at least 2°
+  tighter than the bend's included angle (springback); the force per foot is
+  within the punch's and the die's ratings, where given; and each flange is at
+  least 0.65 x V, so it sits on the die. The V range, the preferred V (8t)
+  and the springback margin are in **Settings**.
+- **When a part opens,** each bend is put on the suitable pair whose radius is
+  closest to the CAD radius, within the match tolerance (**Settings > Bend
+  radius match tolerance**, 0.030 in by default). A tie goes to the pair
+  another bend already uses (one setup fewer), then to the V nearest 8t. A
+  bend with nothing in range stays at its CAD radius and gets a warning on
+  the Notes tab. Choices are not saved: the auto-pick runs again each time a
+  file is opened.
+- **By hand,** the Tooling list offers the suitable pairs (in range first),
+  **Other punch/die...** to put any punch with any die -- it says what is
+  wrong with an unsuitable one, and that is also warned on the Notes tab --
+  **Manual radius** to type a radius in, and **CAD radius**. **Re-match**
+  reruns the auto-pick. Clicking a bend on the formed part or on the flat
+  selects its row.
+- **The flat follows straight away.** The formed part's outside dimensions
+  are held: K, the bend allowance and the bend deduction are worked out at
+  the actual radius, and each flange's flat length moves by the change in
+  bend deduction. The blank size, report and DXF update, and the 3D flat is
+  redrawn in the background.
+- **A bend with tooling uses its die's V-opening** for tonnage, minimum
+  flange length and the measured-deduction lookup. The Advanced V-die setting
+  applies only to bends at a CAD or manual radius.
+- **Setups:** the Flat Pattern panel and the report count the distinct tool
+  setups (one per punch/die pair; bends with no tooling count once per
+  distinct radius). The report's bend table shows CAD R, actual R, the pair
+  and its V-opening, and the DXF bend note names the pair:
+  `UP 90° R0.062 [PUNCH / DIE]`.
 
 ---
 
@@ -1266,8 +1361,8 @@ turned up bugs in the originals. These fixes are included.
   offered as stock (see *Choosing the stock*).
 - `partestimator/machining/data/standard_extrusions.csv`: the AND / AMS
   standard extrusions, one row per dash number, with each row's source.
-- `custom_extrusions.csv` (beside the launcher, created on first use): your
-  own extrusion profiles.
+- `shop\custom_extrusions.csv` (created on first use): your own extrusion
+  profiles.
 - `partestimator/machining/data/shop_profile.csv`: machine limits, duty
   factors and calibration, including the new lathe settings.
 - `.\pe.ps1 classify a.step b.step` prints the classification from the

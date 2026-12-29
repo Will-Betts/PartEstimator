@@ -15,10 +15,16 @@ tests check. Tests of the tuning library pass their own folders.
 
 And settings.json (the sheet cutoff and the stock allowances) is pointed at
 a file that never exists, so every test sees the shipped defaults.
+
+And the shop folder (shopdir.py) -- where the punches and dies live, and
+where the sheet metal window writes their empty files on start -- is a fresh
+temporary folder, so no test reads or writes the developer's own.
 """
 import os as _os
 import tempfile as _tempfile
 from pathlib import Path as _Path
+
+_os.environ["PE_SHOP_DIR"] = _tempfile.mkdtemp(prefix="partestimator-tests-shop-")
 
 from partestimator.machining.geometry import extrusions as _extrusions
 

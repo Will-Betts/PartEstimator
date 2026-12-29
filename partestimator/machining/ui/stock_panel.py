@@ -214,7 +214,7 @@ class StockControls(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self.btn_edit_custom = QPushButton("Edit custom library")
         self.btn_edit_custom.setToolTip(
-            f"Open {ex.CUSTOM_PATH.name} (beside the launcher) to add your own dies\n"
+            f"Open {ex.CUSTOM_PATH.name} (in the shop folder) to add your own dies\n"
             "and supplier sizes. It is created with instructions the first time.")
         self.btn_reload_custom = QPushButton("Reload")
         self.btn_reload_custom.setToolTip(f"Read {ex.CUSTOM_PATH.name} again after editing it.")

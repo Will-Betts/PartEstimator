@@ -50,13 +50,14 @@ TWO SIGN PROBLEMS, AND HOW THEY ARE SOLVED
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from . import geom
-from .allowance import bend_deduction, resolve_allowance
+from .allowance import bend_deduction, outside_setback, resolve_allowance
 from .config import UnfoldOptions
 from .graph import BendGraph, UnflattenableError
 from .materials import DeductionTable, select_v_die
@@ -73,7 +74,7 @@ class FlatBend:
     line_end: np.ndarray
     # Unit direction from the parent tangent line toward the child, in flat.
     step_dir: np.ndarray
-    width: float                  # == bend allowance
+    width: float                  # == Bend.flat_width (BA at the CAD radius)
     direction: int                # +1 up, -1 down
     parent: int
     child: int
@@ -123,12 +124,24 @@ def choose_side(flange, axis_point, want_sign: float):
 def assign_allowances(
     part: Part, opts: UnfoldOptions, table: DeductionTable | None = None
 ) -> None:
-    """Populate bend_allowance / bend_deduction / k_factor on every bend."""
-    v_die = opts.v_die or select_v_die(part.thickness)
+    """Populate bend_allowance / bend_deduction / k_factor on every bend.
+
+    Each bend is worked at its ACTUAL radius -- its tool's, a radius typed in
+    by hand, or the CAD radius (see `smt.tooling`) -- and with its tool's own
+    V-die where it has one. `flat_width` then holds the outside dimensions of
+    the formed part; see `Bend.flat_width`.
+    """
+    from .materials import get_material
+    from .tooling import resolve_radius
+
+    mat = get_material(opts.material)
+    global_v = opts.v_die or select_v_die(part.thickness)
     for b in part.bends.values():
+        r, r_source = resolve_radius(b, mat, opts.method)
+        v_die = b.tool.v_opening if b.tool is not None else global_v
         ba, k, source = resolve_allowance(
             angle=b.angle,
-            r_inner=b.r_inner,
+            r_inner=r,
             thickness=b.thickness,
             material=opts.material,
             method=opts.method,
@@ -136,10 +149,24 @@ def assign_allowances(
             table=table,
             v_die=v_die,
         )
+        b.r_actual = r
+        b.radius_source = r_source
+        b.v_die = v_die
         b.bend_allowance = ba
         b.k_factor = k
-        b.bend_deduction = bend_deduction(b.angle, b.r_inner, b.thickness, k)
+        b.bend_deduction = bend_deduction(b.angle, r, b.thickness, k)
         b.allowance_source = source
+        b.flat_width = _flat_width(b)
+
+
+def _flat_width(b: Bend) -> float:
+    """2*OSSB(R_cad) - BD(R_actual); just BA when the radius is the CAD one."""
+    if abs(b.r_actual - b.r_inner) < 1e-9 or not math.isfinite(b.bend_deduction):
+        return b.bend_allowance
+    ossb_cad = outside_setback(b.angle, b.r_inner, b.thickness)
+    if not math.isfinite(ossb_cad):
+        return b.bend_allowance
+    return 2.0 * ossb_cad - b.bend_deduction
 
 
 def solve(part: Part, opts: UnfoldOptions | None = None) -> UnfoldResult:
@@ -255,7 +282,7 @@ def _local_transform(
             )
     u = v / norm
 
-    M = geom.translation(bend.bend_allowance * u) @ R
+    M = geom.translation(bend.flat_width * u) @ R
     return M, u
 
 
@@ -304,7 +331,7 @@ def _flat_bend_record(
         line_start=geom.apply_point(M_parent, p0),
         line_end=geom.apply_point(M_parent, p1),
         step_dir=geom.apply_vector(M_parent, step_dir),
-        width=bend.bend_allowance,
+        width=bend.flat_width,
         direction=bend.direction,
         parent=step.parent,
         child=step.child,

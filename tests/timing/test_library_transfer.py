@@ -50,10 +50,12 @@ class Temp(unittest.TestCase):
 
 class TestWhere(Temp):
     def test_the_library_stays_in_the_tool_folder(self):
+        from partestimator import shopdir
+
         tool = self.dir / "PartEstimator-1.2"
-        with mock.patch.object(tuning, "tool_dir", return_value=tool), \
-                mock.patch.dict(os.environ, {tuning.ENV_DIR: ""}):
-            self.assertEqual(tuning.tuning_dir(), tool / "tuning")
+        with mock.patch.object(shopdir, "tool_dir", return_value=tool), \
+                mock.patch.dict(os.environ, {tuning.ENV_DIR: "", shopdir.ENV_DIR: ""}):
+            self.assertEqual(tuning.tuning_dir(), tool / "shop" / "tuning")
 
     def test_other_copies_of_the_tool_are_found(self):
         parent = self.dir / "Downloads"

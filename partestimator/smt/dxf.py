@@ -8,9 +8,15 @@ What is in the file, and nothing else:
                   bend UP   -> linetype DASHED
                   bend DOWN -> linetype PHANTOM
 
-No text, no dimensions, no title block, no blocks. The bend direction is
-carried by the linetype alone, so a nesting package that strips text still
-gets it.
+    BEND_NOTES  one TEXT per bend line: direction, angle, the radius it is
+                formed at and the punch / die that form it, e.g.
+                    UP 90° R0.062 [P-1/16 / V0.50]
+                ([CAD] at the modelled radius, [MANUAL] for a hand value)
+
+No dimensions, no title block, no blocks. The bend direction is still carried
+by the linetype, so a nesting package that drops the BEND_NOTES layer (or
+strips text) loses nothing it needs: the notes are on their own layer so they
+can be turned off without touching the bend lines.
 
 Why this was rewritten (v13 -> unified tool)
 --------------------------------------------
@@ -50,7 +56,11 @@ LAYER_COLOURS = {
     "OUTLINE": 7,   # white/black
     "HOLES": 5,     # blue
     "BEND": 1,      # red
+    "BEND_NOTES": 3,  # green
 }
+
+#: Bend note height (inches), shrunk to fit along a short bend line.
+NOTE_HEIGHT_IN = 0.08
 
 # Standard acad.lin inch patterns. Positive = dash, negative = gap, 0 = dot.
 LINETYPES = {
@@ -167,6 +177,7 @@ def export_dxf(part: Part, path: str | Path, exact: bool = True, unit=None) -> P
         _write_polylines(msp, part, scale)
 
     _write_bend_lines(msp, part, scale)
+    _write_bend_notes(msp, part, scale)
     _set_extents(doc, msp)
 
     path = Path(path)
@@ -262,6 +273,46 @@ def _write_bend_lines(msp, part: Part, scale: float) -> None:
                 "linetype": BEND_UP_LINETYPE if up else BEND_DOWN_LINETYPE,
             },
         )
+
+
+def bend_note(bend) -> str:
+    """The text on a bend line, in inches: 'UP 90° R0.062 [tool]'."""
+    from .tooling import tool_label
+
+    d = "UP" if bend.direction >= 0 else "DOWN"
+    r_in = bend.r_actual_or_cad / MM_PER_INCH
+    return f"{d} {math.degrees(bend.angle):.0f}° R{r_in:.3f} [{tool_label(bend)}]"
+
+
+def _write_bend_notes(msp, part: Part, scale: float) -> None:
+    for a, b, bid in part.flat.bend_lines:
+        bend = part.bends.get(bid)
+        if bend is None:
+            continue
+        text = bend_note(bend)
+        ax, ay = float(a[0]) * scale, float(a[1]) * scale
+        bx, by = float(b[0]) * scale, float(b[1]) * scale
+        length = math.hypot(bx - ax, by - ay)
+        if length < 1e-9:
+            continue
+        height = min(NOTE_HEIGHT_IN, length / (0.65 * max(len(text), 1)))
+        ang = math.degrees(math.atan2(by - ay, bx - ax))
+        # Read left to right, never upside down.
+        if ang > 90.0 or ang <= -90.0:
+            ang -= 180.0 if ang > 0 else -180.0
+        # Just off the line, so the dashes stay visible under the text.
+        rad = math.radians(ang)
+        off = 0.75 * height
+        mx = (ax + bx) / 2.0 - math.sin(rad) * off
+        my = (ay + by) / 2.0 + math.cos(rad) * off
+        from ezdxf.enums import TextEntityAlignment
+
+        msp.add_text(
+            text,
+            height=height,
+            rotation=ang,
+            dxfattribs={"layer": "BEND_NOTES"},
+        ).set_placement((mx, my), align=TextEntityAlignment.MIDDLE_CENTER)
 
 
 def _set_extents(doc, msp) -> None:

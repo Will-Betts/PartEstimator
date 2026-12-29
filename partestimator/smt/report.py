@@ -58,6 +58,11 @@ class BendRow:
     v_die: float
     tonnage: float
     allowance_source: str
+    # `r_inner` is the CAD radius. The bend is developed at `r_actual`, which
+    # comes from `tool` ("CAD", "MANUAL" or a library tool's name).
+    r_actual: float = 0.0
+    tool: str = "CAD"
+    radius_source: str = "cad"
 
 
 def bend_table(part: Part, opts: UnfoldOptions) -> list[BendRow]:
@@ -66,9 +71,11 @@ def bend_table(part: Part, opts: UnfoldOptions) -> list[BendRow]:
     mat = resolve_material(part, opts)
     unit = resolve_unit(part, opts)
     dies = standard_dies_mm_for(unit)
+    from .tooling import tool_label
+
     rows = []
     for i, b in enumerate(sorted(part.bends.values(), key=lambda x: x.id), start=1):
-        v = opts.v_die or select_v_die(part.thickness, dies)
+        v = bend_v_die(b, part, opts, dies)
         rows.append(
             BendRow(
                 n=i,
@@ -93,9 +100,19 @@ def bend_table(part: Part, opts: UnfoldOptions) -> list[BendRow]:
                     ), 2
                 ),
                 allowance_source=b.allowance_source,
+                r_actual=round(b.r_actual_or_cad, 3),
+                tool=tool_label(b),
+                radius_source=b.radius_source,
             )
         )
     return rows
+
+
+def bend_v_die(bend, part: Part, opts: UnfoldOptions, dies) -> float:
+    """The die a bend is formed in: its own tool's, else the global choice."""
+    if getattr(bend, "tool", None) is not None:
+        return float(bend.tool.v_opening)
+    return float(opts.v_die or select_v_die(part.thickness, dies))
 
 
 # ---------------------------------------------------------------------------
@@ -187,19 +204,43 @@ def manufacturability_warnings(part: Part, opts: UnfoldOptions) -> list[str]:
     out: list[str] = []
 
     for b in part.bends.values():
-        v = opts.v_die or select_v_die(t, dies)
+        v = bend_v_die(b, part, opts, dies)
+        r = b.r_actual_or_cad
+
+        # --- tooling match ---------------------------------------------
+        if b.radius_matched is False and b.tool is None and b.r_manual is None:
+            out.append(
+                f"bend {b.id}: no suitable punch and die forms within "
+                f"{unit.length(opts.radius_match_tol)} of the CAD radius "
+                f"R{unit.length(b.r_inner, False)}. The flat is developed at the "
+                f"CAD radius; pick tooling or enter the radius on the Bends tab."
+            )
+        if b.tool is not None:
+            from .tooling import Rules, pair_problems
+
+            why = pair_problems(b, b.tool, part, mat, Rules.from_opts(opts))
+            if why:
+                out.append(f"bend {b.id}: {b.tool.name} does not suit this bend: "
+                           + "; ".join(why) + ".")
+        if b.flat_width < 0:
+            out.append(
+                f"bend {b.id}: at R{unit.length(r, False)} the flanges overlap "
+                f"in the flat by {unit.length(-b.flat_width)}. The radius is much "
+                f"larger than modelled; check that the outside dimensions can "
+                f"still be held."
+            )
 
         # --- minimum inside radius -------------------------------------
         r_min_transverse, r_min_grain = mat.min_radius_t
-        if b.r_inner < r_min_transverse * t:
+        if r < r_min_transverse * t:
             out.append(
-                f"bend {b.id}: inside radius {b.r_inner:.2f} mm is below the minimum "
+                f"bend {b.id}: inside radius {r:.2f} mm is below the minimum "
                 f"for {mat.name} ({r_min_transverse * t:.2f} mm = {r_min_transverse}t). "
                 f"Expect cracking on the outside of the bend."
             )
-        elif b.r_inner < r_min_grain * t:
+        elif r < r_min_grain * t:
             out.append(
-                f"bend {b.id}: inside radius {b.r_inner:.2f} mm is acceptable across "
+                f"bend {b.id}: inside radius {r:.2f} mm is acceptable across "
                 f"the grain but below the {r_min_grain}t minimum with the grain. "
                 f"Constrain the blank orientation when nesting."
             )
@@ -209,15 +250,18 @@ def manufacturability_warnings(part: Part, opts: UnfoldOptions) -> list[str]:
         # opening, not the punch nose. If the model disagrees with what the
         # tooling actually produces, every flat length is wrong before a single
         # part is cut.
+        # A bend formed with a library tool already HAS the tooling's radius
+        # -- that is what the tool's radius is computed from -- so this only
+        # asks about bends at a CAD or hand-entered radius.
         r_nat = natural_air_bend_radius(v, mat)
-        if r_nat > 0 and abs(b.r_inner - r_nat) / r_nat > 0.25:
+        if b.tool is None and r_nat > 0 and abs(r - r_nat) / r_nat > 0.25:
             # What the blank length would need to be if the tooling gets its
             # way. K has to be re-interpolated too, because r/t has changed.
             k_nat = k_factor(r_nat, t, mat, opts.method)
             ba_nat = bend_allowance(b.angle, r_nat, t, k_nat)
             error = abs(ba_nat - b.bend_allowance)
             out.append(
-                f"bend {b.id}: the model specifies R{b.r_inner:.2f} but a {v:.0f} mm "
+                f"bend {b.id}: the bend is set to R{r:.2f} but a {v:.0f} mm "
                 f"V-die naturally air bends {mat.name} to about R{r_nat:.2f}. "
                 f"Either change the die, bottom the bend, or re-model the radius -- "
                 f"otherwise the blank is developed for a radius the tooling will not "
@@ -237,9 +281,10 @@ def manufacturability_warnings(part: Part, opts: UnfoldOptions) -> list[str]:
             )
 
     # --- minimum flange ------------------------------------------------
-    v = opts.v_die or select_v_die(t, dies)
-    min_flange = min_flange_length(v)
+    # Per bend: each one sits on its own tool's die.
     for b in part.bends.values():
+        v = bend_v_die(b, part, opts, dies)
+        min_flange = min_flange_length(v)
         for fid in (b.flange_a, b.flange_b):
             fl = part.flanges.get(fid)
             if fl is None or b.length_envelope <= 0:
@@ -387,26 +432,29 @@ class Report:
             )
             lines.append(f"Total bend length {L(self.total_bend_length)} "
                          f"across {len(self.bends)} bends, "
-                         f"~{self.setups_estimate} setup(s)")
+                         f"{self.setups_estimate} tool setup(s)")
+            tools = sorted({b.tool for b in self.bends})
+            lines.append(f"Formed with: {', '.join(tools)}")
             lines.append("")
 
         if self.bends:
             dp = u.decimals
             lines.append(
-                f"{'#':>2}  {'ANGLE':>7} {'R':>8} {'DIR':>5} {'LEN':>9} "
-                f"{'K':>6} {'BA':>9} {'BD':>9} {'V':>7} "
-                f"{u.force_label.upper():>6}"
+                f"{'#':>2}  {'ANGLE':>7} {'R CAD':>8} {'R ACT':>8} {'DIR':>5} "
+                f"{'LEN':>9} {'K':>6} {'BA':>9} {'BD':>9} {'V':>7} "
+                f"{u.force_label.upper():>6}  TOOL"
             )
-            lines.append("-" * 82)
+            lines.append("-" * 100)
             for b in self.bends:
                 conv = u.from_mm
                 bd = (f"{conv(b.bend_deduction):9.{dp}f}"
                       if b.bend_deduction is not None else "      n/a")
                 lines.append(
                     f"{b.n:>2}  {b.angle_deg:7.2f} {conv(b.r_inner):8.{dp}f} "
+                    f"{conv(b.r_actual or b.r_inner):8.{dp}f} "
                     f"{b.direction:>5} {conv(b.length):9.{dp}f} {b.k_factor:6.3f} "
                     f"{conv(b.bend_allowance):9.{dp}f} {bd} "
-                    f"{conv(b.v_die):7.{dp}f} {b.tonnage:6.1f}"
+                    f"{conv(b.v_die):7.{dp}f} {b.tonnage:6.1f}  {b.tool}"
                 )
             lines.append("")
             srcs = {b.allowance_source for b in self.bends}
@@ -437,9 +485,11 @@ def resolve_unit(part: Part, opts: UnfoldOptions):
 
 
 def build_report(part: Part, opts: UnfoldOptions) -> Report:
+    from .tooling import setup_count
+
     rows = bend_table(part, opts)
-    # Each distinct (radius, direction) combination is a plausible tool change.
-    setups = len({(round(b.r_inner, 3), b.direction) for b in rows}) or 1
+    # One brake setup per distinct punch/die set (see tooling.setup_count).
+    setups = setup_count(part) or 1
     unit = resolve_unit(part, opts)
 
     # Features are reported in whatever unit the rest of the sheet uses. They do
