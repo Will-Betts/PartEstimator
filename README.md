@@ -1169,8 +1169,8 @@ smaller than the cutter are left to be drilled. The file then opens on the
 
 ## Sheet metal DXF: what changed
 
-The DXF contains **the flat pattern, the bend lines and one note per bend
-line**, and it is **always in inches**.
+The DXF contains **the flat pattern, the bend lines, one note per bend line
+and the drawing layers**, and it is **always in inches**.
 
 | Layer | Contents | Line type |
 |---|---|---|
@@ -1178,13 +1178,17 @@ line**, and it is **always in inches**.
 | `HOLES` | Every internal cutout | Continuous |
 | `BEND` | Every bend centerline | **Up = `DASHED`, Down = `PHANTOM`** |
 | `BEND_NOTES` | One `TEXT` per bend line, e.g. `UP 90° R0.062 [P-1/16 / V0.50]` | -- |
+| `FLANGE_DIMS` | True `DIMENSION` entities: for each set of parallel bend lines, edge to bend line to bend line to edge, square to them, plus the overall length | -- |
+| `TOOL_SECTIONS` | A to-scale side view of each press brake setup (die, sheet at the formed angle, punch), under the flat, with its setup letter, punch, die and bends | Continuous |
 
 The note gives the direction, the angle, the inside radius the bend is formed
 at and the tool that forms it (`[CAD]` at the modelled radius, `[MANUAL]` for
-a radius typed in by hand); see *Sheet metal: bend tooling* below. The notes
-are on their own layer so a nesting package can drop them without touching
-the bend lines. There are no dimensions and no blocks. Lines and arcs are
-written as true `LINE` / `ARC` / `CIRCLE` entities.
+a radius typed in by hand); see *Sheet metal: bend tooling* below. Every
+layer past `BEND` is its own layer, so a nesting package (or you, in CAD) can
+drop it without touching the profile or the bend lines. **Settings > Sheet
+metal DXF** turns the two drawing layers off for a file that goes straight to
+nesting software that imports every layer. Lines and arcs are written as true
+`LINE` / `ARC` / `CIRCLE` entities.
 
 **About the oversized DXFs.** The geometry numbers in the old files were
 correct: on test parts the outline read back at exactly the blank size. What
@@ -1212,6 +1216,10 @@ the developed blank:
 - bend line lengths are correct
 - up and down bends use different line types
 - the only text is one bend note per bend line, on `BEND_NOTES`
+
+`tests/test_drawing.py` checks the drawing layers: the chain dimensions add
+up to the overall length, which is the blank length, and the profile's
+extents are unchanged by them.
 
 ## Sheet metal: bend tooling
 
@@ -1268,6 +1276,82 @@ column for every bend.
   distinct radius). The report's bend table shows CAD R, actual R, the pair
   and its V-opening, and the DXF bend note names the pair:
   `UP 90° R0.062 [PUNCH / DIE]`.
+
+## Sheet metal: manufacturing instructions
+
+The Sheet Metal tab now carries what the shop needs to cut and form the part,
+not just the blank.
+
+**On the flat** (the **Drawing** box under the view turns it on and off):
+the bend lines (red up, blue down), the flange dimensions, each bend's number,
+setup letter, punch / die, direction, angle and radius, and a to-scale sketch
+of each press brake setup under the blank. The same content is in the DXF
+(see above) and on the setup sheet.
+
+**Setup sheet...** writes a one-page PDF (US Letter, landscape) with:
+
+- the flat to fit the page, holes, numbered bend lines, the flange
+  dimensions and a grain arrow when a grain is set;
+- the bend table: number, direction, angle, CAD and actual radius, setup
+  letter, punch / die and V-opening, flagged rows tinted;
+- a side view of each setup, to scale within its sketch;
+- the warnings, errors first;
+- a title block: part number, revision, description and quantity (asked for
+  when you click the button; the part number defaults to the file name),
+  material, thickness, grain and blank size.
+
+Bends are listed in table order. **The forming sequence is not worked out
+yet**: the sheet says so, and the operator confirms the order at the brake.
+
+### Warnings
+
+Every check now has a severity: **ERROR** (it cannot be made as drawn, or will
+crack, tear or not fit the tooling) or **CAUTION** (it can be made, but check
+it). They are hard to miss:
+
+- a red (errors) or amber (cautions only) **banner** over the view with the
+  counts; click it for the list;
+- the **Notes** tab lists them errors first, coloured, and its tab title
+  carries the counts; click one to select its bend and ring it on the flat;
+- on the **flat**, a flagged bend's zone is outlined in the warning colour and
+  each problem at one place gets a ring; on the **formed part** the flagged
+  bends are coloured;
+- on the **Bends** tab a flagged bend has a warning sign and a tinted row,
+  with its warnings as the tooltip.
+
+What is checked:
+
+| Check | Severity |
+|---|---|
+| No punch and die within the match tolerance of the CAD radius | CAUTION |
+| Formed radius more than the match tolerance from the CAD radius (a pair or a typed radius) | CAUTION |
+| Hand-picked punch and die that does not suit the bend | ERROR |
+| Inside radius below the material minimum | ERROR |
+| Bend line **with the grain** below the with-grain minimum radius (grain set) | ERROR |
+| The same, grain not set | CAUTION |
+| Radius far from what the V-die naturally air bends | CAUTION |
+| Over the press capacity | ERROR |
+| **Flange too short for the V-die** to sit on its shoulders | ERROR |
+| Hole inside a bend's deformation zone | CAUTION |
+| **Hole or cut running into the bend zone** | ERROR |
+| **Bend ending in solid material with no relief** | ERROR |
+| Bend relief shallower than 1 x t past the bend zone | CAUTION |
+| **Two bends meeting at a corner with no corner relief** | ERROR |
+| **Interrupted bend**: a cut-out across the whole bend zone splits it into segments | CAUTION |
+| **Bend segment shorter than 1 x V** (Settings) | CAUTION |
+| **Notch or cut edge within 2t + R of a bend zone** (Settings) | CAUTION |
+
+The geometric checks (the last seven) probe the flat for material around each
+bend zone, so they work on any outline the unfold produces. **Settings** has
+the cut clearance (x t + R) and the shortest bend segment (x V).
+
+**Grain.** Advanced > Grain is the sheet's rolling direction on the flat as
+shown and exported: 0 along X (the blank's long side), 90 along Y. Grain does
+not change the bend allowance enough to model (springback is slightly higher
+bending with the grain, a few thousandths on typical gauges); it matters for
+**cracking**, which is why a tight bend with the grain is an error. If your
+parts need tighter than that, measured deductions per direction are the way,
+not a formula.
 
 ---
 

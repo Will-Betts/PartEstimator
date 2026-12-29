@@ -83,6 +83,12 @@ class View3D(QWidget):
         self._stock = None
         self._stock_labels = ()
         self._highlight = None
+        #: face index -> rgb, for faces a warning is about (set_marks)
+        self._marks: dict = {}
+        #: drawn on the flat (set_overlay): the drawing layers and markers
+        self._overlay = None
+        self._overlay_actors: list = []
+        self.show_overlay = True
         self._press = None
         #: World point of the last successful pick, for callers that need WHERE
         #: rather than which face (picking a bend on the flat, whose faces
@@ -104,6 +110,7 @@ class View3D(QWidget):
         self.plotter.clear()
         self._surface = self._edges_actor = None
         self._box_actors = []
+        self._overlay_actors = []
         self._mesh = None
         if scene is None or scene.is_empty:
             self.plotter.render()
@@ -129,6 +136,7 @@ class View3D(QWidget):
                 show_scalar_bar=False)
         self._draw_edges()
         self._draw_box()
+        self._draw_overlay()
         if cam is not None:
             self._restore_camera(cam)
         else:
@@ -180,6 +188,22 @@ class View3D(QWidget):
         self._highlight = index
         self._recolour()
 
+    def set_marks(self, marks: dict | None) -> None:
+        """Colour faces a warning is about: {face_index: (r, g, b)}."""
+        self._marks = dict(marks or {})
+        self._recolour()
+
+    def set_overlay(self, overlay) -> None:
+        """Lines and labels drawn over the flat (gui.findings.Overlay), or None."""
+        self._overlay = overlay
+        self._draw_overlay()
+        self.plotter.render()
+
+    def set_show_overlay(self, on: bool) -> None:
+        self.show_overlay = bool(on)
+        self._draw_overlay()
+        self.plotter.render()
+
     # -- camera -------------------------------------------------------------
 
     def fit(self) -> None:
@@ -218,6 +242,8 @@ class View3D(QWidget):
                 q = ROLE_COLOURS.get(role)
                 if q is not None:
                     cols[self._face_of_cell == idx] = _rgb(q)
+        for idx, rgb in self._marks.items():
+            cols[self._face_of_cell == idx] = rgb
         if self._highlight is not None:
             cols[self._face_of_cell == self._highlight] = HIGHLIGHT
         return (np.clip(cols, 0, 1) * 255).astype(np.uint8)
@@ -225,7 +251,18 @@ class View3D(QWidget):
     def _recolour(self) -> None:
         if self._mesh is None:
             return
-        self._mesh.cell_data["rgb"] = self._cell_colours()
+        cols = self._cell_colours()
+        self._mesh.cell_data["rgb"] = cols
+        # Smooth shading with split edges renders a COPY of the mesh, so the
+        # copy the actor draws has to be recoloured too (same cells, same
+        # order; only points are split).
+        try:
+            shown = self._surface.mapper.dataset if self._surface is not None else None
+            if shown is not None and shown is not self._mesh \
+                    and shown.n_cells == len(cols):
+                shown.cell_data["rgb"] = cols
+        except Exception:  # noqa: BLE001 -- colour is a convenience
+            pass
         self.plotter.render()
 
     def _draw_edges(self) -> None:
@@ -249,6 +286,45 @@ class View3D(QWidget):
             self.plotter.add_mesh(poly, color=EDGE_COLOR, line_width=EDGE_LINE_WIDTH,
                                   lighting=False),
             depth_offset=True)
+
+    def _draw_overlay(self) -> None:
+        for a in self._overlay_actors:
+            self.plotter.remove_actor(a)
+        self._overlay_actors = []
+        ov = self._overlay
+        if ov is None or self._mesh is None:
+            return
+        z = float(self._mesh.bounds[5]) + ov.lift
+        groups: dict = {}
+        for line in ov.lines:
+            if not self.show_overlay and not line.always:
+                continue
+            groups.setdefault((line.rgb, line.width), []).append(line.pts)
+        for (rgb, width), polys in groups.items():
+            pts, cells, base = [], [], 0
+            for poly in polys:
+                poly = np.asarray(poly, float)
+                if len(poly) < 2:
+                    continue
+                pts.append(np.column_stack([poly[:, :2], np.full(len(poly), z)]))
+                cells.append(np.concatenate([[len(poly)], np.arange(base, base + len(poly))]))
+                base += len(poly)
+            if not pts:
+                continue
+            data = _line_polydata(np.vstack(pts), np.concatenate(cells).astype(np.int64))
+            self._overlay_actors.append(_style_line_actor(self.plotter.add_mesh(
+                data, color=rgb, line_width=width, lighting=False, pickable=False)))
+        by_style: dict = {}
+        for lb in ov.labels:
+            if not self.show_overlay and not lb.always:
+                continue
+            by_style.setdefault((lb.rgb, lb.size, lb.bold), []).append(lb)
+        for (rgb, size, bold), labels in by_style.items():
+            self._overlay_actors.append(self.plotter.add_point_labels(
+                np.array([[lb.xy[0], lb.xy[1], z] for lb in labels]),
+                [lb.text for lb in labels], font_size=size, text_color=rgb,
+                bold=bold, shape=None, show_points=False, always_visible=True,
+                pickable=False))
 
     def _draw_box(self) -> None:
         for a in self._box_actors:

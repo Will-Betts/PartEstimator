@@ -194,131 +194,18 @@ def material_summary(part: Part, opts: UnfoldOptions) -> MaterialSummary:
 # ---------------------------------------------------------------------------
 
 
-def manufacturability_warnings(part: Part, opts: UnfoldOptions) -> list[str]:
-    from .units import standard_dies_mm_for
+def manufacturability_warnings(part: Part, opts: UnfoldOptions, flat=None) -> list[str]:
+    """Every check's text, errors first. See checks.py for the checks and
+    `find_problems` for them with their severity and place."""
+    from .checks import find_problems
 
-    mat = resolve_material(part, opts)
-    unit = resolve_unit(part, opts)
-    dies = standard_dies_mm_for(unit)
-    t = part.thickness
-    out: list[str] = []
-
-    for b in part.bends.values():
-        v = bend_v_die(b, part, opts, dies)
-        r = b.r_actual_or_cad
-
-        # --- tooling match ---------------------------------------------
-        if b.radius_matched is False and b.tool is None and b.r_manual is None:
-            out.append(
-                f"bend {b.id}: no suitable punch and die forms within "
-                f"{unit.length(opts.radius_match_tol)} of the CAD radius "
-                f"R{unit.length(b.r_inner, False)}. The flat is developed at the "
-                f"CAD radius; pick tooling or enter the radius on the Bends tab."
-            )
-        if b.tool is not None:
-            from .tooling import Rules, pair_problems
-
-            why = pair_problems(b, b.tool, part, mat, Rules.from_opts(opts))
-            if why:
-                out.append(f"bend {b.id}: {b.tool.name} does not suit this bend: "
-                           + "; ".join(why) + ".")
-        if b.flat_width < 0:
-            out.append(
-                f"bend {b.id}: at R{unit.length(r, False)} the flanges overlap "
-                f"in the flat by {unit.length(-b.flat_width)}. The radius is much "
-                f"larger than modelled; check that the outside dimensions can "
-                f"still be held."
-            )
-
-        # --- minimum inside radius -------------------------------------
-        r_min_transverse, r_min_grain = mat.min_radius_t
-        if r < r_min_transverse * t:
-            out.append(
-                f"bend {b.id}: inside radius {r:.2f} mm is below the minimum "
-                f"for {mat.name} ({r_min_transverse * t:.2f} mm = {r_min_transverse}t). "
-                f"Expect cracking on the outside of the bend."
-            )
-        elif r < r_min_grain * t:
-            out.append(
-                f"bend {b.id}: inside radius {r:.2f} mm is acceptable across "
-                f"the grain but below the {r_min_grain}t minimum with the grain. "
-                f"Constrain the blank orientation when nesting."
-            )
-
-        # --- natural air-bend radius -----------------------------------
-        # THE EXPENSIVE ONE. In air bending the radius is set by the die
-        # opening, not the punch nose. If the model disagrees with what the
-        # tooling actually produces, every flat length is wrong before a single
-        # part is cut.
-        # A bend formed with a library tool already HAS the tooling's radius
-        # -- that is what the tool's radius is computed from -- so this only
-        # asks about bends at a CAD or hand-entered radius.
-        r_nat = natural_air_bend_radius(v, mat)
-        if b.tool is None and r_nat > 0 and abs(r - r_nat) / r_nat > 0.25:
-            # What the blank length would need to be if the tooling gets its
-            # way. K has to be re-interpolated too, because r/t has changed.
-            k_nat = k_factor(r_nat, t, mat, opts.method)
-            ba_nat = bend_allowance(b.angle, r_nat, t, k_nat)
-            error = abs(ba_nat - b.bend_allowance)
-            out.append(
-                f"bend {b.id}: the bend is set to R{r:.2f} but a {v:.0f} mm "
-                f"V-die naturally air bends {mat.name} to about R{r_nat:.2f}. "
-                f"Either change the die, bottom the bend, or re-model the radius -- "
-                f"otherwise the blank is developed for a radius the tooling will not "
-                f"produce, and every bend lands {error:.3f} mm out "
-                f"({error * len(part.bends):.3f} mm over the whole part)."
-            )
-
-        # --- tonnage ----------------------------------------------------
-        tons = air_bend_tonnage(
-            b.length_material, t, v, mat,
-            newtons_per_unit=unit.newtons_per_force_unit,
-        )
-        if opts.press_capacity_t is not None and tons > opts.press_capacity_t:
-            out.append(
-                f"bend {b.id}: needs about {tons:.1f} t but the press is rated "
-                f"{opts.press_capacity_t:.1f} t. Use a wider die or bend in stages."
-            )
-
-    # --- minimum flange ------------------------------------------------
-    # Per bend: each one sits on its own tool's die.
-    for b in part.bends.values():
-        v = bend_v_die(b, part, opts, dies)
-        min_flange = min_flange_length(v)
-        for fid in (b.flange_a, b.flange_b):
-            fl = part.flanges.get(fid)
-            if fl is None or b.length_envelope <= 0:
-                continue
-            approx = fl.area / b.length_envelope
-            if approx < min_flange:
-                out.append(
-                    f"flange {fid} is roughly {approx:.1f} mm wide, under the "
-                    f"{min_flange:.1f} mm minimum for a {v:.0f} mm V-die. It will fall "
-                    f"into the die rather than sit on the shoulders."
-                )
-
-    # --- holes near bends ----------------------------------------------
-    for h in part.holes:
-        for b in part.bends.values():
-            d = _distance_to_bend_zone(h.centre, b)
-            zone = b.r_inner + 1.5 * t
-            if d < zone:
-                out.append(
-                    f"hole at {np.round(h.centre, 1).tolist()} sits {d:.1f} mm from "
-                    f"bend {b.id}, inside the {zone:.1f} mm deformation zone. It will "
-                    f"distort into an oval. Move it, or pierce after forming."
-                )
-                break
-
-    return out
+    return [f.text for f in find_problems(part, opts, flat) if f.code != "detection"]
 
 
 def _distance_to_bend_zone(point: np.ndarray, bend) -> float:
-    from . import geom
+    from .checks import distance_to_bend_zone
 
-    return abs(
-        geom.point_line_distance(point, bend.axis_point, bend.axis_dir) - bend.r_inner
-    )
+    return distance_to_bend_zone(point, bend)
 
 
 # ---------------------------------------------------------------------------
@@ -335,6 +222,8 @@ class Report:
     setups_estimate: int
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: The same checks with their severity and place (checks.Finding).
+    findings: list = field(default_factory=list)
 
     #: (label, count) for every classified secondary feature, as it would
     #: appear on a setup sheet: "12 x hole 6.500 mm dia".
@@ -357,6 +246,7 @@ class Report:
             "orient_deg": self.orient_deg,
             "orient_saving": self.orient_saving,
             "warnings": self.warnings,
+            "findings": [f.to_dict() for f in self.findings],
             "notes": self.notes,
         }
 
@@ -461,7 +351,17 @@ class Report:
             lines.append(f"Allowance source: {', '.join(sorted(srcs))}")
             lines.append("")
 
-        if self.warnings:
+        if self.findings:
+            from .checks import counts
+
+            e, c = counts(self.findings)
+            lines.append(f"WARNINGS  ({e} error(s), {c} caution(s))")
+            lines.append("-" * 78)
+            for f in self.findings:
+                tag = "ERROR  " if f.is_error else "CAUTION"
+                lines.append(f"  {tag} {f.text}")
+            lines.append("")
+        elif self.warnings:
             lines.append("WARNINGS")
             lines.append("-" * 78)
             for w in self.warnings:
@@ -505,6 +405,9 @@ def build_report(part: Part, opts: UnfoldOptions) -> Report:
         for g in getattr(part, "feature_groups", [])
     ]
 
+    from .checks import find_problems
+
+    findings = find_problems(part, opts)
     return Report(
         unit=unit,
         material=material_summary(part, opts),
@@ -516,7 +419,8 @@ def build_report(part: Part, opts: UnfoldOptions) -> Report:
         is_blank=bool(getattr(part, "is_blank", False)),
         orient_deg=math.degrees(getattr(part, "flat_rotation", 0.0)),
         orient_saving=float(getattr(part, "flat_rotation_saving", 0.0)),
-        warnings=part.warnings + manufacturability_warnings(part, opts),
+        warnings=[f.text for f in findings],
+        findings=findings,
         notes=part.notes,
     )
 
