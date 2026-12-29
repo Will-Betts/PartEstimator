@@ -152,7 +152,7 @@ class BendTable(QTableWidget):
                 self.setItem(r, c, item)
             cands = tooling.candidates(b, lib, part, mat, method, rules)
             recs = []
-            if not any(c.ok and c.in_range for c in cands):
+            if not any(c.pickable and c.in_range for c in cands):
                 from ..recommend import recommend
 
                 recs = recommend(b, lib, part, mat, method, rules,
@@ -173,9 +173,19 @@ class BendTable(QTableWidget):
         combo.addItem(f"CAD radius ({unit.length(bend.r_inner, False)})", CAD)
 
         def add(c, suffix=""):
+            why = []
+            if any("sharp bend" in x for x in c.cautions):
+                why.append("sharp tip")
+            if any("acute" in x for x in c.cautions):
+                why.append("acute")
+            if why and not suffix:
+                suffix = f"  ({', '.join(why)})"
             combo.addItem(f"{c.pair.name}  R{unit.length(c.radius, False)}{suffix}",
                           c.pair.name)
             combo._pairs[c.pair.name] = c.pair
+            if c.cautions:
+                combo.setItemData(combo.count() - 1, "Not auto-picked: "
+                                  + "; ".join(c.cautions) + ".", Qt.ToolTipRole)
 
         suit = [c for c in cands if c.ok]
         for c in (c for c in suit if c.in_range):

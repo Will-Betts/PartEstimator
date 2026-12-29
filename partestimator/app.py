@@ -166,6 +166,17 @@ class SettingsDialog(QDialog):
         self.springback.setSuffix(" deg")
         self.springback.setValue(settings.springback_deg)
         form.addRow("Springback margin on die angle:", self.springback)
+        self.sharp_tip = QDoubleSpinBox()
+        self.sharp_tip.setDecimals(2)
+        self.sharp_tip.setRange(0.0, 5.0)
+        self.sharp_tip.setSingleStep(0.05)
+        self.sharp_tip.setSuffix(" x t")
+        self.sharp_tip.setValue(settings.sharp_tip_t)
+        self.sharp_tip.setToolTip(
+            "Air bending: a punch tip sharper than this creases the bend (a sharp\n"
+            "bend) instead of forming the radius. Such punches are never picked\n"
+            "automatically, and a caution if chosen. 0 turns the rule off.")
+        form.addRow("Sharpest punch tip:", self.sharp_tip)
         form.addRow(_note(
             "A die is paired with a bend only when its V-opening is in this range "
             "for the sheet thickness, and its angle is at least the margin "
@@ -330,6 +341,7 @@ class SettingsDialog(QDialog):
         settings.die_vt_min, settings.die_vt_max = lo, hi
         settings.die_vt_pref = min(max(float(self.vt_pref.value()), lo), hi)
         settings.springback_deg = float(self.springback.value())
+        settings.sharp_tip_t = float(self.sharp_tip.value())
         settings.cut_clearance_t = float(self.cut_clear.value())
         settings.min_segment_v = float(self.min_seg.value())
         settings.dxf_drawing_layers = self.dxf_layers.isChecked()

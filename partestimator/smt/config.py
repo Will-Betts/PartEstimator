@@ -107,6 +107,9 @@ class UnfoldOptions:
     vt_pref: float = 8.0
     # degrees the die must be tighter than the bend's included angle.
     springback_deg: float = 2.0
+    # Air bending: a punch tip sharper than this many thicknesses creases the
+    # bend (a "sharp bend") -- never auto-picked, a caution if chosen.
+    sharp_tip_t: float = 0.63
     # Manufacturability checks (smt.checks), from Settings: keep cuts at
     # least cut_clearance_t * t + R from a bend zone; warn of a bend segment
     # shorter than min_segment_v * its V-opening.

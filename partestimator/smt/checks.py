@@ -40,7 +40,8 @@ CAUTION = "caution"
 
 #: Findings about a whole bend rather than one place on it: shown by
 #: marking the bend, not by a ring at a point.
-BEND_WIDE = {"tool_none", "tool_unsuitable", "tool_new", "tool_mismatch", "flat_overlap",
+BEND_WIDE = {"tool_none", "tool_unsuitable", "tool_caution", "tool_new", "tool_mismatch",
+             "flat_overlap",
              "radius_min", "radius_grain", "natural_radius", "tonnage",
              "flange_short", "interrupted", "collision"}
 
@@ -243,6 +244,15 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
                     f"bend {n}: {b.tool.name} does not suit this bend: "
                     + "; ".join(why) + "."
                     + _recommendation(b, part, mat, opts, unit))
+            else:
+                from .tooling import pair_cautions
+
+                warn = pair_cautions(b, b.tool, Rules.from_opts(opts), opts.method)
+                if warn:
+                    add(CAUTION, "tool_caution",
+                        f"bend {n}: {b.tool.name} forms it, but " + "; ".join(warn)
+                        + ". Pairs like this are not picked automatically."
+                        + _recommendation(b, part, mat, opts, unit))
             new = [t for t in (b.tool.punch, b.tool.die) if t.recommended]
             if new:
                 from .recommend import describe
@@ -431,8 +441,8 @@ def _geometry_checks(part, opts, flat, nums, frames) -> list[Finding]:
                     f"twist and slip in the die; it may need a segmented punch or "
                     f"a hand finish.",
                     (f.bend_id,), (float(p[0]), float(p[1]))))
-            ends.append((f, s0, -1.0))
-            ends.append((f, s1, +1.0))
+            ends.append((f, _true_end(blank, f, s0, -1.0, b, t, eps), -1.0))
+            ends.append((f, _true_end(blank, f, s1, +1.0, b, t, eps), +1.0))
         out += _near_cuts(blank, f, segs, b, t, eps, clear_t, unit, n)
 
     # Corners: two bends ending near each other.
@@ -540,34 +550,69 @@ def _segments(blank, f, eps):
     return segs, partial
 
 
+def _true_end(blank, f, s, out_sign, bend, t, eps) -> float:
+    """Where the bend really stops: past the last place its zone is all
+    material, the first place it is empty all the way across.
+
+    A chamfered, filleted or skewed end tapers the zone off over a short
+    stretch; the relief is judged beyond that, not inside the taper (which
+    would read as solid material against the bend).
+    """
+    r = bend.r_actual_or_cad
+    limit = 2.0 * f.half + 2.0 * (r + t)
+    step = max(min(eps, 0.25 * t), 0.02)
+    dist = np.arange(step, limit + step, step)
+    across = _zone_offsets(f.half, eps)
+    pts = f.at((s + out_sign * dist)[:, None], across[None, :]).reshape(-1, 2)
+    some = blank.contains(pts).reshape(len(dist), len(across)).any(axis=1)
+    empty = np.flatnonzero(~some)
+    if not len(empty):
+        return s + out_sign * limit
+    return s + out_sign * (float(dist[empty[0]]) - step)
+
+
 def _relief_at(blank, f, s, out_sign, bend, t, eps):
     """How far past the bend zone the material starts, beyond one bend end.
 
-    Probes a line across the bend just beyond its end. None if there is no
-    material there at all (the bend ends at an edge); else (depth past the
-    tangent line, where). Depth below zero means material right against the
-    bend zone.
+    Probes a line across the bend just beyond its (true) end. None if there is
+    no material there at all (the bend ends at an edge), or if the material
+    there does not carry on along the bend line for R + 2t -- a fillet or
+    chamfer flaring the flange out by a little, not a flange the bend tears
+    away from. Else (depth past the tangent line, where); below zero means
+    material right against the bend zone.
     """
     r = bend.r_actual_or_cad
     reach = f.half + 3.0 * (r + t) + t
     delta = max(0.25 * t, eps)
-    s_probe = s + out_sign * delta
     offsets = np.linspace(0.0, reach, 60)
-    worst = None
-    for side in (-1.0, 1.0):
+    need = RELIEF_DEPTH_T * t
+
+    def first(s_probe, side):
         pts = f.at(np.full(len(offsets), s_probe), side * offsets)
         inside = blank.contains(pts)
         if not inside.any():
-            continue
+            return None
         i = int(np.flatnonzero(inside)[0])
-        depth = float(offsets[i]) - f.half
+        return float(offsets[i]) - f.half, pts[i]
+
+    worst = None
+    for side in (-1.0, 1.0):
+        hit = first(s + out_sign * delta, side)
+        if hit is None:
+            continue
+        depth, where = hit
         # A hole beyond the end is a relief hole only if the material after it
         # is further out; material only at the far end of the probe means the
         # bend ends at an edge with an unrelated flange beyond.
         if depth > 3.0 * (r + t):
             continue
+        if depth < need:
+            # Only a flange that runs on beside the bend holds it back.
+            later = first(s + out_sign * (delta + r + 2.0 * t), side)
+            if later is None or later[0] >= need:
+                continue
         if worst is None or depth < worst[0]:
-            worst = (depth, pts[i])
+            worst = (depth, where)
     return worst
 
 

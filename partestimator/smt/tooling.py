@@ -31,21 +31,41 @@ Worked out, never stored, because it depends on the material:
     air                  R = max(punch tip radius, air_radius_coeff * V)
     bottoming / coining  R = punch tip radius
 
-WHEN A PAIR SUITS A BEND (`pair_problems`)
-------------------------------------------
+WHEN A PAIR SUITS A BEND (`pair_problems`, errors)
+--------------------------------------------------
     punch angle <= die angle                   the punch has to fit the die
     vt_min * t <= V <= vt_max * t              6t..12t by default
     die angle <= included angle - springback   it can reach the bend's angle
     required load <= punch and die ratings     where ratings are given
     each flange >= 0.65 * V                    it sits on the die shoulders
 
+WHEN A PAIR WORKS BUT SHOULD NOT BE THE CHOICE (`pair_cautions`)
+----------------------------------------------------------------
+    air bending, punch tip < sharp_tip_t * t   a "sharp bend": the tip creases
+                                               the inside instead of letting
+                                               the radius float (0.63t)
+    acute tooling (punch or die under 75°)     on a bend standard 75-90°
+                                               tooling can reach
+
+Never auto-picked; a caution on the Notes tab when chosen by hand.
+
 THE AUTO-PICK (`auto_assign`)
 -----------------------------
-Only suitable pairs whose radius is within the match tolerance of the CAD
-radius. Closest radius wins; a tie goes to the pair other bends already use
-(one setup fewer), then to the V nearest the preferred multiple of t. A bend
-with nothing in range stays at its CAD radius and is flagged. Any pair can
-still be chosen by hand, suitable or not -- the problems are then reported.
+Only suitable pairs with no cautions, whose radius is within the match
+tolerance of the CAD radius. In order:
+
+    1. closest radius
+    2. tip fit: the punch tip closest to (never above) the formed radius --
+       in air bending a much sharper tip forms the same radius on paper, but
+       the closer tip forms it more consistently
+    3. angle fit: the punch angle closest to what the bend needs (an 88°
+       punch for a 90° bend, not a 30° one)
+    4. the pair other bends already use (one setup fewer)
+    5. the V nearest the preferred multiple of t
+
+A bend with nothing in range stays at its CAD radius and is flagged. Any pair
+can still be chosen by hand, suitable or not -- the problems are then
+reported.
 
 WHAT A BEND CARRIES
 -------------------
@@ -88,6 +108,10 @@ def standard_die_width(v_opening: float) -> float:
     return max(v_opening + 25.0, 1.6 * v_opening)
 
 DEFAULT_ANGLE = 88.0
+#: Tooling with a punch or die angle below this is acute (30°, 45°, 60°).
+ACUTE_BELOW = 75.0
+#: Default sharp-bend limit on the punch tip, in thicknesses.
+DEFAULT_SHARP_TIP_T = 0.63
 #: Default auto-pick window: 0.030 in, held in mm.
 DEFAULT_MATCH_TOL_MM = 0.030 * MM_PER_IN
 
@@ -371,6 +395,7 @@ class Rules:
     vt_max: float = 12.0
     vt_pref: float = 8.0
     springback_deg: float = 2.0
+    sharp_tip_t: float = DEFAULT_SHARP_TIP_T
 
     @classmethod
     def from_opts(cls, opts) -> "Rules":
@@ -378,7 +403,49 @@ class Rules:
             tol_mm=opts.radius_match_tol,
             vt_min=opts.vt_min, vt_max=opts.vt_max, vt_pref=opts.vt_pref,
             springback_deg=opts.springback_deg,
+            sharp_tip_t=getattr(opts, "sharp_tip_t", DEFAULT_SHARP_TIP_T),
         )
+
+
+def needs_acute(bend, rules: Rules) -> bool:
+    """Standard (75-90°) tooling cannot reach this bend with springback."""
+    included = 180.0 - math.degrees(bend.angle)
+    return included - rules.springback_deg < ACUTE_BELOW - 1e-6
+
+
+def pair_cautions(bend, pair: ToolPair, rules: Rules, method: str = "air") -> list[str]:
+    """Why `pair` should not be the choice for `bend` though it can form it
+    (see the module docstring) -- an empty list when nothing."""
+    out: list[str] = []
+    t = bend.thickness
+    p, d = pair.punch, pair.die
+    if method == "air" and t > 0 and p.tip_radius < rules.sharp_tip_t * t - 1e-9:
+        out.append(f"punch tip R{p.tip_radius:.2f} mm is under {rules.sharp_tip_t:g}t "
+                   f"({rules.sharp_tip_t * t:.2f} mm): a sharp bend, which creases the "
+                   f"inside instead of forming the radius")
+    if not needs_acute(bend, rules):
+        acute = [f"{kind} {tool.angle:g}°" for kind, tool in (("punch", p), ("die", d))
+                 if tool.angle < ACUTE_BELOW - 1e-6]
+        if acute:
+            out.append(" and ".join(acute) + " is acute tooling, and standard "
+                       "tooling can form this bend")
+    return out
+
+
+def tip_fit(pair: ToolPair, radius: float) -> float:
+    """How much sharper the punch tip is than the radius formed, as a
+    fraction of it: 0 is a tip that matches, 1 a knife edge."""
+    if radius <= 0:
+        return 0.0
+    return max(0.0, (radius - pair.punch.tip_radius) / radius)
+
+
+def angle_fit(bend, pair: ToolPair, rules: Rules) -> float:
+    """Degrees between the punch angle and the widest the bend allows: 0 for
+    an 88° punch on a 90° bend with 2° springback, 58 for a 30° one."""
+    reach = 180.0 - math.degrees(bend.angle) - rules.springback_deg
+    return abs(min(reach, pair.die.angle) - pair.punch.angle) + \
+        max(0.0, reach - pair.die.angle)
 
 
 def pair_problems(bend, pair: ToolPair, part, material, rules: Rules) -> list[str]:
@@ -432,10 +499,22 @@ class Candidate:
     diff: float            # |radius - CAD radius|
     in_range: bool         # within the match tolerance
     problems: tuple[str, ...]
+    cautions: tuple[str, ...] = ()
+    tip: float = 0.0       # tip_fit
+    angle: float = 0.0     # angle_fit
 
     @property
     def ok(self) -> bool:
         return not self.problems
+
+    @property
+    def pickable(self) -> bool:
+        """Suits the bend, with nothing that rules it out of the auto-pick."""
+        return not self.problems and not self.cautions
+
+    def quality(self) -> tuple:
+        """The auto-pick's order before setups: radius, tip, angle."""
+        return (round(self.diff, 3), round(self.tip, 2), round(self.angle, 1))
 
 
 def candidates(bend, lib: Library, part, material, method: str,
@@ -449,8 +528,10 @@ def candidates(bend, lib: Library, part, material, method: str,
         out.append(Candidate(
             pair, r, diff, diff <= rules.tol_mm + 1e-9,
             tuple(pair_problems(bend, pair, part, material, rules)),
+            tuple(pair_cautions(bend, pair, rules, method)),
+            tip_fit(pair, r), angle_fit(bend, pair, rules),
         ))
-    out.sort(key=lambda c: (not c.ok, not c.in_range, round(c.diff, 3),
+    out.sort(key=lambda c: (not c.ok, bool(c.cautions), not c.in_range, *c.quality(),
                             abs(c.pair.v_opening / t - rules.vt_pref), c.pair.name))
     return out
 
@@ -458,7 +539,7 @@ def candidates(bend, lib: Library, part, material, method: str,
 def needs_rec(bend, lib: Library, part, material, method: str, rules: Rules) -> bool:
     """No library pair suits `bend` within the match tolerance, so tooling
     to buy or make is worth recommending (recommend.py)."""
-    return not any(c.ok and c.in_range
+    return not any(c.pickable and c.in_range
                    for c in candidates(bend, lib, part, material, method, rules))
 
 
@@ -479,7 +560,7 @@ def auto_assign(part, lib: Library, material, method: str, rules: Rules) -> None
 
     usable = {
         b.id: [c for c in candidates(b, lib, part, mat, method, rules)
-               if c.ok and c.in_range]
+               if c.pickable and c.in_range]
         for b in bends
     }
     # First pass: each bend's own best. Its choices are the "already used"
@@ -494,8 +575,8 @@ def auto_assign(part, lib: Library, material, method: str, rules: Rules) -> None
         cs = usable[b.id]
         if not cs:
             continue
-        best_diff = round(cs[0].diff, 3)
-        tied = [c for c in cs if round(c.diff, 3) == best_diff]
+        best = cs[0].quality()
+        tied = [c for c in cs if c.quality() == best]
         own = first[b.id].pair.name
 
         def by_others(c, own=own):

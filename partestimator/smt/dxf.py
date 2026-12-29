@@ -363,7 +363,9 @@ def _write_drawing(doc, msp, part: Part, flat2d, scale: float) -> None:
     def xy(p):
         return (float(p[0]) * scale, float(p[1]) * scale)
 
-    for d in flange_dimensions(part, flat2d):
+    # Spaced for the text as written: DIM_TEXT_IN tall, inch values to 0.001.
+    for d in flange_dimensions(part, flat2d, text_h=DIM_TEXT_IN / scale,
+                               label=lambda v: f"{v * scale:.3f}"):
         dim = msp.add_linear_dim(
             base=xy(d.base), p1=xy(d.p1), p2=xy(d.p2), angle=d.angle_deg,
             dimstyle=DIMSTYLE, dxfattribs={"layer": "FLANGE_DIMS"},

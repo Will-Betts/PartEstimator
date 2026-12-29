@@ -72,6 +72,7 @@ RANGES = {
     "die_vt_max": (1.0, 50.0, True),
     "die_vt_pref": (1.0, 50.0, True),
     "springback_deg": (0.0, 30.0, True),
+    "sharp_tip_t": (0.0, 5.0, True),
     "cut_clearance_t": (0.0, 20.0, True),
     "min_segment_v": (0.0, 20.0, True),
     "press_bed_length_in": (12.0, 1000.0, True),
@@ -112,6 +113,9 @@ class Settings:
     # The die must be this much tighter (degrees) than the bend's included
     # angle, for springback.
     springback_deg: float = 2.0
+    # Air bending: a punch tip sharper than this many thicknesses creases the
+    # bend -- never auto-picked, a caution if chosen.
+    sharp_tip_t: float = 0.63
     # Sheet metal checks: keep cuts this many thicknesses plus the radius
     # clear of a bend zone; warn of a bend segment shorter than this many
     # V-openings.
@@ -203,6 +207,7 @@ class Settings:
             "tol_mm": self.bend_radius_tol_in * 25.4,
             "vt_min": self.die_vt_min, "vt_max": self.die_vt_max,
             "vt_pref": self.die_vt_pref, "springback_deg": self.springback_deg,
+            "sharp_tip_t": self.sharp_tip_t,
         }
 
     def check_rules(self) -> dict:

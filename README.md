@@ -1186,7 +1186,7 @@ and the drawing layers**, and it is **always in inches**.
 | `HOLES` | Every internal cutout | Continuous |
 | `BEND` | Every bend centerline | **Up = `DASHED`, Down = `PHANTOM`** |
 | `BEND_NOTES` | One `TEXT` per bend line, e.g. `UP 90° R0.062 [P-1/16 / V0.50]` | -- |
-| `FLANGE_DIMS` | True `DIMENSION` entities: for each set of parallel bend lines, edge to bend line to bend line to edge, square to them, plus the overall length | -- |
+| `FLANGE_DIMS` | True `DIMENSION` entities. Bends square to the blank's sides: a chain, edge to bend line to bend line to edge, square to them, plus the overall length; each end is the edge of the flange across from the outermost bend. Bends at any other angle: one dimension each, from the bend line to the nearest parallel edge on the flange's side, beside that flange. Rows are spaced for the text, and a value too wide for its gap moves out a row | -- |
 | `TOOL_SECTIONS` | A to-scale side view of each press brake setup (die, sheet at the formed angle, punch), under the flat, with its setup letter, punch, die and bends | Continuous |
 
 The note gives the direction, the angle, the inside radius the bend is formed
@@ -1264,12 +1264,32 @@ column for every bend.
   within the punch's and the die's ratings, where given; and each flange is at
   least 0.65 x V, so it sits on the die. The V range, the preferred V (8t)
   and the springback margin are in **Settings**.
-- **When a part opens,** each bend is put on the suitable pair whose radius is
-  closest to the CAD radius, within the match tolerance (**Settings > Bend
-  radius match tolerance**, 0.030 in by default). A tie goes to the pair
-  another bend already uses (one setup fewer), then to the V nearest 8t. A
-  bend with nothing in range stays at its CAD radius and gets a warning on
-  the Notes tab. Choices are not saved: the auto-pick runs again each time a
+- **Pairs that form a bend but should not be chosen** are never picked
+  automatically, and are a caution on the Notes tab if you pick one:
+  - **a sharp tip** in air bending: a punch tip under 0.63 x t (**Settings >
+    Sharpest punch tip**) creases the inside of the bend instead of letting
+    the radius form, so the radius and angle vary;
+  - **acute tooling** (a 30°, 45° or 60° punch or die) on a bend that
+    standard 75-90° tooling can reach. Acute tooling is picked for bends
+    sharper than that.
+
+  They stay in the Tooling list, marked "(sharp tip)" or "(acute)".
+- **When a part opens,** each bend is put on the best pair within the match
+  tolerance of its CAD radius (**Settings > Bend radius match tolerance**,
+  0.030 in by default), judged in this order:
+  1. the closest radius;
+  2. **the tip closest to the formed radius**, never above it. In air
+     bending a much sharper tip forms the same radius on paper (the die sets
+     it), so without this a 0.030 in tip and a 0.062 in tip tied for a
+     0.078 in bend;
+  3. **the punch angle that fits the bend** -- 88° for a 90° bend, not 30°;
+  4. the pair another bend already uses (one setup fewer);
+  5. the V nearest 8t.
+
+  For example, 0.060 in mild steel, 90° bends: R0.078 takes a 0.062 tip in a
+  0.500 V 88° die; R0.062 takes the 0.062 tip in a 0.375 V. A bend with
+  nothing in range stays at its CAD radius and gets a warning on the Notes
+  tab. Choices are not saved: the auto-pick runs again each time a
   file is opened.
 - **By hand,** the Tooling list offers the suitable pairs (in range first),
   **Other punch/die...** to put any punch with any die -- it says what is
@@ -1407,6 +1427,7 @@ What is checked:
 | **Hole or cut running into the bend zone** | ERROR |
 | **Bend ending in solid material with no relief** | ERROR |
 | Bend relief shallower than 1 x t past the bend zone | CAUTION |
+| *(Not flagged: a chamfered, filleted or skewed bend end, or a flange that only flares a little past the bend -- material beside the bend end counts only if it runs on along the bend line for R + 2t)* | -- |
 | **Two bends meeting at a corner with no corner relief** | ERROR |
 | **Interrupted bend**: a cut-out across the whole bend zone splits it into segments | CAUTION |
 | **Bend segment shorter than 1 x V** (Settings) | CAUTION |

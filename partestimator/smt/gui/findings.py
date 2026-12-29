@@ -231,7 +231,10 @@ def build_overlay(part, flat, findings, unit, focus=None) -> Overlay:
     # Flange dimensions: extension lines, dimension line, ticks, value.
     span = float(max(flat.width, flat.height, 1.0))
     tick = 0.012 * span
-    for d in flange_dimensions(part, flat):
+    # The labels are a fixed size on screen; this keeps them clear of each
+    # other at the zoom that fits the flat.
+    for d in flange_dimensions(part, flat, text_h=0.03 * span,
+                               label=lambda v: unit.length(v, False)):
         along = np.array([-d.direction[1], d.direction[0]])
         row = float(d.base @ along)
         q1 = d.p1 + along * (row - float(d.p1 @ along))

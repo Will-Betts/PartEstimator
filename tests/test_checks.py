@@ -86,6 +86,56 @@ class TestBendEnds(unittest.TestCase):
         self.assertEqual(codes(self.part, fl), [(CAUTION, "shallow_relief")] * 2)
 
 
+class TestEdgeFeaturesAreNotReliefProblems(unittest.TestCase):
+    """Chamfers and fillets at the ends of a bend: material that tapers off
+    or only flares the outline a little is not a flange the bend tears from."""
+
+    def setUp(self):
+        self.part, self.bid = one_bend_part()
+        self.line = (np.array([0.0, 50.0]), np.array([100.0, 50.0]), self.bid, 1)
+        self.strip = rect(0, 48, 100, 52)
+
+    @staticmethod
+    def arc(c, r, a0, a1, n=12):
+        t = np.radians(np.linspace(a0, a1, n))
+        return [(c[0] + r * math.cos(x), c[1] + r * math.sin(x)) for x in t]
+
+    def test_end_chamfered_across_the_zone(self):
+        fl = flat([rect(0, 0, 100, 48), poly((0, 52), (96, 52), (96, 80), (0, 80))],
+                  [poly((0, 48), (100, 48), (96, 52), (0, 52))], [self.line])
+        self.assertEqual(codes(self.part, fl), [])
+
+    def test_flange_filleted_into_the_bend(self):
+        base = poly(*([(0, 0), (103, 0), (103, 45)]
+                      + self.arc((103, 48), 3, 270, 180) + [(0, 48)]))
+        fl = flat([base, rect(0, 52, 100, 80)], [self.strip], [self.line])
+        self.assertEqual(codes(self.part, fl), [])
+
+    def test_flange_chamfered_into_the_bend(self):
+        base = poly((0, 0), (103, 0), (103, 45), (100, 48), (0, 48))
+        fl = flat([base, rect(0, 52, 100, 80)], [self.strip], [self.line])
+        self.assertEqual(codes(self.part, fl), [])
+
+    def test_tab_flaring_out_from_the_bend(self):
+        # The leg widens from the tangent line at 30° off square.
+        leg = poly((0, 52), (100, 52), (116, 80), (-16, 80))
+        fl = flat([rect(0, 0, 100, 48), leg], [self.strip], [self.line])
+        self.assertEqual(codes(self.part, fl), [])
+
+    def test_long_bend_ending_flush(self):
+        L = 1500.0
+        line = (np.array([0.0, 50.0]), np.array([L, 50.0]), self.bid, 1)
+        fl = flat([rect(0, 0, L, 48), rect(0, 52, L, 80)], [rect(0, 48, L, 52)], [line])
+        self.assertEqual(codes(self.part, fl), [])
+
+    def test_flange_running_on_is_still_an_error(self):
+        # Filleted where it meets the bend, but the base carries on 20 mm.
+        base = poly(*([(-20, 0), (120, 0), (120, 48)]
+                      + [(100.0, 48.0), (0.0, 48.0)] + [(-20, 48)]))
+        fl = flat([base, rect(0, 52, 100, 80)], [self.strip], [self.line])
+        self.assertEqual(codes(self.part, fl), [(ERROR, "no_relief")] * 2)
+
+
 class TestAlongTheBend(unittest.TestCase):
     def setUp(self):
         self.part, self.bid = one_bend_part()

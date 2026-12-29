@@ -38,7 +38,7 @@ def _recs(lib, units="mm", **kw):
 
 class TestRecommend(unittest.TestCase):
     def test_a_die_for_the_punch_you_have(self):
-        lib = Library([Punch("P1", 1.0, 88, units="mm")], [Die("D40", 40.0, units="mm")])
+        lib = Library([Punch("P1", 1.5, 88, units="mm")], [Die("D40", 40.0, units="mm")])
         recs, (part, opts, mat, bend, rules) = _recs(lib)
         self.assertTrue(recs)
         best = recs[0]
@@ -93,14 +93,14 @@ class TestRecommend(unittest.TestCase):
 
 class TestWarnings(unittest.TestCase):
     def test_no_tooling_warning_names_the_mate(self):
-        lib = Library([Punch("P1", 1.0, 88, units="mm")], [Die("D40", 40.0, units="mm")])
+        lib = Library([Punch("P1", 1.5, 88, units="mm")], [Die("D40", 40.0, units="mm")])
         part, opts, mat, bend = _setup(lib)
         f = next(f for f in find_problems(part, opts) if f.code == "tool_none")
         self.assertIn("Recommended: die V", f.text)
         self.assertIn("for your punch P1", f.text)
 
     def test_unsuitable_choice_gets_a_recommendation(self):
-        lib = Library([Punch("P1", 1.0, 88, units="mm")], [Die("D40", 40.0, units="mm")])
+        lib = Library([Punch("P1", 1.5, 88, units="mm")], [Die("D40", 40.0, units="mm")])
         part, opts, mat, bend = _setup(lib)
         bend.tool = lib.pairs()[0]
         recompute(part, opts)
@@ -108,7 +108,7 @@ class TestWarnings(unittest.TestCase):
         self.assertIn("Recommended:", f.text)
 
     def test_recommended_tool_in_use_is_flagged(self):
-        lib = Library([Punch("P1", 1.0, 88, units="mm")], [Die("D40", 40.0, units="mm")])
+        lib = Library([Punch("P1", 1.5, 88, units="mm")], [Die("D40", 40.0, units="mm")])
         recs, (part, opts, mat, bend, rules) = _recs(lib)
         bend.tool = recs[0].pair
         recompute(part, opts)

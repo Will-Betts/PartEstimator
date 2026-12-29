@@ -29,7 +29,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .tooling import MM_PER_IN, Die, Library, Punch, Rules, ToolPair, pair_problems
+from .tooling import (ACUTE_BELOW, MM_PER_IN, Die, Library, Punch, Rules, ToolPair,
+                      needs_acute, pair_cautions, pair_problems)
 
 #: Common die V-openings and punch tip radii, per unit system (that unit).
 V_SERIES = {
@@ -101,9 +102,12 @@ def _new_punch(tip_mm: float, angle: float, units: str) -> Punch:
 
 def _die_angle(bend, rules: Rules, at_least: float) -> float | None:
     """The widest common die angle that still reaches the bend with the
-    springback margin, and takes a punch of `at_least` degrees."""
+    springback margin, and takes a punch of `at_least` degrees. Acute only
+    when the bend needs it."""
     reach = 180.0 - math.degrees(bend.angle) - rules.springback_deg
     ok = [a for a in ANGLES if a <= reach + 1e-6 and a >= at_least - 1e-6]
+    if not needs_acute(bend, rules):
+        ok = [a for a in ok if a >= ACUTE_BELOW]
     return max(ok) if ok else None
 
 
@@ -138,6 +142,8 @@ def recommend(bend, lib: Library | None, part, material, method: str, rules: Rul
             return None
         if pair_problems(bend, pair, part, material, rules):
             return None
+        if pair_cautions(bend, pair, rules, method):
+            return None                    # no sharp tips, no needless acute tools
         return r, diff
 
     mates: list[Recommendation] = []
