@@ -151,7 +151,13 @@ class BendTable(QTableWidget):
                                     "the edge of the part on the fingers.")
                 self.setItem(r, c, item)
             cands = tooling.candidates(b, lib, part, mat, method, rules)
-            self.setCellWidget(r, COL_TOOL, self._tool_combo(b, cands, unit))
+            recs = []
+            if not any(c.ok and c.in_range for c in cands):
+                from ..recommend import recommend
+
+                recs = recommend(b, lib, part, mat, method, rules,
+                                 "in" if unit.name == "in" else "mm")
+            self.setCellWidget(r, COL_TOOL, self._tool_combo(b, cands, unit, recs))
             self.setCellWidget(r, COL_ACTUAL, self._radius_spin(b, unit))
 
         self.resizeColumnsToContents()
@@ -161,7 +167,7 @@ class BendTable(QTableWidget):
         if selected is not None:
             self.select_bend(selected)
 
-    def _tool_combo(self, bend, cands, unit) -> QComboBox:
+    def _tool_combo(self, bend, cands, unit, recs=()) -> QComboBox:
         combo = QComboBox()
         combo._pairs = {}                    # item data -> ToolPair
         combo.addItem(f"CAD radius ({unit.length(bend.r_inner, False)})", CAD)
@@ -179,12 +185,32 @@ class BendTable(QTableWidget):
             combo.insertSeparator(combo.count())
             for c in rest:
                 add(c, "  (out of range)")
+        # Tooling to buy or make, when nothing in the library suits.
+        if recs:
+            combo.insertSeparator(combo.count())
+            for rec in recs:
+                combo.addItem(f"Recommended: {rec.text(unit)}", rec.pair.name)
+                combo._pairs[rec.pair.name] = rec.pair
+                combo.setItemData(combo.count() - 1,
+                                  "Not in the library: buy or make "
+                                  + " and ".join(t.name for t in rec.new_tools)
+                                  + ". Choosing it shows the flat with it.",
+                                  Qt.ToolTipRole)
         # A pair chosen through "Other..." that does not suit: still shown.
         if bend.tool is not None and bend.tool.name not in combo._pairs:
             combo.insertSeparator(combo.count())
             bad = next((c for c in cands if c.pair.name == bend.tool.name), None)
+            new = [t for t in (bend.tool.punch, bend.tool.die) if t.recommended]
             if bad is not None:
                 add(bad, "  (does not suit)")
+            elif new:
+                from ..recommend import describe
+
+                combo.addItem("Recommended (chosen): "
+                              + " and ".join(describe(t) for t in new)
+                              + f"  R{unit.length(bend.r_actual_or_cad, False)}",
+                              bend.tool.name)
+                combo._pairs[bend.tool.name] = bend.tool
             else:
                 combo.addItem(bend.tool.name, bend.tool.name)
                 combo._pairs[bend.tool.name] = bend.tool
@@ -203,7 +229,9 @@ class BendTable(QTableWidget):
         combo.setToolTip(
             "The punch and die this bend is formed with. Pairs that suit the bend "
             "and land within the match tolerance of the CAD radius come first. "
-            "'Other punch/die...' allows any combination.")
+            "When none does, 'Recommended' entries are tooling to buy or make -- "
+            "the mate for a tool you have where one works. 'Other punch/die...' "
+            "allows any combination.")
         combo.currentIndexChanged.connect(
             lambda _i, b=bend, c=combo: self._tool_chosen(b, c))
         return combo

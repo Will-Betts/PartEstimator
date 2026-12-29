@@ -245,6 +245,26 @@ class TestSequenceOnParts(unittest.TestCase):
         self.assertIn("step 2", fs[0].text)
         self.assertIn("die", fs[0].text)
 
+    def test_collision_fix_for_a_deep_channel(self):
+        s = sequence.find(self.deep_u, UnfoldOptions())
+        i = next(i for i, st in enumerate(s.steps) if st.hits)
+        fix = sequence.suggest_fix(s, i)
+        self.assertIsNotNone(fix)
+        self.assertIn("punch", fix.text)
+        self.assertTrue(fix.pair.punch.recommended)
+        # The bend keeps its own tooling: the fix is only tried.
+        self.assertIsNone(self.deep_u.bends[s.steps[i].bend_id].tool)
+        from partestimator.smt.checks import sequence_findings
+
+        text = sequence_findings(self.deep_u, s)[0].text
+        self.assertIn("It would clear with", text)
+
+    def test_no_fix_for_an_offset_too_short(self):
+        s = sequence.find(self.tight_z, UnfoldOptions())
+        i = next(i for i, st in enumerate(s.steps) if st.hits)
+        self.assertIsNone(sequence.suggest_fix(s, i))
+        self.assertIsNone(sequence.suggest_fix(s, 0) if s.steps[0].ok else None)
+
     def test_step_view(self):
         s = sequence.find(self.z_part, UnfoldOptions())
         v = sequence.step_view(s.sequencer, s, 1)

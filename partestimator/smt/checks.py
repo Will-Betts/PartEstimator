@@ -40,7 +40,7 @@ CAUTION = "caution"
 
 #: Findings about a whole bend rather than one place on it: shown by
 #: marking the bend, not by a ring at a point.
-BEND_WIDE = {"tool_none", "tool_unsuitable", "tool_mismatch", "flat_overlap",
+BEND_WIDE = {"tool_none", "tool_unsuitable", "tool_new", "tool_mismatch", "flat_overlap",
              "radius_min", "radius_grain", "natural_radius", "tonnage",
              "flange_short", "interrupted", "collision"}
 
@@ -85,17 +85,23 @@ def by_bend(findings) -> dict[int, list[Finding]]:
     return out
 
 
-def sequence_findings(part, seq) -> list[Finding]:
+def sequence_findings(part, seq, opts=None) -> list[Finding]:
     """The bend sequence's problems: a step that hits the tooling or the
-    press is an error on its bend; an order that is not collision-free, or
+    press is an error on its bend, with the least tooling change that would
+    clear it (sequence.suggest_fix); an order that is not collision-free, or
     was cut short by the search budget, a caution."""
     if seq is None or not seq.steps:
         return []
     from .drawing import bend_numbers
 
+    unit = None
+    if opts is not None:
+        from .report import resolve_unit
+
+        unit = resolve_unit(part, opts)
     nums = bend_numbers(part)
     out = []
-    for st in seq.steps:
+    for i, st in enumerate(seq.steps):
         if not st.hits:
             continue
         when = {"start": [], "end": []}
@@ -111,12 +117,24 @@ def sequence_findings(part, seq) -> list[Finding]:
         out.append(Finding(
             ERROR, "collision",
             f"step {st.number} (bend {nums.get(st.bend_id, st.bend_id)}): "
-            + "; ".join(bits) + ". Change the order, or use other tooling "
-            "(a gooseneck punch, a narrower or taller die).",
+            + "; ".join(bits) + ". " + _fix_text(seq, i, unit),
             (st.bend_id,)))
     if seq.note and not out:
         out.append(Finding(CAUTION, "sequence", "bend sequence: " + seq.note))
     return out
+
+
+def _fix_text(seq, index, unit) -> str:
+    from .sequence import suggest_fix
+
+    try:
+        fix = suggest_fix(seq, index, unit)
+    except Exception:  # noqa: BLE001 -- the warning stands without it
+        fix = None
+    if fix is None:
+        return ("No standard change of punch or die clears it here: change the "
+                "order, or the part.")
+    return f"It would clear with {fix.text}; or change the order."
 
 
 def sort_findings(findings) -> list[Finding]:
@@ -214,7 +232,8 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
                 f"bend {n}: no suitable punch and die forms within "
                 f"{unit.length(opts.radius_match_tol)} of the CAD radius "
                 f"R{unit.length(b.r_inner, False)}. The flat is developed at the "
-                f"CAD radius; pick tooling or enter the radius on the Bends tab.")
+                f"CAD radius; pick tooling or enter the radius on the Bends tab."
+                + _recommendation(b, part, mat, opts, unit))
         if b.tool is not None:
             from .tooling import Rules, pair_problems
 
@@ -222,7 +241,16 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
             if why:
                 add(ERROR, "tool_unsuitable",
                     f"bend {n}: {b.tool.name} does not suit this bend: "
-                    + "; ".join(why) + ".")
+                    + "; ".join(why) + "."
+                    + _recommendation(b, part, mat, opts, unit))
+            new = [t for t in (b.tool.punch, b.tool.die) if t.recommended]
+            if new:
+                from .recommend import describe
+
+                add(CAUTION, "tool_new",
+                    f"bend {n} is formed with tooling that is not in the library: "
+                    + " and ".join(describe(t) for t in new)
+                    + ". Buy or make it, or add it to the library with Tooling...")
         if b.radius_source != "cad" and abs(r - b.r_inner) > opts.radius_match_tol + 1e-9:
             how = b.tool.name if b.tool is not None else "the hand-entered radius"
             add(CAUTION, "tool_mismatch",
@@ -315,6 +343,25 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
                     f"forming.", (b.id,), xy or _at(frames.get(b.id)), (h.id,)))
                 break
     return out
+
+
+def _recommendation(bend, part, mat, opts, unit) -> str:
+    """' Recommended: ...' for a warning about missing or unsuitable tooling,
+    or '' when the library already has a suitable in-range pair, or nothing
+    standard forms the bend."""
+    from .recommend import recommend
+    from .tooling import Library, Rules, needs_rec
+
+    lib = opts.tooling or Library()
+    rules = Rules.from_opts(opts)
+    if not needs_rec(bend, lib, part, mat, opts.method, rules):
+        return ""
+    units = "in" if unit.name == "in" else "mm"
+    recs = recommend(bend, lib, part, mat, opts.method, rules, units, limit=2)
+    if not recs:
+        return (" No standard punch and die forms this radius within the match "
+                "tolerance.")
+    return " Recommended: " + "; or ".join(r.text(unit) for r in recs) + "."
 
 
 def distance_to_bend_zone(point, bend) -> float:

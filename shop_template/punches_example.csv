@@ -1,0 +1,4 @@
+name,tip_radius,angle,max_tons_per_ft,units,notes,height,style,relief
+EX-P88-R032,0.032,88,10,in,example straight punch -- delete this row,4.0,straight,
+EX-GN88-R032,0.032,88,8,in,example gooseneck -- delete this row,5.0,gooseneck,2.0
+EX-P86-R1,1.0,86,,mm,example metric punch no rating -- delete this row,,,

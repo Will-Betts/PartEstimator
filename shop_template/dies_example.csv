@@ -1,0 +1,3 @@
+name,v_opening,angle,max_tons_per_ft,units,notes,width,height
+EX-V500-85,0.500,85,12,in,example die -- delete this row,1.5,2.5
+EX-V16-88,16,88,,mm,example metric die no rating or shape -- delete this row,,

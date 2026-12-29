@@ -79,7 +79,7 @@ def _defaults(part, opts, flat, findings, sequence):
             sequence = None
     if findings is None:
         findings = sort_findings(find_problems(part, opts, flat)
-                                 + sequence_findings(part, sequence))
+                                 + sequence_findings(part, sequence, opts))
     return findings, sequence
 
 

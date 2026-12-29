@@ -815,3 +815,95 @@ def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
                            formed_die_top(b.angle, r, t, v)),
         "gauge": st.gauge,
     }
+
+
+# ---------------------------------------------------------------------------
+# tooling that would clear a collision
+# ---------------------------------------------------------------------------
+
+#: Tried for a step that hits the punch or ram (mm): straight punches taller
+#: than the one in use, then goosenecks by relief, each at these heights.
+PUNCH_HEIGHTS = (101.6, 127.0, 152.4, 203.2)
+GOOSENECK_RELIEFS = (25.0, 40.0, 50.0, 65.0, 80.0, 100.0)
+#: Die heights tried for a step that hits the bed or die holder (mm).
+DIE_HEIGHTS = (63.5, 88.9, 101.6, 127.0)
+
+
+@dataclass(frozen=True)
+class Fix:
+    """The least change of punch and / or die that clears a step."""
+
+    pair: object                # tooling.ToolPair that clears it
+    text: str                   # e.g. "a gooseneck punch with 50 mm relief"
+
+
+def suggest_fix(sequence: Sequence, index: int, unit=None) -> Fix | None:
+    """Tooling that would let step `index` be made where it stands, or None.
+
+    Variants of the step's own punch and die are checked in order of how
+    much they change: taller straight punch, gooseneck (smallest relief,
+    then height), narrower die, taller die, then a gooseneck with a narrower
+    die. The first that clears the step, either way round, is returned."""
+    from dataclasses import replace
+
+    from .tooling import Die, Punch, ToolPair
+
+    seq = sequence.sequencer
+    if seq is None:
+        return None
+    st = sequence.steps[index]
+    if st.ok:
+        return None
+    part = seq.part
+    b = part.bends[st.bend_id]
+    formed = frozenset(sequence.order()[:index])
+    what = " ".join(w for _when, w in st.hits)
+    v = seq._v(b)
+    base = b.tool or ToolPair(Punch("CAD", b.r_actual_or_cad), Die("CAD", v))
+    p0, d0 = base.punch, base.die
+    H0 = p0.height_or_standard
+    W0 = d0.width_or_standard
+    Hd0 = d0.height_or_standard
+
+    def L(mm):
+        return unit.length(mm) if unit is not None else f"{mm:.1f} mm"
+
+    punches = [(None, p0)]
+    if "punch" in what or "ram" in what:
+        for H in PUNCH_HEIGHTS:
+            if H > H0 + 1e-6:
+                punches.append((f"a straight punch at least {L(H)} tall",
+                                replace(p0, height=H, recommended=True)))
+        for rel in GOOSENECK_RELIEFS:
+            for H in PUNCH_HEIGHTS:
+                if H >= H0 - 1e-6:
+                    punches.append((
+                        f"a gooseneck punch with at least {L(rel)} relief"
+                        + (f", {L(H)} tall" if H > H0 + 1e-6 else ""),
+                        replace(p0, height=H, style="gooseneck", relief=rel,
+                                recommended=True)))
+    dies = [(None, d0)]
+    if "die" in what or "bed" in what:
+        floor = max(v + 6.0, 1.15 * v)
+        for w in sorted({max(floor, x) for x in (v + 20.0, v + 12.0, v + 6.0,
+                                                 1.15 * v)}, reverse=True):
+            if w < W0 - 1e-6:
+                dies.append((f"a die no wider than {L(w)}",
+                             replace(d0, width=w, recommended=True)))
+        for H in DIE_HEIGHTS:
+            if H > Hd0 + 1e-6:
+                dies.append((f"a die at least {L(H)} tall",
+                             replace(d0, height=H, recommended=True)))
+
+    trials = [(p, d) for p in punches for d in dies if p[0] or d[0]]
+    trials.sort(key=lambda pd: (bool(pd[0][0]) + bool(pd[1][0])))   # one change first
+    saved = b.tool
+    try:
+        for (pt, p), (dt, d) in trials:
+            b.tool = ToolPair(p, d)
+            if any(seq._check(formed, st.bend_id, s).ok for s in (1, -1)):
+                text = " with ".join(x for x in (pt, dt) if x)
+                return Fix(ToolPair(p, d), text)
+    finally:
+        b.tool = saved
+    return None
