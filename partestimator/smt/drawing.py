@@ -195,47 +195,211 @@ def _group_parallel(frames, tol_deg=0.5):
     return groups
 
 
-def flange_dimensions(part, flat, gap: float = 10.0, step: float = 8.0) -> list[Dim]:
-    """Chain dimensions across the flat: edge, each bend line, edge.
+#: Text width per character, as a fraction of the text height (Arial digits).
+CHAR_W = 0.62
 
-    For every set of parallel bend lines, measured square to them -- the
-    flange lengths in the flat, as the back gauge is set -- plus the overall
-    length on a second row. Placed off the end of the bend lines, outside the
-    blank.
+
+def _on_axis(d, tol_deg: float = 1.0) -> bool:
+    c = math.cos(math.radians(tol_deg))
+    return abs(float(d[0])) >= c or abs(float(d[1])) >= c
+
+
+def default_text_height(flat) -> float:
+    """A text height (model units) for when the caller has none: in step with
+    the size of the flat, as the on-screen drawing shows it."""
+    return 0.025 * float(max(flat.width, flat.height, 1.0))
+
+
+def flange_dimensions(part, flat, text_h: float | None = None,
+                      label=None) -> list[Dim]:
+    """The flange dimensions on the flat.
+
+    ON-AXIS BENDS (bend lines square to the blank's sides -- or, when none
+    is, the set of parallel bends with the most in it): chain dimensions,
+    edge, each bend line, edge, measured square to the bend lines -- the
+    flange lengths as the back gauge is set -- plus the overall length on a
+    row of its own. Off the end of the bend lines, outside the blank. Each
+    end is the edge parallel to and across from the outermost bend (that
+    flange's end), so a flange sticking out elsewhere does not stretch it.
+
+    OFF-AXIS BENDS: one dimension each, from the bend line to the nearest
+    edge of the part parallel to it on the flange's side (the flange's end),
+    placed beside that flange rather than across the whole blank.
+
+    Spacing follows the text: `text_h` is the dimension text height in the
+    flat's units (`default_text_height` if None), `label(value)` the text
+    each value is shown as (for its width). Rows are 2.6 text heights apart,
+    and a value whose text would overlap another's moves out a row.
     """
     pts = flat.all_points()
     if len(pts) < 3:
         return []
+    th = float(text_h) if text_h else default_text_height(flat)
+    label = label or (lambda v: f"{v:.3f}")
+    gap, step = 2.0 * th, 2.6 * th
     frames = bend_frames(part, flat)
+    groups = _group_parallel(frames)
+    main = [g for g in groups if _on_axis(g[0].d)]
+    if not main and groups:
+        main = [max(groups, key=len)]
     out: list[Dim] = []
-    for gi, group in enumerate(_group_parallel(frames)):
-        d = group[0].d
-        n = np.array([-d[1], d[0]])
-        if n[0] < -1e-9 or (abs(n[0]) <= 1e-9 and n[1] < 0):
-            n = -n
-        pn, pd = pts @ n, pts @ d
-        lo_i, hi_i = int(np.argmin(pn)), int(np.argmax(pn))
-
-        stations: list[tuple[float, np.ndarray]] = [(float(pn[lo_i]), pts[lo_i])]
-        for f in sorted(group, key=lambda f: float(f.mid @ n)):
-            s = float(f.mid @ n)
-            end = f.a if float(f.a @ d) >= float(f.b @ d) else f.b
-            if abs(s - stations[-1][0]) < 0.01:
-                continue
-            stations.append((s, end))
-        if abs(float(pn[hi_i]) - stations[-1][0]) >= 0.01:
-            stations.append((float(pn[hi_i]), pts[hi_i]))
-        if len(stations) < 2:
+    blank = Blank(flat)
+    edges = _boundary_edges(flat, blank, th)
+    for group in main:
+        out += _chain(group, pts, edges, th, gap, step, label)
+    for group in groups:
+        if any(group is g for g in main):
             continue
-
-        row = float(pd.max()) + gap + gi * 2 * step
-        for (s1, q1), (s2, q2) in zip(stations, stations[1:]):
-            out.append(Dim(q1.copy(), q2.copy(), d * row + n * s1, n.copy(), s2 - s1))
-        if len(stations) > 2:
-            (s1, q1), (s2, q2) = stations[0], stations[-1]
-            out.append(Dim(q1.copy(), q2.copy(), d * (row + step) + n * s1, n.copy(),
-                           s2 - s1, overall=True))
+        for f in group:
+            dim = _to_parallel_edge(f, blank, edges, pts, gap)
+            if dim is not None:
+                out.append(dim)
     return out
+
+
+def _end_edge(f, n, sign, pts, edges):
+    """(position along n, point) of the part's edge that ends the chain
+    beyond the outermost bend `f`, on side `sign`: the nearest boundary edge
+    parallel to it and across from it -- the end of that flange. Without one,
+    the blank's furthest point on that side."""
+    d = f.d
+    s = float(f.mid @ n)
+    lo, hi = sorted((float(f.a @ d), float(f.b @ d)))
+    cos_par = math.cos(math.radians(3.0))
+    best = None
+    for a, b in edges:
+        v = b - a
+        L = float(np.linalg.norm(v))
+        if abs(float(v @ d)) / L < cos_par:
+            continue
+        pos = float(((a + b) / 2.0) @ n)
+        if (pos - s) * sign <= f.half + 1e-6:
+            continue
+        e_lo, e_hi = sorted((float(a @ d), float(b @ d)))
+        if e_hi < lo - 1e-6 or e_lo > hi + 1e-6:
+            continue
+        if best is None or abs(pos - s) < abs(best[0] - s):
+            end = a if float(a @ d) >= float(b @ d) else b
+            best = (pos, end)
+    if best is not None:
+        return best
+    pn = pts @ n
+    i = int(np.argmax(pn * sign))
+    return float(pn[i]), pts[i]
+
+
+def _chain(group, pts, edges, th, gap, step, label) -> list[Dim]:
+    d = group[0].d
+    n = np.array([-d[1], d[0]])
+    if n[0] < -1e-9 or (abs(n[0]) <= 1e-9 and n[1] < 0):
+        n = -n
+    pd = pts @ d
+    ordered = sorted(group, key=lambda f: float(f.mid @ n))
+    stations: list[tuple[float, np.ndarray]] = [_end_edge(ordered[0], n, -1.0, pts, edges)]
+    for f in ordered:
+        s = float(f.mid @ n)
+        end = f.a if float(f.a @ d) >= float(f.b @ d) else f.b
+        if abs(s - stations[-1][0]) < 0.01:
+            continue
+        stations.append((s, end))
+    last = _end_edge(ordered[-1], n, 1.0, pts, edges)
+    if abs(last[0] - stations[-1][0]) >= 0.01:
+        stations.append(last)
+    if len(stations) < 2:
+        return []
+
+    # Each value's text sits centred on its segment; put it on the first row
+    # where it clears every text already there.
+    row0 = float(pd.max()) + gap
+    taken: list[list[tuple[float, float]]] = []
+    out = []
+    for (s1, q1), (s2, q2) in zip(stations, stations[1:]):
+        w = len(label(s2 - s1)) * CHAR_W * th + 0.6 * th
+        c = (s1 + s2) / 2.0
+        span = (c - w / 2.0, c + w / 2.0)
+        level = 0
+        while level < len(taken) and any(span[0] < b and a < span[1]
+                                         for a, b in taken[level]):
+            level += 1
+        if level == len(taken):
+            taken.append([])
+        taken[level].append(span)
+        out.append(Dim(q1.copy(), q2.copy(), d * (row0 + level * step) + n * s1,
+                       n.copy(), s2 - s1))
+    if len(stations) > 2:
+        (s1, q1), (s2, q2) = stations[0], stations[-1]
+        out.append(Dim(q1.copy(), q2.copy(), d * (row0 + len(taken) * step) + n * s1,
+                       n.copy(), s2 - s1, overall=True))
+    return out
+
+
+def _boundary_edges(flat, blank, th) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Straight edges of the blank's outline: loop segments with material on
+    one side only (a flange edge shared with a bend zone is inside)."""
+    eps = max(0.02 * th, 1e-3)
+    out = []
+    for loop in list(flat.flange_loops) + list(flat.strips):
+        lp = np.asarray(loop, float)
+        for i in range(len(lp)):
+            a, b = lp[i], lp[(i + 1) % len(lp)]
+            v = b - a
+            L = float(np.linalg.norm(v))
+            if L < 1e-6:
+                continue
+            m = (a + b) / 2.0
+            nrm = np.array([-v[1], v[0]]) / L
+            inside = blank.contains(np.array([m + nrm * eps, m - nrm * eps]))
+            if inside[0] != inside[1]:
+                out.append((a, b))
+    return out
+
+
+def _to_parallel_edge(f, blank, edges, pts, gap) -> Dim | None:
+    """One off-axis bend: bend line to the nearest parallel edge on the
+    flange's side (the side with less material across from the bend)."""
+    n = f.n
+    lo, hi = sorted((float(f.a @ f.d), float(f.b @ f.d)))
+    # The flange side: the shorter run of material straight out from the
+    # middle of the bend line.
+    span = float(np.ptp(pts @ n)) + 1.0
+    probe = np.linspace(f.half, span, 400)
+    runs = {}
+    for side in (1.0, -1.0):
+        q = f.mid + np.outer(side * probe, n)
+        inside = blank.contains(q)
+        out_i = np.flatnonzero(~inside)
+        runs[side] = float(probe[out_i[0]]) if len(out_i) else span
+    side = min(runs, key=runs.get)
+    cos_par = math.cos(math.radians(3.0))
+    best = None
+    for a, b in edges:
+        v = b - a
+        L = float(np.linalg.norm(v))
+        if abs(float(v @ f.d)) / L < cos_par:
+            continue
+        dist = float((a - f.mid) @ n) * side
+        if dist <= f.half + 1e-6:
+            continue
+        e_lo, e_hi = sorted((float(a @ f.d), float(b @ f.d)))
+        if e_hi < lo - 1e-6 or e_lo > hi + 1e-6:
+            continue                        # not across from this bend
+        if best is None or dist < best[0]:
+            best = (dist, a, b, e_lo, e_hi)
+    if best is None:                        # no parallel edge: to the far side
+        dist = runs[side]
+        e_lo = e_hi = float(f.mid @ f.d)
+    else:
+        dist, _a, _b, e_lo, e_hi = best
+    # At the end of the bend line away from its number bubble (drawn just
+    # past `f.b`), at an along position the bend and the edge share.
+    if float(f.b @ f.d) >= float(f.a @ f.d):
+        at, row = max(lo, e_lo), min(lo, e_lo) - gap
+    else:
+        at, row = min(hi, e_hi), max(hi, e_hi) + gap
+    p1 = f.mid + f.d * (at - float(f.mid @ f.d))   # on the bend line
+    p2 = p1 + side * dist * n                      # square across to the edge
+    base = f.d * row + n * float(p1 @ n)
+    return Dim(p1, p2, base, side * n, dist)
 
 
 # ---------------------------------------------------------------------------

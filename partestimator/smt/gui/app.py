@@ -865,9 +865,11 @@ class MainWindow(QMainWindow):
             self.log(f"WARNING: {msg}")
 
     def set_tooling_rules(self, tol_mm: float, vt_min: float, vt_max: float,
-                          vt_pref: float, springback_deg: float) -> None:
+                          vt_pref: float, springback_deg: float,
+                          sharp_tip_t: float = 0.63) -> None:
         """The pairing rules (Settings). Apply from the next file opened, or
         now with Re-match; the tooling already chosen is left alone."""
+        self.opts.sharp_tip_t = float(sharp_tip_t)
         self.opts.radius_match_tol = float(tol_mm)
         self.opts.vt_min, self.opts.vt_max = float(vt_min), float(vt_max)
         self.opts.vt_pref = float(vt_pref)

@@ -75,6 +75,97 @@ class TestFlangeDimensions(unittest.TestCase):
         self.assertEqual(drawing.flange_dimensions(part, Flat2D()), [])
 
 
+def _plate(bend_xs, width=200.0, height=100.0, tab=False):
+    """A hand flat: vertical bend lines at `bend_xs` (zones 4 wide) across a
+    plate, and optionally a 45° tab on the top right corner, 30 long."""
+    import copy
+
+    from partestimator.smt.model2d import Flat2D
+
+    part = synthetic.u_channel()
+    proto = part.bends[min(part.bends)]
+    part.bends = {}
+    lines, strips, cuts = [], [], [0.0]
+    for i, x in enumerate(bend_xs):
+        b = copy.deepcopy(proto)
+        b.id, b.flat_width, b.r_actual = i, 4.0, 0.0
+        part.bends[i] = b
+        lines.append((np.array([x, 0.0]), np.array([x, height]), i, 1))
+        strips.append(np.array([(x - 2, 0), (x + 2, 0), (x + 2, height), (x - 2, height)], float))
+        cuts += [x - 2, x + 2]
+    cuts.append(width)
+    flanges = [np.array([(x0, 0), (x1, 0), (x1, height), (x0, height)], float)
+               for x0, x1 in zip(cuts[::2], cuts[1::2])]
+    if tab:
+        s = math.sqrt(0.5)
+        n = np.array([s, s])
+        last = flanges[-1]
+        x0 = last[0][0]
+        p, q = np.array([width, height - 40.0]), np.array([width - 40.0, height])
+        flanges[-1] = np.array([(x0, 0), (width, 0), p, q, (x0, height)], float)
+        b = copy.deepcopy(proto)
+        b.id, b.flat_width, b.r_actual = 99, 4.0, 0.0
+        part.bends[99] = b
+        strips.append(np.array([p, q, q + 4 * n, p + 4 * n]))
+        flanges.append(np.array([p + 4 * n, q + 4 * n, q + 34 * n, p + 34 * n]))
+        lines.append((p + 2 * n, q + 2 * n, 99, 1))
+    f = Flat2D(flange_loops=flanges, strips=strips, hole_loops=[], bend_lines=lines)
+    pts = f.all_points()
+    f.bbox_min, f.bbox_max = pts.min(axis=0), pts.max(axis=0)
+    return part, f
+
+
+class TestDimensionLayout(unittest.TestCase):
+    def test_off_axis_bend_gets_one_dimension_to_its_flange_end(self):
+        part, flat = _plate([8.0, 192.0], tab=True)
+        dims = drawing.flange_dimensions(part, flat, text_h=3.0)
+        square = [d for d in dims if abs(abs(d.direction[0]) - 1.0) < 1e-9]
+        off = [d for d in dims if not abs(abs(d.direction[0]) - 1.0) < 1e-9]
+        self.assertEqual([round(d.value, 3) for d in square], [8.0, 184.0, 8.0, 200.0])
+        self.assertEqual(len(off), 1)
+        self.assertAlmostEqual(off[0].value, 32.0, places=3)
+        # It stays beside the tab: nowhere near the far side of the blank.
+        for p in (off[0].base, off[0].p1, off[0].p2):
+            self.assertGreater(p[0], 140.0)
+
+    def test_chain_ends_at_the_flange_not_a_tab_sticking_out(self):
+        part, flat = _plate([8.0, 192.0], tab=True)
+        chain = [d for d in drawing.flange_dimensions(part, flat, text_h=3.0)
+                 if abs(abs(d.direction[0]) - 1.0) < 1e-9]
+        self.assertAlmostEqual(max(d.value for d in chain), 200.0, places=3)
+
+    def test_crowded_values_move_out_a_row(self):
+        th = 3.0
+        part, flat = _plate([5.0, 11.0, 17.0, 183.0, 189.0, 195.0])
+        label = lambda v: f"{v:.3f}"                     # noqa: E731
+        dims = [d for d in drawing.flange_dimensions(part, flat, text_h=th, label=label)
+                if not d.overall]
+        rows = {}
+        for d in dims:
+            along = np.array([-d.direction[1], d.direction[0]])
+            row = round(float(d.base @ along), 6)
+            c = float(((d.p1 + d.p2) / 2.0) @ d.direction)
+            w = len(label(d.value)) * drawing.CHAR_W * th
+            rows.setdefault(row, []).append((c - w / 2, c + w / 2))
+        self.assertGreater(len(rows), 1)
+        for spans in rows.values():
+            spans.sort()
+            for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+                self.assertLessEqual(a1, b0 + 1e-9, spans)
+
+    def test_rows_spread_with_the_text(self):
+        part, flat = _plate([20.0, 180.0])
+
+        def rows(th):
+            ds = drawing.flange_dimensions(part, flat, text_h=th)
+            ys = sorted({round(float(d.base[1]), 6) for d in ds})
+            return ys[1] - ys[0], ys[0] - 100.0
+
+        small, big = rows(2.0), rows(6.0)
+        self.assertAlmostEqual(big[0], 3 * small[0])     # row to row
+        self.assertAlmostEqual(big[1], 3 * small[1])     # off the part
+
+
 class TestSetups(unittest.TestCase):
     def test_letters_follow_bend_order_and_group_pairs(self):
         part = synthetic.u_channel()

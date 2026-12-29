@@ -250,17 +250,30 @@ class _Page:
         if not len(pts):
             self.text(inner, "No flat pattern.")
             return
-        dims = flange_dimensions(part, flat)
-        ext = [pts]
-        for d in dims:
-            ext.append(np.vstack([d.base, d.base + d.direction * d.value]))
-        allp = np.vstack(ext)
-        lo, hi = allp.min(axis=0), allp.max(axis=0)
-        span = np.maximum(hi - lo, 1e-6)
         pad = 0.25 * DPI
-        sx = (inner.width() - 2 * pad) / span[0]
-        sy = (inner.height() - 2 * pad - 0.25 * DPI) / span[1]
-        s = min(sx, sy)
+
+        def fit(extent):
+            lo, hi = extent.min(axis=0), extent.max(axis=0)
+            span = np.maximum(hi - lo, 1e-6)
+            sx = (inner.width() - 2 * pad) / span[0]
+            sy = (inner.height() - 2 * pad - 0.25 * DPI) / span[1]
+            return lo, hi, span, min(sx, sy)
+
+        # The dimension text is a fixed size on the page (7 pt), so its size
+        # in the flat's units depends on the scale, which depends on where
+        # the dimensions go: settle it in a few rounds.
+        text_px = 7.0 / 72.0 * DPI
+        s = fit(pts)[3]
+        for _ in range(3):
+            dims = flange_dimensions(part, flat, text_h=text_px / s,
+                                     label=lambda v: self.unit.length(v, False))
+            ext = [pts] + [np.vstack([d.base, d.base + d.direction * d.value,
+                                      d.p1, d.p2]) for d in dims]
+            lo, hi, span, s_new = fit(np.vstack(ext))
+            if abs(s_new - s) < 0.02 * s:
+                s = s_new
+                break
+            s = s_new
         ox = inner.left() + (inner.width() - span[0] * s) / 2.0
         oy = inner.top() + 0.25 * DPI + (inner.height() - 0.25 * DPI - span[1] * s) / 2.0
 
