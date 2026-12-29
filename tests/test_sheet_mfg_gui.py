@@ -150,3 +150,84 @@ class TestManufacturingWindow(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE, "needs the CAD kernel and Qt")
+class TestBendSequenceWindow(unittest.TestCase):
+    """The bend sequence on the Bends tab: Step and Back gauge columns, Move
+    up / Move down, Re-sequence, the press settings, and page 2 of the sheet."""
+
+    @classmethod
+    def setUpClass(cls):
+        TestManufacturingWindow.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.w.close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def _steps(self):
+        from partestimator.smt.gui.bends import COL_STEP
+
+        t = self.w.t_bends
+        return [t.item(r, COL_STEP).text() for r in range(t.rowCount())]
+
+    def test_step_and_gauge_columns(self):
+        from partestimator.smt.gui.bends import COL_GAUGE, COLUMNS
+
+        w = self.w
+        self.assertIsNotNone(w.sequence)
+        self.assertEqual(COLUMNS[-2:], ("Step", "Back gauge"))
+        steps = self._steps()
+        self.assertEqual(sorted(s.split()[0] for s in steps), ["1", "2"])
+        self.assertTrue(any("flip over" in s for s in steps), steps)
+        self.assertTrue(all(w.t_bends.item(r, COL_GAUGE).text()
+                            for r in range(w.t_bends.rowCount())))
+        self.assertIn("2 steps", w.bends_page.seq_summary.text())
+
+    def test_move_and_resequence(self):
+        w = self.w
+        auto = w.sequence.order()
+        w.t_bends.select_bend(auto[1])
+        w.move_bend(-1)
+        self.assertEqual(w.sequence.order(), auto[::-1])
+        self.assertTrue(w.sequence.manual)
+        self.assertIn("set by hand", w.bends_page.seq_summary.text())
+        self.assertTrue(w.bends_page.btn_reseq.isEnabled())
+        w.move_bend(-1)                              # already first: no change
+        self.assertEqual(w.sequence.order(), auto[::-1])
+        w.resequence()
+        self.assertFalse(w.sequence.manual)
+        self.assertEqual(w.sequence.order(), auto)
+        self.assertFalse(w.bends_page.btn_reseq.isEnabled())
+
+    def test_press_too_low_is_an_error(self):
+        w = self.w
+        try:
+            w.set_check_rules(cut_clearance_t=2.0, min_segment_v=1.0,
+                              press_open_height=150.0)
+            self.assertTrue(any(f.code == "collision" and f.is_error
+                                for f in w.findings))
+            self.assertIn("Collides", w.bends_page.seq_summary.text())
+        finally:
+            w.set_check_rules(cut_clearance_t=2.0, min_segment_v=1.0,
+                              press_open_height=381.0)
+        self.assertFalse(any(f.code == "collision" for f in w.findings))
+        with self.assertRaises(TypeError):
+            w.set_check_rules(2.0, 1.0, press_bogus=1.0)
+
+    def test_sheet_has_a_sequence_page(self):
+        from partestimator.smt.gui.setup_sheet import (SheetInfo, page_count,
+                                                       render_setup_sheet_image)
+
+        w = self.w
+        self.assertEqual(page_count(w.sequence), 2)
+        img = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
+                                       dpi=50, sequence=w.sequence, page=2)
+        self.assertEqual((img.width(), img.height()), (550, 425))
+        dark = sum(1 for x in range(0, 550, 5) for y in range(0, 425, 5)
+                   if img.pixelColor(x, y).lightness() < 128)
+        self.assertGreater(dark, 50)
+        with self.assertRaises(ValueError):
+            render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
+                                     sequence=w.sequence, page=3)

@@ -116,6 +116,15 @@ class UnfoldOptions:
     # TOOL_SECTIONS (a sketch of each press brake setup). Off for a file that
     # goes straight to nesting software that imports every layer.
     dxf_drawing_layers: bool = True
+    # The press brake, for the bend sequence's collision check (mm): bed
+    # length, distance between the side frames, throat depth behind the tool
+    # line, and open height (bed top to ram, ram up).
+    press_bed_length: float = 3048.0
+    press_housing_gap: float = 2540.0
+    press_throat_depth: float = 254.0
+    press_open_height: float = 381.0
+    # Longest the window spends looking for a bend order (seconds).
+    sequence_budget_s: float = 4.0
     # Press capacity for the tonnage warning (metric tonnes). None = no check.
     press_capacity_t: float | None = None
     # Material unit cost for the cost estimate (currency per kg).

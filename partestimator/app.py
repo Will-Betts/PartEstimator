@@ -191,10 +191,33 @@ class SettingsDialog(QDialog):
             "On their own layers (FLANGE_DIMS, TOOL_SECTIONS). Turn off for a\n"
             "DXF that goes straight to nesting software that imports every layer.")
         form.addRow("Sheet metal DXF:", self.dxf_layers)
+        self.press = {}
+        prow = QHBoxLayout()
+        for key, label, lo, hi, tip in (
+                ("press_bed_length_in", "bed", 12.0, 1000.0, "Bed length."),
+                ("press_housing_gap_in", "between frames", 12.0, 1000.0,
+                 "Distance between the side frames (housings)."),
+                ("press_throat_depth_in", "throat", 0.0, 100.0,
+                 "Throat depth: the gap in the side frames behind the tool line."),
+                ("press_open_height_in", "open height", 2.0, 100.0,
+                 "Open height: bed top to the ram with the ram fully up.")):
+            spin = QDoubleSpinBox()
+            spin.setDecimals(1)
+            spin.setRange(lo, hi)
+            spin.setSuffix(" in")
+            spin.setValue(getattr(settings, key))
+            spin.setToolTip(tip)
+            self.press[key] = spin
+            prow.addWidget(QLabel(label))
+            prow.addWidget(spin)
+        prow.addStretch(1)
+        form.addRow("Press brake:", prow)
         form.addRow(_note(
             "A notch or cut edge closer than this to a bend zone is flagged, and "
             "a bend segment shorter than this many V-openings. The DXF drawing "
-            "layers are on their own layers, so they can be switched off in CAD."))
+            "layers are on their own layers, so they can be switched off in CAD. "
+            "The press is what the bend sequence checks the part against, with "
+            "the punches and dies."))
 
         form.addRow(QLabel("<b>Machining stock allowances</b>"))
         self.pads = {}
@@ -310,6 +333,8 @@ class SettingsDialog(QDialog):
         settings.cut_clearance_t = float(self.cut_clear.value())
         settings.min_segment_v = float(self.min_seg.value())
         settings.dxf_drawing_layers = self.dxf_layers.isChecked()
+        for key, spin in self.press.items():
+            setattr(settings, key, float(spin.value()))
         for key, spin in {**self.pads, **self.fx}.items():
             setattr(settings, key, float(spin.value()))
         settings.min_tabs = int(self.min_tabs.value())

@@ -42,7 +42,7 @@ CAUTION = "caution"
 #: marking the bend, not by a ring at a point.
 BEND_WIDE = {"tool_none", "tool_unsuitable", "tool_mismatch", "flat_overlap",
              "radius_min", "radius_grain", "natural_radius", "tonnage",
-             "flange_short", "interrupted"}
+             "flange_short", "interrupted", "collision"}
 
 #: A bend relief should run past the bend zone by at least this many
 #: thicknesses, or the corner tears as the bend pulls on it.
@@ -82,6 +82,40 @@ def by_bend(findings) -> dict[int, list[Finding]]:
     for f in findings:
         for b in f.bends:
             out.setdefault(b, []).append(f)
+    return out
+
+
+def sequence_findings(part, seq) -> list[Finding]:
+    """The bend sequence's problems: a step that hits the tooling or the
+    press is an error on its bend; an order that is not collision-free, or
+    was cut short by the search budget, a caution."""
+    if seq is None or not seq.steps:
+        return []
+    from .drawing import bend_numbers
+
+    nums = bend_numbers(part)
+    out = []
+    for st in seq.steps:
+        if not st.hits:
+            continue
+        when = {"start": [], "end": []}
+        for w, what in st.hits:
+            if what not in when[w]:
+                when[w].append(what)
+        bits = []
+        if when["start"]:
+            bits.append("loading it, the part hits the " + ", ".join(when["start"]))
+        if when["end"]:
+            bits.append("at the bottom of the stroke it hits the "
+                        + ", ".join(when["end"]))
+        out.append(Finding(
+            ERROR, "collision",
+            f"step {st.number} (bend {nums.get(st.bend_id, st.bend_id)}): "
+            + "; ".join(bits) + ". Change the order, or use other tooling "
+            "(a gooseneck punch, a narrower or taller die).",
+            (st.bend_id,)))
+    if seq.note and not out:
+        out.append(Finding(CAUTION, "sequence", "bend sequence: " + seq.note))
     return out
 
 

@@ -100,6 +100,9 @@ class MainWindow(QMainWindow):
         self.findings: list = []      # checks.Finding, errors first
         self._sheet_info = None       # the last title block entered
         self._focus = None            # the finding last clicked
+        self.sequence = None          # sequence.Sequence for the bends as set
+        self._order = None            # bend ids in an order set by hand, or None
+        self._seq_key = None          # what self.sequence was worked out for
         self.scenes = {}          # "flat" / "folded" -> (scene, roles)
         self.stem = "part"
         self.current_path: Path | None = None
@@ -213,6 +216,9 @@ class MainWindow(QMainWindow):
         self.t_bends.bendChanged.connect(self._bend_changed)
         self.bends_page.btn_tooling.clicked.connect(self.edit_tooling)
         self.bends_page.btn_rematch.clicked.connect(self.rematch_tooling)
+        self.bends_page.btn_up.clicked.connect(lambda: self.move_bend(-1))
+        self.bends_page.btn_down.clicked.connect(lambda: self.move_bend(+1))
+        self.bends_page.btn_reseq.clicked.connect(self.resequence)
         self.t_notes = FindingsTable()
         self.t_notes.activated.connect(self._go_to_finding)
         self.activity = ActivityLog()
@@ -434,6 +440,7 @@ class MainWindow(QMainWindow):
         self.stem = path.stem
         self.scenes = {}
         self.findings, self._focus = [], None
+        self.sequence, self._order, self._seq_key = None, None, None
         self.banner.show_findings([])
         self.view3d.set_overlay(None)
         self.view3d.set_marks(None)
@@ -676,9 +683,12 @@ class MainWindow(QMainWindow):
                 + (f", {unmatched} with no tooling in range" if unmatched else ""))
         self.t_features.show_features(part, unit)
 
-        from ..checks import counts, find_problems
+        from ..checks import counts, find_problems, sequence_findings, sort_findings
 
-        self.findings = find_problems(part, self.opts, flat)
+        self.sequence = self._work_out_sequence()
+        self._show_sequence(unit)
+        self.findings = sort_findings(find_problems(part, self.opts, flat)
+                                      + sequence_findings(part, self.sequence))
         self._focus = None
         self.t_notes.show_findings(self.findings, part.notes)
         e, c = counts(self.findings)
@@ -689,7 +699,7 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().setTabTextColor(
             2, QColor("#c81a1a" if e else "#b86e00" if c else "#000000"))
         self.banner.show_findings(self.findings)
-        self.t_bends.show_part(part, self.opts, unit, self.findings)
+        self.t_bends.show_part(part, self.opts, unit, self.findings, self.sequence)
         self._apply_marks()
 
         if flat.missing_outlines:
@@ -697,6 +707,93 @@ class MainWindow(QMainWindow):
                 f"WARNING: {len(flat.missing_outlines)} flange(s) have no "
                 f"outline and are missing from the flat pattern."
             )
+
+    # -- the bend sequence -----------------------------------------------------
+
+    def _sequence_key(self):
+        """Everything the sequence depends on: the bends' tooling and radii,
+        the press, the base flange and an order set by hand."""
+        o = self.opts
+        bends = tuple(
+            (bid, b.tool.name if b.tool is not None else None,
+             round(b.r_actual_or_cad, 4), round(b.v_die, 4), round(b.angle, 5))
+            for bid, b in sorted(self.part.bends.items()))
+        press = tuple(getattr(o, k) for k in ("press_bed_length", "press_housing_gap",
+                                              "press_throat_depth", "press_open_height"))
+        return (id(self.part), bends, press, o.base_face,
+                tuple(self._order) if self._order else None)
+
+    def _work_out_sequence(self):
+        part = self.part
+        if part is None or not part.bends:
+            return None
+        if self._order is not None and sorted(self._order) != sorted(part.bends):
+            self._order = None
+        key = self._sequence_key()
+        if key == self._seq_key and self.sequence is not None:
+            return self.sequence
+        from .. import sequence as seqmod
+
+        try:
+            if self._order is not None:
+                out = seqmod.evaluate(part, self.opts, list(self._order))
+            else:
+                out = seqmod.find(part, self.opts, budget_s=self.opts.sequence_budget_s)
+        except Exception:  # noqa: BLE001
+            LOGGER.exception("bend sequence failed")
+            self._seq_key = None
+            return None
+        self._seq_key = key
+        return out
+
+    def _show_sequence(self, unit) -> None:
+        page, seq = self.bends_page, self.sequence
+        has = self.part is not None and bool(self.part.bends)
+        for b in (page.btn_up, page.btn_down):
+            b.setEnabled(has and seq is not None)
+        page.btn_reseq.setEnabled(has and self._order is not None)
+        if not has:
+            page.seq_summary.setText("")
+            return
+        if seq is None:
+            page.seq_summary.setText("The bend sequence could not be worked out "
+                                     "(see the activity log).")
+            page.seq_summary.setStyleSheet("color:#c81a1a;")
+            return
+        bad = [s.number for s in seq.steps if s.hits]
+        text = (f"Sequence{' (set by hand)' if seq.manual else ''}: "
+                f"{len(seq.steps)} steps, {seq.setups} setup(s), "
+                f"{seq.handling} turn(s) of the part.")
+        if bad:
+            text += " Collides at step " + ", ".join(map(str, bad)) + "."
+        elif seq.note:
+            text += " " + seq.note
+        page.seq_summary.setText(text)
+        page.seq_summary.setStyleSheet("color:#c81a1a;" if bad else "color:#555;")
+
+    def move_bend(self, delta: int) -> None:
+        """Move the selected bend one step earlier (-1) or later (+1). The
+        order is then the one set by hand, checked as it stands."""
+        if self.part is None or self.sequence is None:
+            return
+        bid = self.t_bends.selected_bend()
+        order = list(self._order or self.sequence.order())
+        if bid is None or bid not in order:
+            return
+        i = order.index(bid)
+        j = i + delta
+        if not 0 <= j < len(order):
+            return
+        order[i], order[j] = order[j], order[i]
+        self._order = order
+        self._refresh()
+        self.t_bends.select_bend(bid)
+
+    def resequence(self) -> None:
+        """Back to the worked-out order."""
+        self._order = None
+        if self.part is not None:
+            self._refresh()
 
     # -- stock ----------------------------------------------------------
 
@@ -782,12 +879,17 @@ class MainWindow(QMainWindow):
                 LOGGER.exception("results panels failed to refresh")
 
     def set_check_rules(self, cut_clearance_t: float, min_segment_v: float,
-                        dxf_drawing_layers: bool = True) -> None:
-        """The manufacturability check thresholds and the DXF drawing layers
-        (Settings). The warnings are worked out again straight away."""
+                        dxf_drawing_layers: bool = True, **press) -> None:
+        """The manufacturability check thresholds, the DXF drawing layers and
+        the press brake (`press_*`, mm) from Settings. The warnings and the
+        bend sequence are worked out again straight away."""
         self.opts.cut_clearance_t = float(cut_clearance_t)
         self.opts.min_segment_v = float(min_segment_v)
         self.opts.dxf_drawing_layers = bool(dxf_drawing_layers)
+        for key, value in press.items():
+            if not key.startswith("press_") or not hasattr(self.opts, key):
+                raise TypeError(f"unknown press setting {key!r}")
+            setattr(self.opts, key, float(value))
         if self.part is not None:
             try:
                 self._refresh()
@@ -963,7 +1065,7 @@ class MainWindow(QMainWindow):
             return
         try:
             out = write_setup_sheet(path, self.part, self.opts, self.flat2d, info,
-                                    self.findings)
+                                    self.findings, self.sequence)
         except Exception as exc:  # noqa: BLE001
             LOGGER.exception("setup sheet failed")
             QMessageBox.warning(self, "Setup sheet", f"The setup sheet was not written:\n{exc}")

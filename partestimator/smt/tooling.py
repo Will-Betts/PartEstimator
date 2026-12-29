@@ -7,14 +7,22 @@ per job -- mostly by choosing the DIE for the material and thickness, since in
 air bending the die opening sets the radius, the force and the shortest
 flange. So the library is two lists, and the program builds the pairs:
 
-    shop\\punches.csv   name, tip_radius, angle, max_tons_per_ft, units, notes
-    shop\\dies.csv      name, v_opening,  angle, max_tons_per_ft, units, notes
+    shop\\punches.csv   name, tip_radius, angle, max_tons_per_ft, units, notes,
+                       height, style, relief
+    shop\\dies.csv      name, v_opening,  angle, max_tons_per_ft, units, notes,
+                       width, height
 
 `units` (in or mm) applies to that row's lengths and to its rating: tons per
 foot on an inch row, tonnes per metre on a millimetre row -- the way American
 and European catalogues quote them. `angle` blank means 88 degrees, standard
 tooling; `max_tons_per_ft` blank means no rating, so no check. Edit them in
 Excel or with Tooling... on the Bends tab.
+
+The last columns are the tools' SHAPE, for the bend sequence's collision
+check (sequence.py), and are optional: punch `height` (tip to the holder),
+`style` (straight or gooseneck) and `relief` (how far a gooseneck's neck is
+set back from the tip line, which is what lets a return flange clear it);
+die `width` and `height`. Blank cells take standard shapes (`STANDARD`).
 
 THE RADIUS A PAIR FORMS
 -----------------------
@@ -61,8 +69,23 @@ MM_PER_M = 1000.0
 
 PUNCH_FILE = "punches.csv"
 DIE_FILE = "dies.csv"
-PUNCH_HEADER = ("name", "tip_radius", "angle", "max_tons_per_ft", "units", "notes")
-DIE_HEADER = ("name", "v_opening", "angle", "max_tons_per_ft", "units", "notes")
+PUNCH_HEADER = ("name", "tip_radius", "angle", "max_tons_per_ft", "units", "notes",
+                "height", "style", "relief")
+DIE_HEADER = ("name", "v_opening", "angle", "max_tons_per_ft", "units", "notes",
+              "width", "height")
+PUNCH_STYLES = ("straight", "gooseneck")
+
+#: Shapes used where the library leaves them blank (mm).
+STANDARD = {
+    "punch_height": 101.6,          # 4 in, a common American-style punch
+    "gooseneck_relief": 50.0,       # a typical neck set-back
+    "die_height": 63.5,             # 2.5 in
+}
+
+
+def standard_die_width(v_opening: float) -> float:
+    """A die block's width when the library does not give it (mm)."""
+    return max(v_opening + 25.0, 1.6 * v_opening)
 
 DEFAULT_ANGLE = 88.0
 #: Default auto-pick window: 0.030 in, held in mm.
@@ -99,6 +122,19 @@ class Punch:
     max_load: float | None = None   # N per mm of bend; None = no rating
     units: str = "in"
     notes: str = ""
+    height: float | None = None     # mm, tip to holder; None = standard
+    style: str = "straight"         # or "gooseneck"
+    relief: float | None = None     # mm, gooseneck set-back; None = standard
+
+    @property
+    def height_or_standard(self) -> float:
+        return self.height or STANDARD["punch_height"]
+
+    @property
+    def relief_or_standard(self) -> float:
+        if self.style != "gooseneck":
+            return 0.0
+        return self.relief or STANDARD["gooseneck_relief"]
 
 
 @dataclass(frozen=True)
@@ -109,6 +145,16 @@ class Die:
     max_load: float | None = None
     units: str = "in"
     notes: str = ""
+    width: float | None = None      # mm; None = standard for its V
+    height: float | None = None     # mm; None = standard
+
+    @property
+    def width_or_standard(self) -> float:
+        return self.width or standard_die_width(self.v_opening)
+
+    @property
+    def height_or_standard(self) -> float:
+        return self.height or STANDARD["die_height"]
 
 
 @dataclass(frozen=True)
@@ -204,12 +250,26 @@ def _from_mm(v: float, units: str) -> float:
     return v / MM_PER_IN if units == "in" else v
 
 
+def _length(rec, key, where, units) -> float | None:
+    v = _number(rec, key, where, False)
+    if v is None:
+        return None
+    if v <= 0:
+        raise ToolingError(f"{where}: {key} must be positive, or blank")
+    return _to_mm(v, units)
+
+
 def parse_punch(rec: dict, line: int = 0) -> Punch:
     name, where, units, angle, load, notes = _common(rec, line, "punch")
     r = _number(rec, "tip_radius", where, True)
     if r < 0:
         raise ToolingError(f"{where}: tip_radius must be >= 0")
-    return Punch(name, _to_mm(r, units), angle, load, units, notes)
+    style = (rec.get("style") or "straight").strip().lower() or "straight"
+    if style not in PUNCH_STYLES:
+        raise ToolingError(f"{where}: style must be straight or gooseneck, not {style!r}")
+    return Punch(name, _to_mm(r, units), angle, load, units, notes,
+                 _length(rec, "height", where, units), style,
+                 _length(rec, "relief", where, units))
 
 
 def parse_die(rec: dict, line: int = 0) -> Die:
@@ -217,7 +277,8 @@ def parse_die(rec: dict, line: int = 0) -> Die:
     v = _number(rec, "v_opening", where, True)
     if v <= 0:
         raise ToolingError(f"{where}: v_opening must be positive")
-    return Die(name, _to_mm(v, units), angle, load, units, notes)
+    return Die(name, _to_mm(v, units), angle, load, units, notes,
+               _length(rec, "width", where, units), _length(rec, "height", where, units))
 
 
 def _read(path: Path, parse) -> tuple[list, list[str]]:
@@ -270,6 +331,10 @@ def _fmt(v: float | None) -> str:
     return "" if v is None else f"{v:.6g}"
 
 
+def _len_out(v: float | None, units: str) -> str:
+    return "" if v is None else _fmt(_from_mm(v, units))
+
+
 def save_library(lib: Library, folder: str | Path | None = None) -> None:
     folder = Path(folder) if folder is not None else library_dir()
     folder.mkdir(parents=True, exist_ok=True)
@@ -278,13 +343,16 @@ def save_library(lib: Library, folder: str | Path | None = None) -> None:
         w.writerow(PUNCH_HEADER)
         for p in lib.punches:
             w.writerow((p.name, _fmt(_from_mm(p.tip_radius, p.units)), _fmt(p.angle),
-                        _fmt(_rating_from(p.max_load, p.units)), p.units, p.notes))
+                        _fmt(_rating_from(p.max_load, p.units)), p.units, p.notes,
+                        _len_out(p.height, p.units), p.style,
+                        _len_out(p.relief, p.units)))
     with (folder / DIE_FILE).open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(DIE_HEADER)
         for d in lib.dies:
             w.writerow((d.name, _fmt(_from_mm(d.v_opening, d.units)), _fmt(d.angle),
-                        _fmt(_rating_from(d.max_load, d.units)), d.units, d.notes))
+                        _fmt(_rating_from(d.max_load, d.units)), d.units, d.notes,
+                        _len_out(d.width, d.units), _len_out(d.height, d.units)))
 
 
 # ---------------------------------------------------------------------------

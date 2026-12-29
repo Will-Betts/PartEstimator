@@ -1234,12 +1234,18 @@ column for every bend.
 
   | File | Columns |
   |---|---|
-  | `shop\punches.csv` | `name, tip_radius, angle, max_tons_per_ft, units, notes` |
-  | `shop\dies.csv` | `name, v_opening, angle, max_tons_per_ft, units, notes` |
+  | `shop\punches.csv` | `name, tip_radius, angle, max_tons_per_ft, units, notes, height, style, relief` |
+  | `shop\dies.csv` | `name, v_opening, angle, max_tons_per_ft, units, notes, width, height` |
 
   `units` (`in` or `mm`) covers that row's lengths and its rating: tons per
   foot on an inch row, tonnes per metre on a millimetre row. A blank `angle`
-  is 88°; a blank `max_tons_per_ft` is not checked.
+  is 88°; a blank `max_tons_per_ft` is not checked. The last columns are the
+  tools' shape, for the bend sequence's collision check, and may be left
+  blank: punch `height` (tip to holder, 4 in standard), `style` (`straight`
+  or `gooseneck`) and `relief` (how far a gooseneck's neck is set back from
+  the tip line, 2 in standard); die `width` (standard: V + 1 in, at least
+  1.6 V) and `height` (2.5 in standard). Files from before these columns load
+  as they are.
 - **The radius a pair forms** is worked out, not typed in. Air bending gives
   the larger of the punch tip radius and the material's natural air-bend
   radius for the die's V-opening; bottoming and coining give the punch
@@ -1288,20 +1294,59 @@ setup letter, punch / die, direction, angle and radius, and a to-scale sketch
 of each press brake setup under the blank. The same content is in the DXF
 (see above) and on the setup sheet.
 
-**Setup sheet...** writes a one-page PDF (US Letter, landscape) with:
+**Setup sheet...** writes a PDF (US Letter, landscape). Page 1:
 
 - the flat to fit the page, holes, numbered bend lines, the flange
   dimensions and a grain arrow when a grain is set;
-- the bend table: number, direction, angle, CAD and actual radius, setup
-  letter, punch / die and V-opening, flagged rows tinted;
+- the bend table **in forming order**: step (with FLIP / TURN where the
+  part is turned over or round first), bend number, direction, angle, actual
+  radius, setup letter, punch / die, V-opening and back gauge, flagged rows
+  tinted;
 - a side view of each setup, to scale within its sketch;
 - the warnings, errors first;
 - a title block: part number, revision, description and quantity (asked for
   when you click the button; the part number defaults to the file name),
   material, thickness, grain and blank size.
 
-Bends are listed in table order. **The forming sequence is not worked out
-yet**: the sheet says so, and the operator confirms the order at the brake.
+Page 2 is the **bend sequence**: a side view of every step at the bottom of
+the stroke, the part in the punch and die at one scale, with its bend, setup,
+direction, handling and back gauge; a step that collides is drawn in red.
+
+### Bend sequence
+
+The order the bends are made in, **checked in 3D**. For every step the part
+is folded to that point from its own faces -- the bends already made formed,
+the rest flat -- and put in the press with the bend line under the punch, in
+both ways round (front and back swapped). It is tested as it is loaded (on
+the die, the ram fully up) and at the bottom of the stroke against the punch
+(its tip, angle, height, and gooseneck relief), the die (V, angle, width,
+height), the ram and punch holder, the bed and die holder, the side frames
+behind the throat, and the open height.
+
+The order is searched for, best first: **fewest setups** (each punch / die
+pair's bends together), then the **fewest times the part is handled**
+(turned over -- the next bend goes the other way -- or turned round end for
+end or 90°). If no collision-free order exists, or none is found within a few
+seconds, the best order found is shown and the steps that hit are errors on
+the Notes tab, naming what they hit.
+
+**On the Bends tab**, **Step** (with "flip over" / "turn round") and **Back
+gauge** -- from the die's centre line to the part edge on the gauge fingers,
+as loaded -- sit next to the bend number. **Move up** / **Move down** move
+the selected bend one step; the order is then yours and is checked as it
+stands, each step put in the way round that hits least. **Re-sequence** goes
+back to the worked-out order. The order is not saved with the part.
+
+**The press** is in **Settings > Press brake**: bed length, distance between
+the side frames, throat depth and open height (10 ft, 100 in, 10 in and 15 in
+by default).
+
+Not checked: the part's path during the stroke (only the start and the end),
+the back gauge fingers themselves, and the floor. Punches and dies are taken
+as long as the bend (sectioned tooling), so a flange past the end of the bend
+passes them. Where the library has no shape for a tool, standard shapes are
+used -- fill in the shape columns for real answers, gooseneck punches above
+all.
 
 ### Warnings
 
@@ -1340,6 +1385,8 @@ What is checked:
 | **Interrupted bend**: a cut-out across the whole bend zone splits it into segments | CAUTION |
 | **Bend segment shorter than 1 x V** (Settings) | CAUTION |
 | **Notch or cut edge within 2t + R of a bend zone** (Settings) | CAUTION |
+| **A bend sequence step hits the tooling or the press** | ERROR |
+| No collision-free order found within the search time | CAUTION |
 
 The geometric checks (the last seven) probe the flat for material around each
 bend zone, so they work on any outline the unfold produces. **Settings** has

@@ -74,6 +74,10 @@ RANGES = {
     "springback_deg": (0.0, 30.0, True),
     "cut_clearance_t": (0.0, 20.0, True),
     "min_segment_v": (0.0, 20.0, True),
+    "press_bed_length_in": (12.0, 1000.0, True),
+    "press_housing_gap_in": (12.0, 1000.0, True),
+    "press_throat_depth_in": (0.0, 100.0, True),
+    "press_open_height_in": (2.0, 100.0, True),
     **{k: (0.0, MAX_PAD_IN, True) for k in ALLOWANCE_FIELDS},
     "tab_height_in": (0.0, 1.0, False),
     "tab_width_in": (0.0, 2.0, False),
@@ -116,6 +120,11 @@ class Settings:
     # Write the drawing layers (flange dimensions, setup sketches) into the
     # sheet metal DXF.
     dxf_drawing_layers: bool = True
+    # The press brake, for the bend sequence's collision check (inches).
+    press_bed_length_in: float = 120.0
+    press_housing_gap_in: float = 100.0
+    press_throat_depth_in: float = 10.0
+    press_open_height_in: float = 15.0
     # Added to the part before rounding up, for the recommended stock (inches).
     # Length and width: work-holding. Thickness (plate over the sheet break)
     # and diameter (round bar): cleanup.
@@ -200,7 +209,11 @@ class Settings:
         """The manufacturability check settings, as the sheet window takes them."""
         return {"cut_clearance_t": self.cut_clearance_t,
                 "min_segment_v": self.min_segment_v,
-                "dxf_drawing_layers": bool(self.dxf_drawing_layers)}
+                "dxf_drawing_layers": bool(self.dxf_drawing_layers),
+                "press_bed_length": self.press_bed_length_in * 25.4,
+                "press_housing_gap": self.press_housing_gap_in * 25.4,
+                "press_throat_depth": self.press_throat_depth_in * 25.4,
+                "press_open_height": self.press_open_height_in * 25.4}
 
     def save(self, path: Path | None = None) -> None:
         path = path or settings_path()
