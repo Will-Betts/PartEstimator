@@ -690,9 +690,15 @@ def parse_sized(text: str) -> ExtrusionProfile | None:
 # the user's own library
 # ---------------------------------------------------------------------------
 
-#: The user's own profiles: beside the launcher, like settings.json, so
-#: deleting the tool folder still removes everything the tool keeps.
-CUSTOM_PATH = Path(__file__).resolve().parents[3] / "custom_extrusions.csv"
+#: The user's own profiles: in the shop folder with settings.json and the
+#: tuning library, so copying that one folder carries them over.
+def _custom_default() -> Path:
+    from partestimator.shopdir import shop_path
+
+    return shop_path("custom_extrusions.csv")
+
+
+CUSTOM_PATH = _custom_default()
 CUSTOM_COLUMNS = ("name", "shape", "a_in", "b_in", "c_in", "t_in", "t2_in", "r_in",
                   "area_in2", "notes", "fillet_in")
 

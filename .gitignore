@@ -23,7 +23,11 @@ htmlcov/
 # Written by the app at runtime
 settings.json
 custom_extrusions.csv
-# Shop tuning library: your own measured parts and fitted settings
+# The shop folder: everything that is this shop's own (settings, tuning
+# library, punches and dies, custom extrusions) -- see partestimator/shopdir.py
+shop/
+MOVED TO shop.txt
+# Shop tuning library, before the shop folder
 tuning/
 part_estimator.log
 last_error.log

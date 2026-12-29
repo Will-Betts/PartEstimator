@@ -50,6 +50,21 @@ def _tool_dir() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def _migrate_shop_folder() -> None:
+    """settings.json, custom_extrusions.csv and tuning\\ into shop\\ (once)."""
+    from .shopdir import migrate, shop_dir
+
+    try:
+        moved = migrate()
+    except OSError as exc:
+        print(f"Could not move your files into {shop_dir()}: {exc}", file=sys.stderr)
+        return
+    if moved:
+        print(f"Moved your shop files into {shop_dir()}:", file=sys.stderr)
+        for line in moved:
+            print(f"  {line}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------------------
 # argument parsing
 # ---------------------------------------------------------------------------
@@ -99,7 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
         "tune", help="fit the cycle-time estimate to your shop's measured parts",
         description="Shop tuning: fit the shop settings to the measured times of the "
                     "parts in the tuning library and report. Nothing is used until you "
-                    "add --save. The library is the tuning folder beside the launcher "
+                    "add --save. The library is shop\\tuning\\ beside the launcher "
                     "(or $PE_TUNING_DIR); --import brings in an older copy's. It keeps what the estimate needs from each "
                     "part, not the STEP files. Edit its parts.csv in Excel or in the "
                     "window's Shop tuning.",
@@ -136,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="capture again, with today's analysis, the parts an older version "
                         "captured (from their STEP files, where they are still there)")
     t.add_argument("--dir", type=Path, default=None,
-                   help="library folder (default: $PE_TUNING_DIR, else the tuning folder "
+                   help="library folder (default: $PE_TUNING_DIR, else shop\\tuning\\ "
                         "beside the launcher)")
 
     v = sub.add_parser(
@@ -351,6 +366,10 @@ HANDLERS = {
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        # A real start (the launcher, or the console script), not a test
+        # calling main([...]): bring the old loose files into the shop folder.
+        _migrate_shop_folder()
     argv = _normalise(list(sys.argv[1:] if argv is None else argv))
 
     if argv[0] == "sheet":

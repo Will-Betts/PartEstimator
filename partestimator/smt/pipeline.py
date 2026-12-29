@@ -35,9 +35,10 @@ def unfold_step(
     shape = load_step(path)
     part: Part = detect(shape, opts)
 
-    from .tooling import auto_assign
+    from .tooling import Library, Rules, auto_assign
 
-    auto_assign(part, opts.tooling, opts.material, opts.method, opts.radius_match_tol)
+    auto_assign(part, opts.tooling or Library(), opts.material, opts.method,
+                Rules.from_opts(opts))
     assign_allowances(part, opts, deduction_table)
 
     if part.bends:

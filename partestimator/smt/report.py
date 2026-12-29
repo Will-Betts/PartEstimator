@@ -210,11 +210,18 @@ def manufacturability_warnings(part: Part, opts: UnfoldOptions) -> list[str]:
         # --- tooling match ---------------------------------------------
         if b.radius_matched is False and b.tool is None and b.r_manual is None:
             out.append(
-                f"bend {b.id}: no in-house tool forms within "
+                f"bend {b.id}: no suitable punch and die forms within "
                 f"{unit.length(opts.radius_match_tol)} of the CAD radius "
                 f"R{unit.length(b.r_inner, False)}. The flat is developed at the "
-                f"CAD radius; pick a tool or enter the radius on the Bends tab."
+                f"CAD radius; pick tooling or enter the radius on the Bends tab."
             )
+        if b.tool is not None:
+            from .tooling import Rules, pair_problems
+
+            why = pair_problems(b, b.tool, part, mat, Rules.from_opts(opts))
+            if why:
+                out.append(f"bend {b.id}: {b.tool.name} does not suit this bend: "
+                           + "; ".join(why) + ".")
         if b.flat_width < 0:
             out.append(
                 f"bend {b.id}: at R{unit.length(r, False)} the flanges overlap "

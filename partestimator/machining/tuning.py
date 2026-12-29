@@ -26,7 +26,7 @@ to the captured geometry on every estimate.
 
 WHERE
 
-    <the tool's folder>\\tuning\\        (or the folder in PE_TUNING_DIR)
+    <the tool's folder>\\shop\\tuning\\   (or the folder in PE_TUNING_DIR)
         parts.csv          the library: one row per part; edit it in Excel too
         captured\\         <id>.json: each part's captured geometry
         shop_tuning.csv    the adjustments, laid over data/shop_profile.csv
@@ -197,10 +197,13 @@ def tool_dir() -> Path:
 
 
 def tuning_dir() -> Path:
+    """$PE_TUNING_DIR, else the shop folder's tuning library (shopdir.py)."""
     env = os.environ.get(ENV_DIR, "").strip()
     if env:
         return Path(env).expanduser()
-    return tool_dir() / FOLDER_NAME
+    from partestimator.shopdir import shop_path
+
+    return shop_path(FOLDER_NAME)
 
 
 def other_libraries(current: Path | None = None, limit: int = 300) -> list[Path]:
@@ -228,7 +231,8 @@ def other_libraries(current: Path | None = None, limit: int = 300) -> list[Path]
     except OSError:
         siblings = []
     for d in siblings:
-        consider(d / FOLDER_NAME)
+        consider(d / "shop" / FOLDER_NAME)      # copies since the shop folder
+        consider(d / FOLDER_NAME)               # older copies
     return sorted(out, key=lambda f: -(f / LIBRARY_FILE).stat().st_mtime)
 
 

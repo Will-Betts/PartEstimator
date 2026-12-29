@@ -9,8 +9,8 @@ What is in the file, and nothing else:
                   bend DOWN -> linetype PHANTOM
 
     BEND_NOTES  one TEXT per bend line: direction, angle, the radius it is
-                formed at and the tool that forms it, e.g.
-                    UP 90° R0.062 [PB-1/16-V0.50]
+                formed at and the punch / die that form it, e.g.
+                    UP 90° R0.062 [P-1/16 / V0.50]
                 ([CAD] at the modelled radius, [MANUAL] for a hand value)
 
 No dimensions, no title block, no blocks. The bend direction is still carried

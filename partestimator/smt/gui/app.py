@@ -635,14 +635,14 @@ class MainWindow(QMainWindow):
         self.blank.set("setups", str(setups))
         if not self.opts.tooling:
             self.bends_page.summary.setText(
-                "The tooling library is empty: add tools with Tooling...")
+                "No punches and dies yet: add them with Tooling...")
         else:
             unmatched = sum(1 for b in part.bends.values()
                             if b.radius_matched is False and b.tool is None
                             and b.r_manual is None)
             self.bends_page.summary.setText(
                 f"{len(part.bends)} bend(s), {setups} tool setup(s)"
-                + (f", {unmatched} with no tool in range" if unmatched else ""))
+                + (f", {unmatched} with no tooling in range" if unmatched else ""))
         self.t_features.show_features(part, unit)
 
         warnings = part.warnings + manufacturability_warnings(part, self.opts)
@@ -710,21 +710,28 @@ class MainWindow(QMainWindow):
     # -- bends and tooling ----------------------------------------------
 
     def reload_tooling(self) -> None:
-        """Read tooling.csv into the options. Bad rows are skipped and logged."""
-        from ..tooling import load_tools
+        """Read punches.csv and dies.csv from the shop folder into the options,
+        writing header-only files first where there are none. Bad rows are
+        skipped and logged."""
+        from ..tooling import Library, ensure_files, load_library
 
         try:
-            self.opts.tooling, self._tooling_problems = load_tools()
+            ensure_files()
+            self.opts.tooling, self._tooling_problems = load_library()
         except OSError as exc:
-            self.opts.tooling, self._tooling_problems = [], [f"tooling.csv: {exc}"]
+            self.opts.tooling, self._tooling_problems = Library(), [f"tooling: {exc}"]
         for msg in self._tooling_problems:
-            LOGGER.warning("tooling.csv %s", msg)
-            self.log(f"WARNING: tooling.csv {msg}")
+            LOGGER.warning("%s", msg)
+            self.log(f"WARNING: {msg}")
 
-    def set_radius_match_tol(self, mm: float) -> None:
-        """The auto-pick window (Settings). Applies from the next file opened,
-        or now with Re-match; the bends already chosen are left alone."""
-        self.opts.radius_match_tol = float(mm)
+    def set_tooling_rules(self, tol_mm: float, vt_min: float, vt_max: float,
+                          vt_pref: float, springback_deg: float) -> None:
+        """The pairing rules (Settings). Apply from the next file opened, or
+        now with Re-match; the tooling already chosen is left alone."""
+        self.opts.radius_match_tol = float(tol_mm)
+        self.opts.vt_min, self.opts.vt_max = float(vt_min), float(vt_max)
+        self.opts.vt_pref = float(vt_pref)
+        self.opts.springback_deg = float(springback_deg)
         if self.part is not None:
             try:
                 self._refresh()
@@ -732,45 +739,49 @@ class MainWindow(QMainWindow):
                 LOGGER.exception("results panels failed to refresh")
 
     def edit_tooling(self) -> None:
-        from ..tooling import DATA_PATH, auto_assign
+        from ..tooling import Library, ToolPair, library_dir
 
-        dlg = ToolingDialog(self.opts.tooling, DATA_PATH, self)
+        lib = self.opts.tooling or Library()
+        dlg = ToolingDialog(lib, library_dir(), self)
         if dlg.exec() != ToolingDialog.Accepted:
             return
-        self.opts.tooling = list(dlg.tools)
-        self.log(f"Tooling library saved: {len(self.opts.tooling)} tool(s).")
+        lib = self.opts.tooling = dlg.lib
+        self.log(f"Tooling saved: {len(lib.punches)} punch(es), "
+                 f"{len(lib.dies)} die(s).")
         if self.part is None:
             return
-        # Bends keep their tool by NAME, so an edited V-opening takes effect;
-        # a bend whose tool was deleted goes back to its CAD radius.
-        by_name = {t.name: t for t in self.opts.tooling}
+        # Bends keep their punch and die by NAME, so an edited V-opening takes
+        # effect; a bend whose punch or die was deleted goes back to its CAD
+        # radius.
         lost = []
         for b in self.part.bends.values():
             if b.tool is not None:
-                b.tool = by_name.get(b.tool.name)
+                p, d = lib.punch(b.tool.punch.name), lib.die(b.tool.die.name)
+                b.tool = ToolPair(p, d) if p and d else None
                 if b.tool is None:
                     lost.append(b.id)
         if lost:
-            self.log(f"Bend(s) {', '.join(map(str, lost))} lost their tool and are "
-                     f"back at the CAD radius.")
+            self.log(f"Bend(s) {', '.join(map(str, lost))} lost their punch or die "
+                     f"and are back at the CAD radius.")
         if QMessageBox.question(
                 self, "Tooling",
                 "Re-match every bend to the updated library?\n\n"
                 "Choices made on the Bends tab are replaced.") == QMessageBox.Yes:
-            self._apply_options()
-            auto_assign(self.part, self.opts.tooling, self.opts.material,
-                        self.opts.method, self.opts.radius_match_tol)
+            self._auto_assign()
         self._bend_changed()
 
     def rematch_tooling(self) -> None:
-        from ..tooling import auto_assign
-
         if self.part is None:
             return
-        self._apply_options()
-        auto_assign(self.part, self.opts.tooling, self.opts.material,
-                    self.opts.method, self.opts.radius_match_tol)
+        self._auto_assign()
         self._bend_changed()
+
+    def _auto_assign(self) -> None:
+        from ..tooling import Library, Rules, auto_assign
+
+        self._apply_options()
+        auto_assign(self.part, self.opts.tooling or Library(), self.opts.material,
+                    self.opts.method, Rules.from_opts(self.opts))
 
     def _bend_changed(self) -> None:
         """A bend's tool or radius changed: new numbers now, new solid soon."""

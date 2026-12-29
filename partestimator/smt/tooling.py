@@ -1,214 +1,449 @@
-"""The in-house press brake tooling library, and which tool forms each bend.
+"""The in-house press brake punches and dies, and which pair forms each bend.
 
-WHY THE RADIUS IS NOT THE CAD RADIUS
-------------------------------------
-The model gives every bend an inside radius. The shop gets whatever radius its
-tooling produces. In air bending that is set mostly by the die opening (the
-"20 percent rule", `materials.natural_air_bend_radius`), with the punch nose as
-a floor: a nose larger than the natural radius wraps the sheet round itself.
-When bottoming or coining, the sheet is pressed round the nose, so the radius
-is the punch radius.
+PUNCHES AND DIES ARE SEPARATE
+-----------------------------
+A punch is not tied to one die. The shop keeps a rack of each and pairs them
+per job -- mostly by choosing the DIE for the material and thickness, since in
+air bending the die opening sets the radius, the force and the shortest
+flange. So the library is two lists, and the program builds the pairs:
 
-So a tool here is a punch and a die, and its radius is COMPUTED for the
-material and method in hand rather than stored:
+    shop\\punches.csv   name, tip_radius, angle, max_tons_per_ft, units, notes
+    shop\\dies.csv      name, v_opening,  angle, max_tons_per_ft, units, notes
 
-    air                  R = max(punch radius, air_radius_coeff * V)
-    bottoming / coining  R = punch radius
+`units` (in or mm) applies to that row's lengths and to its rating: tons per
+foot on an inch row, tonnes per metre on a millimetre row -- the way American
+and European catalogues quote them. `angle` blank means 88 degrees, standard
+tooling; `max_tons_per_ft` blank means no rating, so no check. Edit them in
+Excel or with Tooling... on the Bends tab.
 
-The same tool on aluminium and on stainless gives different radii. That is the
-physics, not an inconsistency.
+THE RADIUS A PAIR FORMS
+-----------------------
+Worked out, never stored, because it depends on the material:
 
-THE LIBRARY FILE
-----------------
-`partestimator/data/tooling.csv`, one row per punch/die set:
+    air                  R = max(punch tip radius, air_radius_coeff * V)
+    bottoming / coining  R = punch tip radius
 
-    name,punch_radius,v_opening,units,notes
+WHEN A PAIR SUITS A BEND (`pair_problems`)
+------------------------------------------
+    punch angle <= die angle                   the punch has to fit the die
+    vt_min * t <= V <= vt_max * t              6t..12t by default
+    die angle <= included angle - springback   it can reach the bend's angle
+    required load <= punch and die ratings     where ratings are given
+    each flange >= 0.65 * V                    it sits on the die shoulders
 
-`units` is `in` or `mm` and applies to both dimensions on that row. Edit it in
-Excel or from "Tooling..." in the Sheet Metal tab. Values are held in
-millimetres internally, like every other length in this package.
+THE AUTO-PICK (`auto_assign`)
+-----------------------------
+Only suitable pairs whose radius is within the match tolerance of the CAD
+radius. Closest radius wins; a tie goes to the pair other bends already use
+(one setup fewer), then to the V nearest the preferred multiple of t. A bend
+with nothing in range stays at its CAD radius and is flagged. Any pair can
+still be chosen by hand, suitable or not -- the problems are then reported.
 
 WHAT A BEND CARRIES
 -------------------
-`Bend.tool` (a `Tool`, or None) and `Bend.r_manual` (mm, or None) are the
-user's choice; `allowance` resolution turns them into `Bend.r_actual`. With
-neither set the bend is formed at its CAD radius, exactly as before this
-module existed.
+`Bend.tool` (a `ToolPair`, or None) and `Bend.r_manual` (mm, or None) are the
+choice; the allowance pass turns them into `Bend.r_actual`. With neither the
+bend is formed at its CAD radius.
 """
 
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from pathlib import Path
 
-#: Columns of tooling.csv, in order.
-HEADER = ("name", "punch_radius", "v_opening", "units", "notes")
-
-#: The shipped library. Starts as a header only: the tools are the shop's own.
-DATA_PATH = Path(__file__).resolve().parents[1] / "data" / "tooling.csv"
-
 MM_PER_IN = 25.4
+N_PER_US_TON = 8896.44
+N_PER_TONNE = 9806.65
+MM_PER_FT = 304.8
+MM_PER_M = 1000.0
 
-#: Default auto-pick window: a tool is matched to a bend when its radius is
-#: within this of the CAD radius. 0.030 in, held in mm.
+PUNCH_FILE = "punches.csv"
+DIE_FILE = "dies.csv"
+PUNCH_HEADER = ("name", "tip_radius", "angle", "max_tons_per_ft", "units", "notes")
+DIE_HEADER = ("name", "v_opening", "angle", "max_tons_per_ft", "units", "notes")
+
+DEFAULT_ANGLE = 88.0
+#: Default auto-pick window: 0.030 in, held in mm.
 DEFAULT_MATCH_TOL_MM = 0.030 * MM_PER_IN
 
 
-@dataclass(frozen=True)
-class Tool:
-    """One punch and die set."""
+# ---------------------------------------------------------------------------
+# the tools
+# ---------------------------------------------------------------------------
 
+
+def _load_per_mm(rating: float | None, units: str) -> float | None:
+    """A catalogue rating (tons/ft or tonnes/m) as newtons per mm of bend."""
+    if rating is None:
+        return None
+    if units == "in":
+        return rating * N_PER_US_TON / MM_PER_FT
+    return rating * N_PER_TONNE / MM_PER_M
+
+
+def _rating_from(load: float | None, units: str) -> float | None:
+    if load is None:
+        return None
+    if units == "in":
+        return load * MM_PER_FT / N_PER_US_TON
+    return load * MM_PER_M / N_PER_TONNE
+
+
+@dataclass(frozen=True)
+class Punch:
     name: str
-    punch_radius: float      # mm
-    v_opening: float         # mm
-    units: str = "in"        # what the row was entered in, for writing it back
+    tip_radius: float               # mm
+    angle: float = DEFAULT_ANGLE    # degrees
+    max_load: float | None = None   # N per mm of bend; None = no rating
+    units: str = "in"
     notes: str = ""
 
+
+@dataclass(frozen=True)
+class Die:
+    name: str
+    v_opening: float                # mm
+    angle: float = DEFAULT_ANGLE
+    max_load: float | None = None
+    units: str = "in"
+    notes: str = ""
+
+
+@dataclass(frozen=True)
+class ToolPair:
+    """One punch in one die: what forms a bend."""
+
+    punch: Punch
+    die: Die
+
+    @property
+    def name(self) -> str:
+        return f"{self.punch.name} / {self.die.name}"
+
+    @property
+    def v_opening(self) -> float:
+        return self.die.v_opening
+
     def radius(self, material, method: str = "air") -> float:
-        """The inside radius this tool forms, in mm. See the module docstring."""
+        """The inside radius this pair forms, in mm. See the module docstring."""
         if method in ("bottoming", "coining"):
-            return self.punch_radius
+            return self.punch.tip_radius
         coeff = getattr(material, "air_radius_coeff", 0.0) or 0.0
-        return max(self.punch_radius, coeff * self.v_opening)
+        return max(self.punch.tip_radius, coeff * self.die.v_opening)
+
+
+@dataclass
+class Library:
+    punches: list[Punch] = field(default_factory=list)
+    dies: list[Die] = field(default_factory=list)
+
+    def pairs(self) -> list[ToolPair]:
+        return [ToolPair(p, d) for p in self.punches for d in self.dies]
+
+    def punch(self, name: str) -> Punch | None:
+        return next((p for p in self.punches if p.name == name), None)
+
+    def die(self, name: str) -> Die | None:
+        return next((d for d in self.dies if d.name == name), None)
+
+    def __bool__(self) -> bool:
+        return bool(self.punches and self.dies)
+
+
+# ---------------------------------------------------------------------------
+# the files
+# ---------------------------------------------------------------------------
 
 
 class ToolingError(ValueError):
-    """A tooling.csv row that cannot be read."""
+    """A punches.csv / dies.csv row that cannot be read."""
 
 
-def _to_mm(value: float, units: str) -> float:
-    return value * MM_PER_IN if units == "in" else value
+def _number(rec: dict, key: str, where: str, required: bool) -> float | None:
+    raw = (rec.get(key) or "").strip()
+    if not raw:
+        if required:
+            raise ToolingError(f"{where}: {key} is required")
+        return None
+    try:
+        v = float(raw)
+    except ValueError:
+        raise ToolingError(f"{where}: {key} must be a number, not {raw!r}") from None
+    if not math.isfinite(v):
+        raise ToolingError(f"{where}: {key} must be a number")
+    return v
 
 
-def _from_mm(value: float, units: str) -> float:
-    return value / MM_PER_IN if units == "in" else value
-
-
-def parse_row(rec: dict, line: int = 0) -> Tool:
-    """One CSV record as a Tool, or ToolingError saying what is wrong."""
+def _common(rec: dict, line: int, kind: str):
     name = (rec.get("name") or "").strip()
     if not name:
-        raise ToolingError(f"line {line}: no name")
+        raise ToolingError(f"{kind} line {line}: no name")
+    where = f"{kind} line {line} ({name})"
     units = (rec.get("units") or "in").strip().lower()
     if units not in ("in", "mm"):
-        raise ToolingError(f"line {line} ({name}): units must be 'in' or 'mm', not {units!r}")
-    try:
-        punch = float(rec.get("punch_radius") or "")
-        v = float(rec.get("v_opening") or "")
-    except ValueError:
-        raise ToolingError(
-            f"line {line} ({name}): punch_radius and v_opening must be numbers"
-        ) from None
-    if punch < 0 or v <= 0:
-        raise ToolingError(
-            f"line {line} ({name}): punch_radius must be >= 0 and v_opening > 0"
-        )
-    return Tool(
-        name=name,
-        punch_radius=_to_mm(punch, units),
-        v_opening=_to_mm(v, units),
-        units=units,
-        notes=(rec.get("notes") or "").strip(),
-    )
+        raise ToolingError(f"{where}: units must be 'in' or 'mm', not {units!r}")
+    angle = _number(rec, "angle", where, False)
+    if angle is None:
+        angle = DEFAULT_ANGLE
+    if not 0 < angle <= 180:
+        raise ToolingError(f"{where}: angle must be between 0 and 180 degrees")
+    rating = _number(rec, "max_tons_per_ft", where, False)
+    if rating is not None and rating <= 0:
+        raise ToolingError(f"{where}: max_tons_per_ft must be positive, or blank")
+    return name, where, units, angle, _load_per_mm(rating, units), \
+        (rec.get("notes") or "").strip()
 
 
-def load_tools(path: str | Path | None = None) -> tuple[list[Tool], list[str]]:
-    """Every readable tool in the library, and a message for each row that was
-    skipped. A missing file is an empty library, not an error."""
-    p = Path(path) if path else DATA_PATH
-    if not p.exists():
+def _to_mm(v: float, units: str) -> float:
+    return v * MM_PER_IN if units == "in" else v
+
+
+def _from_mm(v: float, units: str) -> float:
+    return v / MM_PER_IN if units == "in" else v
+
+
+def parse_punch(rec: dict, line: int = 0) -> Punch:
+    name, where, units, angle, load, notes = _common(rec, line, "punch")
+    r = _number(rec, "tip_radius", where, True)
+    if r < 0:
+        raise ToolingError(f"{where}: tip_radius must be >= 0")
+    return Punch(name, _to_mm(r, units), angle, load, units, notes)
+
+
+def parse_die(rec: dict, line: int = 0) -> Die:
+    name, where, units, angle, load, notes = _common(rec, line, "die")
+    v = _number(rec, "v_opening", where, True)
+    if v <= 0:
+        raise ToolingError(f"{where}: v_opening must be positive")
+    return Die(name, _to_mm(v, units), angle, load, units, notes)
+
+
+def _read(path: Path, parse) -> tuple[list, list[str]]:
+    if not path.exists():
         return [], []
-    tools: list[Tool] = []
-    problems: list[str] = []
-    seen: set[str] = set()
-    with p.open(newline="", encoding="utf-8-sig") as fh:
+    items, problems, seen = [], [], set()
+    with path.open(newline="", encoding="utf-8-sig") as fh:
         for line, rec in enumerate(csv.DictReader(fh), start=2):
             if not any((v or "").strip() for v in rec.values() if isinstance(v, str)):
-                continue                      # a blank line Excel left behind
+                continue                       # a blank line Excel left behind
             try:
-                tool = parse_row(rec, line)
+                item = parse(rec, line)
             except ToolingError as exc:
-                problems.append(str(exc))
+                problems.append(f"{path.name}: {exc}")
                 continue
-            if tool.name in seen:
-                problems.append(f"line {line}: duplicate name {tool.name!r}, skipped")
+            if item.name in seen:
+                problems.append(f"{path.name}: line {line}: duplicate name "
+                                f"{item.name!r}, skipped")
                 continue
-            seen.add(tool.name)
-            tools.append(tool)
-    return tools, problems
+            seen.add(item.name)
+            items.append(item)
+    return items, problems
 
 
-def save_tools(tools: list[Tool], path: str | Path | None = None) -> Path:
-    p = Path(path) if path else DATA_PATH
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("w", newline="", encoding="utf-8") as fh:
+def library_dir() -> Path:
+    from partestimator.shopdir import shop_dir
+
+    return shop_dir()
+
+
+def load_library(folder: str | Path | None = None) -> tuple[Library, list[str]]:
+    """Both files from the shop folder. Missing files are an empty list."""
+    folder = Path(folder) if folder is not None else library_dir()
+    punches, p1 = _read(folder / PUNCH_FILE, parse_punch)
+    dies, p2 = _read(folder / DIE_FILE, parse_die)
+    return Library(punches, dies), p1 + p2
+
+
+def ensure_files(folder: str | Path | None = None) -> None:
+    """Write header-only files where there are none, so they can be found."""
+    folder = Path(folder) if folder is not None else library_dir()
+    for name, header in ((PUNCH_FILE, PUNCH_HEADER), (DIE_FILE, DIE_HEADER)):
+        p = folder / name
+        if not p.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            p.write_text(",".join(header) + "\n", encoding="utf-8")
+
+
+def _fmt(v: float | None) -> str:
+    return "" if v is None else f"{v:.6g}"
+
+
+def save_library(lib: Library, folder: str | Path | None = None) -> None:
+    folder = Path(folder) if folder is not None else library_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / PUNCH_FILE).open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(HEADER)
-        for t in tools:
-            w.writerow((
-                t.name,
-                f"{_from_mm(t.punch_radius, t.units):.6g}",
-                f"{_from_mm(t.v_opening, t.units):.6g}",
-                t.units,
-                t.notes,
-            ))
-    return p
+        w.writerow(PUNCH_HEADER)
+        for p in lib.punches:
+            w.writerow((p.name, _fmt(_from_mm(p.tip_radius, p.units)), _fmt(p.angle),
+                        _fmt(_rating_from(p.max_load, p.units)), p.units, p.notes))
+    with (folder / DIE_FILE).open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(DIE_HEADER)
+        for d in lib.dies:
+            w.writerow((d.name, _fmt(_from_mm(d.v_opening, d.units)), _fmt(d.angle),
+                        _fmt(_rating_from(d.max_load, d.units)), d.units, d.notes))
 
 
 # ---------------------------------------------------------------------------
-# matching tools to bends
+# which pairs suit a bend
 # ---------------------------------------------------------------------------
 
 
-def ranked(r_cad: float, tools, material, method: str, tol_mm: float):
-    """Every tool as (tool, radius_mm, |radius - r_cad|, in_range), closest
-    first. Tools within `tol_mm` of the CAD radius come before the rest."""
-    out = []
-    for t in tools:
-        r = t.radius(material, method)
-        d = abs(r - r_cad)
-        out.append((t, r, d, d <= tol_mm + 1e-9))
-    out.sort(key=lambda row: (not row[3], row[2], row[0].name))
+@dataclass(frozen=True)
+class Rules:
+    """The shop's rules for pairing tools with a bend (Settings)."""
+
+    tol_mm: float = DEFAULT_MATCH_TOL_MM
+    vt_min: float = 6.0
+    vt_max: float = 12.0
+    vt_pref: float = 8.0
+    springback_deg: float = 2.0
+
+    @classmethod
+    def from_opts(cls, opts) -> "Rules":
+        return cls(
+            tol_mm=opts.radius_match_tol,
+            vt_min=opts.vt_min, vt_max=opts.vt_max, vt_pref=opts.vt_pref,
+            springback_deg=opts.springback_deg,
+        )
+
+
+def pair_problems(bend, pair: ToolPair, part, material, rules: Rules) -> list[str]:
+    """Why `pair` cannot form `bend` -- an empty list when it can."""
+    from .materials import air_bend_tonnage, min_flange_length
+
+    out: list[str] = []
+    p, d = pair.punch, pair.die
+    t = bend.thickness
+    v = d.v_opening
+
+    if p.angle > d.angle + 1e-6:
+        out.append(f"punch angle {p.angle:g}° > die angle {d.angle:g}°")
+    if t > 0:
+        if v < rules.vt_min * t - 1e-9:
+            out.append(f"V {v / t:.1f}t is too narrow (under {rules.vt_min:g}t)")
+        elif v > rules.vt_max * t + 1e-9:
+            out.append(f"V {v / t:.1f}t is too wide (over {rules.vt_max:g}t)")
+
+    included = 180.0 - math.degrees(bend.angle)
+    if d.angle > included - rules.springback_deg + 1e-6:
+        out.append(f"die {d.angle:g}° cannot reach {included:.0f}° included "
+                   f"(needs {included - rules.springback_deg:.0f}° or tighter)")
+
+    if p.max_load is not None or d.max_load is not None:
+        need = air_bend_tonnage(1.0, t, v, material, newtons_per_unit=1.0)  # N per mm
+        for tool, kind in ((p, "punch"), (d, "die")):
+            if tool.max_load is not None and need > tool.max_load:
+                out.append(f"{kind} rated {_rating_from(tool.max_load, tool.units):.1f} "
+                           f"{'tons/ft' if tool.units == 'in' else 't/m'}, bend needs "
+                           f"{_rating_from(need, tool.units):.1f}")
+
+    if part is not None and bend.length_envelope > 0:
+        shortest = min_flange_length(v)
+        for fid in (bend.flange_a, bend.flange_b):
+            fl = part.flanges.get(fid)
+            if fl is None:
+                continue
+            width = fl.area / bend.length_envelope
+            if width < shortest:
+                out.append(f"flange {fid} ~{width:.1f} mm is under the "
+                           f"{shortest:.1f} mm a {v:.1f} mm V needs")
+                break
     return out
 
 
-def best_match(r_cad: float, tools, material, method: str, tol_mm: float):
-    """The closest tool within `tol_mm` of the CAD radius, or None."""
-    for t, _r, _d, ok in ranked(r_cad, tools, material, method, tol_mm):
-        return t if ok else None
-    return None
+@dataclass(frozen=True)
+class Candidate:
+    pair: ToolPair
+    radius: float          # mm
+    diff: float            # |radius - CAD radius|
+    in_range: bool         # within the match tolerance
+    problems: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
 
 
-def auto_assign(part, tools, material, method: str, tol_mm: float) -> None:
-    """Give every bend the closest in-range tool, or leave it at its CAD radius.
+def candidates(bend, lib: Library, part, material, method: str,
+               rules: Rules) -> list[Candidate]:
+    """Every pair for this bend, suitable ones first, then by closeness."""
+    out = []
+    t = bend.thickness or 1.0
+    for pair in lib.pairs():
+        r = pair.radius(material, method)
+        diff = abs(r - bend.r_inner)
+        out.append(Candidate(
+            pair, r, diff, diff <= rules.tol_mm + 1e-9,
+            tuple(pair_problems(bend, pair, part, material, rules)),
+        ))
+    out.sort(key=lambda c: (not c.ok, not c.in_range, round(c.diff, 3),
+                            abs(c.pair.v_opening / t - rules.vt_pref), c.pair.name))
+    return out
 
-    Only ever picks within tolerance. A bend with no tool in range keeps its
-    CAD radius and is flagged (`radius_matched = False`), which the warnings
-    pick up; the user can still choose any tool for it by hand.
-    """
+
+def auto_assign(part, lib: Library, material, method: str, rules: Rules) -> None:
+    """Put every bend on its best suitable, in-range pair, or leave it at the
+    CAD radius. See the module docstring for the order of preference."""
     from .materials import get_material
 
     mat = get_material(material) if isinstance(material, str) else material
-    for b in part.bends.values():
+    bends = list(part.bends.values())
+    for b in bends:
         b.r_manual = None
-        if not tools:
-            b.tool = None
-            b.radius_matched = None
+        b.tool = None
+        b.radius_matched = None if not lib else False
+
+    if not lib:
+        return
+
+    usable = {
+        b.id: [c for c in candidates(b, lib, part, mat, method, rules)
+               if c.ok and c.in_range]
+        for b in bends
+    }
+    # First pass: each bend's own best. Its choices are the "already used"
+    # count that breaks ties in the second.
+    first = {bid: (cs[0] if cs else None) for bid, cs in usable.items()}
+    used: dict[str, int] = {}
+    for c in first.values():
+        if c is not None:
+            used[c.pair.name] = used.get(c.pair.name, 0) + 1
+
+    for b in bends:
+        cs = usable[b.id]
+        if not cs:
             continue
-        tool = best_match(b.r_inner, tools, mat, method, tol_mm)
-        b.tool = tool
-        b.radius_matched = tool is not None
+        best_diff = round(cs[0].diff, 3)
+        tied = [c for c in cs if round(c.diff, 3) == best_diff]
+        own = first[b.id].pair.name
+
+        def by_others(c, own=own):
+            # Its own first choice does not count: what matters is whether
+            # ANOTHER bend already needs this pair.
+            return used.get(c.pair.name, 0) - (1 if c.pair.name == own else 0)
+
+        pick = max(tied, key=by_others)          # stable: the first best wins
+        b.tool = pick.pair
+        b.radius_matched = True
 
 
-def set_tool(bend, tool: Tool | None) -> None:
-    """Form this bend with `tool` (None: back to the CAD radius)."""
-    bend.tool = tool
+# ---------------------------------------------------------------------------
+# per-bend choices and labels
+# ---------------------------------------------------------------------------
+
+
+def set_tool(bend, pair: ToolPair | None) -> None:
+    """Form this bend with `pair` (None: back to the CAD radius)."""
+    bend.tool = pair
     bend.r_manual = None
 
 
 def set_manual(bend, r_mm: float) -> None:
-    """Form this bend at a radius typed in by hand, with no library tool."""
+    """Form this bend at a radius typed in by hand, with no library tooling."""
     if r_mm <= 0:
         raise ValueError("radius must be positive")
     bend.tool = None
@@ -234,16 +469,13 @@ def tool_label(bend) -> str:
 
 
 def setup_count(part) -> int:
-    """Distinct brake setups the part needs.
-
-    One per distinct library tool. A bend without a tool (manual or CAD radius)
-    still needs SOME tooling, and bends sharing a radius can share it, so each
-    distinct radius among those counts once.
-    """
+    """Distinct brake setups: one per punch/die pair. A bend without tooling
+    (manual or CAD radius) still needs some, and bends sharing a radius can
+    share it, so each distinct radius among those counts once."""
     keys = set()
     for b in part.bends.values():
         if b.tool is not None:
-            keys.add(("tool", b.tool.name))
+            keys.add(("pair", b.tool.name))
         else:
             keys.add(("r", round(b.r_actual or b.r_inner, 3)))
     return len(keys)

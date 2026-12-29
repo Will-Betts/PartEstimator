@@ -167,13 +167,13 @@ class OpenWorker(_BaseWorker):
 
         stage.check_cancelled()
         stage("Unfolding...")
-        # Every bend onto the closest in-house tool within tolerance; the
+        # Every bend onto the best in-house punch/die pair in tolerance; the
         # rest stay at their CAD radius and are flagged. Never remembered
         # between opens: the pick is redone each time.
-        from ..tooling import auto_assign
+        from ..tooling import Library, Rules, auto_assign
 
-        auto_assign(part, opts.tooling, opts.material, opts.method,
-                    opts.radius_match_tol)
+        auto_assign(part, opts.tooling or Library(), opts.material, opts.method,
+                    Rules.from_opts(opts))
         assign_allowances(part, opts, self.table)
         result = solve(part, opts)
         part.base_flange = result.base

@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
 from . import __appname__, __version__
 from .cadio.bodies import extract_body, list_bodies_to_dicts
 from .classify import MACHINED, SHEET, Classification, classify_to_dict, from_dict
-from .settings import MAX_PAD_IN, SETTINGS_PATH, Settings
+from .settings import MAX_PAD_IN, Settings, settings_path
 
 PAGE_SHEET, PAGE_MACHINED = 0, 1
 #: The system specification, shipped beside the launcher (tools/system_spec).
@@ -76,6 +76,14 @@ def _inch_spin(value: float, high: float, step: float = 0.125, decimals: int = 3
     spin.setValue(value)
     spin.setToolTip(tip)
     return spin
+
+
+def _open_folder(folder) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    Path(folder).mkdir(parents=True, exist_ok=True)
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
 def _note(text: str) -> QLabel:
@@ -127,9 +135,41 @@ class SettingsDialog(QDialog):
         self.bend_tol.setValue(settings.bend_radius_tol_in)
         form.addRow("Bend radius match tolerance:", self.bend_tol)
         form.addRow(_note(
-            "A bend is put on an in-house tool automatically only when the "
-            "tool's radius is within this of the modelled radius. Any tool can "
-            "still be picked by hand on the Bends tab."))
+            "A bend is put on an in-house punch and die automatically only when "
+            "the radius they form is within this of the modelled radius. Any "
+            "pair can still be picked by hand on the Bends tab."))
+
+        def times_t(value, tip):
+            spin = QDoubleSpinBox()
+            spin.setDecimals(1)
+            spin.setRange(1.0, 50.0)
+            spin.setSingleStep(0.5)
+            spin.setSuffix(" x t")
+            spin.setValue(value)
+            spin.setToolTip(tip)
+            return spin
+
+        self.vt_min = times_t(settings.die_vt_min, "Narrowest die for a thickness.")
+        self.vt_max = times_t(settings.die_vt_max, "Widest die for a thickness.")
+        self.vt_pref = times_t(settings.die_vt_pref,
+                               "Preferred when two pairs form the same radius.")
+        vrow = QHBoxLayout()
+        for label, spin in (("from", self.vt_min), ("to", self.vt_max),
+                            ("preferred", self.vt_pref)):
+            vrow.addWidget(QLabel(label))
+            vrow.addWidget(spin)
+        vrow.addStretch(1)
+        form.addRow("Die V-opening:", vrow)
+        self.springback = QDoubleSpinBox()
+        self.springback.setDecimals(1)
+        self.springback.setRange(0.0, 30.0)
+        self.springback.setSuffix(" deg")
+        self.springback.setValue(settings.springback_deg)
+        form.addRow("Springback margin on die angle:", self.springback)
+        form.addRow(_note(
+            "A die is paired with a bend only when its V-opening is in this range "
+            "for the sheet thickness, and its angle is at least the margin "
+            "tighter than the bend's included angle."))
 
         form.addRow(QLabel("<b>Machining stock allowances</b>"))
         self.pads = {}
@@ -219,7 +259,16 @@ class SettingsDialog(QDialog):
             tip="A blank sticking out further than this lies flat instead: tall, thin "
                 "plate chatters on edge.")
 
-        outer.addWidget(_note(f"All saved to {SETTINGS_PATH.name} beside the launcher."))
+        shop = settings_path().parent
+        srow = QHBoxLayout()
+        srow.addWidget(_note(
+            f"Saved in your shop folder, {shop}, with the tuning library, the "
+            f"punches and dies and your custom extrusions. To update or move to "
+            f"another PC, copy that one folder."), 1)
+        open_shop = QPushButton("Open folder")
+        open_shop.clicked.connect(lambda: _open_folder(shop))
+        srow.addWidget(open_shop)
+        outer.addLayout(srow)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -229,6 +278,10 @@ class SettingsDialog(QDialog):
         """Copy what was entered into `settings`."""
         settings.sheet_cutoff_in = float(self.cutoff.value())
         settings.bend_radius_tol_in = float(self.bend_tol.value())
+        lo, hi = sorted((float(self.vt_min.value()), float(self.vt_max.value())))
+        settings.die_vt_min, settings.die_vt_max = lo, hi
+        settings.die_vt_pref = min(max(float(self.vt_pref.value()), lo), hi)
+        settings.springback_deg = float(self.springback.value())
         for key, spin in {**self.pads, **self.fx}.items():
             setattr(settings, key, float(spin.value()))
         settings.min_tabs = int(self.min_tabs.value())
@@ -432,7 +485,7 @@ class UnifiedWindow(QMainWindow):
         self.setCentralWidget(central)
         self._menu()
         self.apply_default_units()
-        self.sheet.set_radius_match_tol(self.settings.bend_radius_tol_in * 25.4)
+        self.sheet.set_tooling_rules(**self.settings.tooling_rules())
 
     def apply_default_units(self) -> None:
         """Both tabs on the units in Settings. The sheet metal tab used to
@@ -807,7 +860,7 @@ class UnifiedWindow(QMainWindow):
             self.sheet.refresh_stock_allowances()
         if self.settings.default_units != old_units:
             self.apply_default_units()
-        self.sheet.set_radius_match_tol(self.settings.bend_radius_tol_in * 25.4)
+        self.sheet.set_tooling_rules(**self.settings.tooling_rules())
         if (self.path is not None and self._future is None
                 and self.settings.sheet_cutoff_in != old_cutoff):
             if QMessageBox.question(
