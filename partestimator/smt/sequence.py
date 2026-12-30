@@ -945,6 +945,70 @@ def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
     }
 
 
+def _newell(q: np.ndarray) -> np.ndarray:
+    n = np.zeros(3)
+    for k in range(len(q)):
+        a, b = q[k], q[(k + 1) % len(q)]
+        n += np.array([(a[1] - b[1]) * (a[2] + b[2]), (a[2] - b[2]) * (a[0] + b[0]),
+                       (a[0] - b[0]) * (a[1] + b[1])])
+    L = float(np.linalg.norm(n))
+    return n / L if L > 1e-12 else n
+
+
+def top_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
+    """The plan view of one step as the part is loaded, seen from above the
+    press (mm): X along the bend line, Y across it, +Y towards the operator,
+    the middle of the bend at the origin.
+
+        faces    [((N,2) outline, lying)] every flange face, `lying` for one
+                 that lies flat (a wall standing up is drawn as its outline)
+        bend     (x0, x1) the bend being made, along Y = 0
+        punch    half the punch's length (cut short or the full working length)
+        die      (half its length, half its width)
+        gauge    die centre to the gauged edge (Y = -gauge), or None
+    """
+    st = sequence.steps[index]
+    formed = frozenset(sequence.order()[:index])
+    b = seq.part.bends[st.bend_id]
+    M, P, half = seq.start_frame(formed, st.bend_id, st.side)
+    faces = []
+    for fid, fl in seq.part.flanges.items():
+        for region in fl.regions_for_side(0):
+            if not region or len(region[0]) < 3:
+                continue
+            q = _apply(M @ P[fid], np.asarray(region[0], float)[:, :3])
+            faces.append((q[:, :2].copy(), abs(float(_newell(q)[2])) > 0.5))
+    t = b.thickness
+    full = half + max(2.0 * t, 5.0)
+    die = b.tool.die if b.tool is not None else None
+    from .tooling import standard_die_width
+
+    v = seq._v(b)
+    die_w = die.width_or_standard if die is not None else standard_die_width(v)
+    return {
+        "faces": faces,
+        "bend": (-half, half),
+        "punch": (st.punch_len / 2.0) if st.punch_len else full,
+        "die": ((st.die_len / 2.0) if st.die_len else full, die_w / 2.0),
+        "gauge": st.gauge,
+    }
+
+
+def step_force(part, opts, bend, unit) -> float:
+    """Estimated air bending force for the whole bend, in `unit`'s force
+    unit (tons for inch, metric tonnes for mm). See materials.air_bend_tonnage."""
+    from .materials import air_bend_tonnage
+    from .report import resolve_material
+
+    v = float(bend.tool.v_opening) if bend.tool is not None else \
+        float(bend.v_die or 8.0 * bend.thickness)
+    L = bend.length_material
+    if L <= 0 or v <= 0:
+        return 0.0
+    return air_bend_tonnage(L, bend.thickness, v, resolve_material(part, opts),
+                            newtons_per_unit=unit.newtons_per_force_unit)
+
+
 # ---------------------------------------------------------------------------
 # tooling that would clear a collision
 # ---------------------------------------------------------------------------
