@@ -1242,8 +1242,8 @@ column for every bend.
 
   | File | Columns |
   |---|---|
-  | `shop\punches.csv` | `name, tip_radius, angle, max_tons_per_ft, units, notes, height, style, relief` |
-  | `shop\dies.csv` | `name, v_opening, angle, max_tons_per_ft, units, notes, width, height` |
+  | `shop\punches.csv` | `name, tip_radius, angle, max_tons_per_ft, units, notes, height, style, relief, sections, horn` |
+  | `shop\dies.csv` | `name, v_opening, angle, max_tons_per_ft, units, notes, width, height, sections` |
 
   `units` (`in` or `mm`) covers that row's lengths and its rating: tons per
   foot on an inch row, metric tons per meter on a millimeter row. A blank `angle`
@@ -1254,19 +1254,29 @@ column for every bend.
   the tip line, 2 in standard); die `width` (standard: V + 1 in, at least
   1.6 V) and `height` (2.5 in standard). Files from before these columns load
   as they are.
+- **Sections: the lengths on your rack.** `sections` lists the pieces of
+  that punch or die you own, in the row's units, separated by spaces: a
+  length, `xN` for N of them, and `L` / `R` for a horn (ear) piece at the
+  operator's left / right end of a punch -- for example
+  `25x2 30 35 40 45 50 100 100L 100R 200 300 500`. A solid tool is one
+  length (`48`); blank means it can be made up to any length. A punch's
+  `horn` is how far a horn piece's nose reaches past its body (40 mm when
+  blank). The bend sequence builds every setup from these pieces -- see
+  *Setups on the bed* below.
 - **The radius a pair forms** is worked out, not typed in. Air bending gives
   the larger of the punch tip radius and the material's natural air-bend
   radius for the die's V-opening; bottoming and coining give the punch
   radius. So the same pair forms a different radius in a different material.
 - **A pair suits a bend** when the punch angle is no more than the die angle;
-  the V-opening is 6t to 12t for the sheet thickness; the die is at least 2°
-  tighter than the bend's included angle (springback); the force per foot is
+  the V-opening is 6t to 12t for the sheet thickness; the die is tighter
+  than the bend's included angle by at least the bend's springback (see
+  *Springback* below); the force per foot is
   within the punch's and the die's ratings, where given; and each flange is
   long enough to still sit on the die shoulders at the bottom of the stroke:
   0.65 x V for a square bend, more for a sharper one, since each flange leans
   further into the V (0.65 V x sin 45° / sin(included / 2): 0.92 V at 60°
   included, 1.78 V at 30°). The V range, the preferred V (8t)
-  and the springback margin are in **Settings**.
+  and springback are in **Settings**.
 - **Pairs that form a bend but should not be chosen** are never picked
   automatically, and are a caution on the Notes tab if you pick one:
   - **a sharp tip** in air bending: a punch tip under 0.63 x t (**Settings >
@@ -1349,16 +1359,52 @@ column for every bend.
   and its V-opening, and the DXF bend note names the pair:
   `UP 90° R0.062 [PUNCH / DIE]`.
 
+### Springback
+
+When the punch lifts, every bend opens a little and its radius grows. How
+much is worked out for each bend from:
+
+- **the material**: its strength over its stiffness. Aluminum, at a third of
+  steel's stiffness, and high-strength alloys spring back most. Every sheet
+  material in the library carries a yield strength and a Young's modulus
+  for this (typical handbook values);
+- **inside radius over thickness**, the biggest single factor: a gentle
+  radius stays more elastic;
+- **the bend angle**, in proportion;
+- **the method**: air bending springs back fully, bottoming about a third
+  as much, coining hardly at all;
+- **the grain**: a little more (6%) with the bend line along the grain.
+
+The estimate is the pure-bending result for the bend zone plus an
+allowance for the flanges, which air bending also loads elastically. It
+lands in the ranges shops publish for a 90° air bend at R about t: mild
+steel 1-2°, 5052 2-3°, 304 2-3°, 6061-T6 3-5°, titanium 6-8°. It is used
+for **the die**: a die must be tighter than the bend's included angle by at
+least its springback, so an 88° die is turned down for a stainless or 6061
+bend that needs 85°. **The setup sheet** gives each step's **OVERBEND**
+angle. A bend whose radius opens noticeably (over 10%, or over the radius
+match tolerance) is a caution, and one so gentle it would spring back flat
+is an error.
+
+**Settings > Springback**: *Estimate for each bend* (on by default; off,
+every bend uses one fixed margin, 2° by default), and **Measured by
+material...**, a table of every sheet material with its estimate at R 1.5t
+beside a column for **your own measured springback** for a 90° bend. A value
+there wins over the estimate, scaled by the bend angle. Coil-to-coil yield
+alone moves real springback about a degree, so measure where it matters.
+
 ## Sheet metal: manufacturing instructions
 
 The Sheet Metal tab now carries what the shop needs to cut and form the part,
 not just the blank.
 
-**On the flat** (the **Drawing** box under the view turns it on and off):
+**On the flat** (the **Drawing** box under the view turns it on; it starts
+off, for a clean view):
 the bend lines (red up, blue down), the flange dimensions, each bend's number,
 setup letter, punch / die, direction, angle and radius, and a to-scale sketch
 of each press brake setup under the blank. The same content is in the DXF
-(see above) and on the setup sheet.
+(see above) and on the setup sheet. The grain arrow (when a grain is set)
+and the warnings are shown whether the drawing is on or not.
 
 **Setup sheet...** writes a PDF (US Letter, landscape). Page 1:
 
@@ -1377,8 +1423,10 @@ of each press brake setup under the blank. The same content is in the DXF
 
 Then the **bend sequence** pages, three steps a page, a row per step:
 
-- **the step's data, stacked**: setup letter, bend number, angle, **back
-  gauge** (with its unit), the **estimated force** for that bend (air
+- **the step's data, stacked**, under STEP n BEND n: the **setup and
+  station** it is made at (see *Setups on the bed*), angle, **OVERBEND** --
+  the angle to bend to so it springs back to its own, with the springback
+  -- **back gauge** (with its unit), the **estimated force** for that bend (air
   bending, in tons for inch parts or metric tons (t) for metric, from the V
   it is formed in -- check it against your press's chart), **LOAD** -- how
   the part lies: *drawing face UP* or *DOWN*, the drawing face being the side
@@ -1386,8 +1434,10 @@ Then the **bend sequence** pages, three steps a page, a row per step:
   first (flip over, turn round). In a press brake the flange always rises to
   the punch, so a bend UP on the drawing is made drawing face up and a bend
   DOWN drawing face down; the sheet gives that, not a direction to undo.
-  Then the punch / die, any shortened punch or die sections and, for a step
-  that collides, what it hits (the row tinted red);
+  Then the punch / die, the **pieces** that make up the punch and the die at
+  that station (for example *100L + 300 + 100R*), **PLACE** when the bend
+  sits off the middle of the station, and, for a step that collides, what it
+  hits (the row tinted red);
 - **PLAN VIEW (as loaded)**: the part on the die seen from above, drawn like
   a projection on a drawing. The flat sheet is one outline -- flanges joined
   by bends not yet made merge with their bend zones -- and walls already
@@ -1403,6 +1453,11 @@ Then the **bend sequence** pages, three steps a page, a row per step:
 
 Every plan view of the sheet is at one scale, and every 3D view at another,
 so the steps compare.
+
+Then the **setups on the bed** pages, three setups a page: each setup's
+stations along the bed to scale, as the operator sees them, with the gaps
+between them, and a table of each station's steps, punch and die with the
+pieces of each, and where its middle is from the bed's center.
 
 Last, when the warnings do not all fit on page 1, the **warnings** pages:
 the whole list, numbered, errors first.
@@ -1428,8 +1483,11 @@ the die, the ram fully up) and at the bottom of the stroke against the punch
 height), the ram and punch holder, the bed and die holder, the side frames
 behind the throat, and the open height.
 
-The order is searched for, best first: **fewest setups** (each punch / die
-pair's bends together), then the **fewest times the part is handled**
+The order is searched for, best first: **fewest setups** (bends whose
+punch and die add up to the same height can share one, staged side by
+side; when the bed cannot hold that, the order that keeps each pair's bends
+together is tried too, and the one with fewer setups kept), then the
+**fewest times the part is handled**
 (turned over -- the next bend goes the other way -- or turned round end for
 end or 90°), weighed together with **the simpler side to the gauge** (see
 below). If no collision-free order exists, or none is found within a few
@@ -1450,16 +1508,41 @@ the side frames, throat depth and open height (10 ft, 100 in, 10 in and 15 in
 by default).
 
 Not checked: the part's path during the stroke (only the start and the end),
-the back gauge fingers themselves, and the floor. Punches and dies are taken
-as long as the bend (sectioned tooling) with a little to spare, so a flange
-past the end of the bend passes them. **When something stands near the ends
-of the bend** -- the walls of a box already bent up over the punch, or
-hanging down beside the die -- that tool is made shorter: the longest that
-clears them, as long as it still covers the bend to within one thickness at
-each end. The step then says "punch sections no longer than ..." or "die
-sections no longer than ..." for the setup. The die holder and bed run the
-press's length, so a wall hanging lower than the die still hits them (the
-step then suggests a taller die).
+the back gauge fingers themselves, and the floor. **When something stands
+near the ends of the bend** -- the walls of a box already bent up over the
+punch, or hanging down beside the die -- the tool must stop short of it,
+and must still cover the bend to within one thickness at each end;
+otherwise it is a hit. A punch with horn pieces on the rack does not hit
+where horns at its ends would clear: a horn's nose (taken as half the
+punch's height) passes under a return flange that its body would meet. The
+die holder and bed run the press's length, so a wall hanging lower than the
+die still hits them (the step then suggests a taller die).
+
+**Setups on the bed.** For each step and tool the sequence works out the
+shortest length -- the whole bend line where nothing is in the way, or down
+to the bend less one thickness each end where something is -- and the
+longest. **There is a longest only when the part closes in on both ends**;
+with one end free, the part simply sits off the middle of the station and
+the tool runs on past that end. From those windows and the **sections on
+your rack** (*Sections* above) it lays out each setup:
+
+1. **fewest setups**: the steps are taken in order, each joining the setup
+   in hand if its tooling can be added -- the same total punch + die height
+   (within 0.05 mm, so one stroke forms every station), the pieces still on
+   the racks, and the bed long enough;
+2. **fewest pieces**: a station is a punch and a die length made up from the
+   rack that suit as many of that pair's steps as possible, a single 500
+   beating 200 + 300;
+3. **least excess**: the shortest of those past the bend lines.
+
+Two stations of one setup draw on the same racks, so they cannot both use a
+punch's only 500. Between stations there is room for the part: while it is
+formed at one station nothing of it may be inside the next station's tools
+(ram down and up both checked), plus 10 mm; the stations are tried in every
+order for the shortest bed. A setup the racks cannot make, or that is longer
+than the bed, is an error on the Notes tab. A punch or die with no sections
+listed is made up to whatever length the step needs. Not checked: the part
+against the side frames when a station is far off the bed's center.
 
 **The gauge side.** Of the two ways round, the one with less of the part
 behind the die is preferred: the simpler side goes to the back gauge and the
@@ -1495,6 +1578,8 @@ What is checked:
 | Bend line **with the grain** below the with-grain minimum radius (grain set) | ERROR |
 | The same, grain not set | CAUTION |
 | Radius far from what the V-die naturally air bends | CAUTION |
+| A bend so gentle it springs back flat | ERROR |
+| A bend whose radius opens noticeably as it springs back (with the angle to overbend to) | CAUTION |
 | Over the press capacity | ERROR |
 | **Flange too short for the V-die** to sit on its shoulders | ERROR |
 | Hole inside a bend's deformation zone | CAUTION |
@@ -1509,17 +1594,23 @@ What is checked:
 | **Notch or cut edge within 2t + R of a bend zone** (Settings) | CAUTION |
 | Bend formed with recommended tooling that is not in the library | CAUTION |
 | **A bend sequence step hits the tooling or the press** (with the least punch or die change that clears it: a taller or gooseneck punch, a narrower or taller die) | ERROR |
+| A setup the sections on the rack cannot make, or longer than the press bed | ERROR |
 | No collision-free order found within the search time | CAUTION |
 
-The geometric checks (the last seven) probe the flat for material around each
+The geometric checks (from a hole in the deformation zone to a notch near
+a bend zone) probe the flat for material around each
 bend zone, so they work on any outline the unfold produces. **Settings** has
 the cut clearance (x t + R) and the shortest bend segment (x V).
 
 **Grain.** Advanced > Grain is the sheet's rolling direction on the flat as
-shown and exported: 0 along X (the blank's long side), 90 along Y. Grain does
-not change the bend allowance enough to model (springback is slightly higher
-bending with the grain, a few thousandths on typical gauges); it matters for
-**cracking**, which is why a tight bend with the grain is an error. If your
+shown and exported: 0 along X (the blank's long side), 90 along Y, and **45**
+for a part with bends both ways -- every bend line then crosses the grain at
+45°, the blank stays square to the drawing and is nested at 45° on the
+sheet, which the material estimate allows for. The grain is drawn as an
+arrow off the flat's corner in the viewer. Grain does not change the bend
+allowance enough to model; it adds a little to springback (above), and it
+matters most for **cracking**, which is why a tight bend with the grain is
+an error. If your
 parts need tighter than that, measured deductions per direction are the way,
 not a formula.
 

@@ -43,7 +43,7 @@ CAUTION = "caution"
 BEND_WIDE = {"tool_none", "tool_unsuitable", "tool_caution", "tool_new", "tool_mismatch",
              "flat_overlap",
              "radius_min", "radius_grain", "natural_radius", "tonnage",
-             "flange_short", "interrupted", "collision"}
+             "flange_short", "interrupted", "collision", "springback"}
 
 #: A bend relief should run past the bend zone by at least this many
 #: thicknesses, or the corner tears as the bend pulls on it.
@@ -120,6 +120,21 @@ def sequence_findings(part, seq, opts=None) -> list[Finding]:
             f"step {st.number} (bend {nums.get(st.bend_id, st.bend_id)}): "
             + "; ".join(bits) + ". " + _fix_text(seq, i, unit),
             (st.bend_id,)))
+    plan = getattr(seq, "plan", None)
+    for su in (plan.setups if plan is not None else ()):
+        if not su.note:
+            continue
+        steps = ", ".join(str(n) for n in su.steps)
+        bends = tuple(seq.steps[n - 1].bend_id for n in su.steps
+                      if 0 < n <= len(seq.steps))
+        if "rack" in su.note:
+            text = (f"setup {su.number} (step {steps}): {su.note} -- add sections "
+                    f"to the punch or die in Tooling..., or choose other tooling")
+        else:
+            span = unit.length(su.span) if unit is not None else f"{su.span:.0f} mm"
+            text = (f"setup {su.number} (step {steps}): the tooling needs {span} of "
+                    f"bed, {su.note}")
+        out.append(Finding(ERROR, "setup", text, bends))
     if seq.note and not out:
         out.append(Finding(CAUTION, "sequence", "bend sequence: " + seq.note))
     return out
@@ -285,7 +300,7 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
         elif r < r_min_grain * t:
             along = None
             if grain is not None and fr is not None:
-                along = abs(float(fr.d @ grain)) > math.cos(math.radians(45.0))
+                along = abs(float(fr.d @ grain)) > math.cos(math.radians(45.0)) + 1e-6
             if along is None:
                 add(CAUTION, "radius_grain",
                     f"bend {n}: inside radius {r:.2f} mm is acceptable across "
@@ -313,6 +328,26 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
                 f"otherwise the blank is developed for a radius the tooling will not "
                 f"produce, and every bend lands {error:.3f} mm out "
                 f"({error * len(part.bends):.3f} mm over the whole part).")
+
+        # --- springback -------------------------------------------------------
+        if getattr(opts, "springback_auto", True):
+            from .springback import RADIUS_OPENS, estimate, measured_for
+
+            gc = abs(float(fr.d @ grain)) if grain is not None and fr is not None else None
+            sb = estimate(mat, t, r, b.angle_deg, opts.method, gc,
+                          measured_for(mat, getattr(opts, "springback_measured", None)))
+            if sb is not None and sb.takes_no_set:
+                add(ERROR, "springback",
+                    f"bend {n}: at R{r:.2f} on {t:.2f} mm {mat.name} the bend stays "
+                    f"elastic and springs back flat. It cannot be air bent; roll or "
+                    f"bump-bend it.")
+            elif sb is not None and not sb.measured and \
+                    sb.opens > max(RADIUS_OPENS * r, opts.radius_match_tol):
+                add(CAUTION, "springback",
+                    f"bend {n}: springs back about {sb.angle_deg:.1f}° and the inside "
+                    f"radius opens from R{r:.2f} to about R{sb.r_released:.2f} when "
+                    f"released. Overbend to {b.angle_deg + sb.angle_deg:.1f}° and check "
+                    f"the formed radius against its tolerance.")
 
         # --- tonnage --------------------------------------------------------
         tons = air_bend_tonnage(b.length_material, t, v, mat,

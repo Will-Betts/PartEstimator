@@ -104,7 +104,7 @@ def _die_angle(bend, rules: Rules, at_least: float) -> float | None:
     """The widest common die angle that still reaches the bend with the
     springback margin, and takes a punch of `at_least` degrees. Acute only
     when the bend needs it."""
-    reach = 180.0 - math.degrees(bend.angle) - rules.springback_deg
+    reach = 180.0 - math.degrees(bend.angle) - rules.margin(bend)
     ok = [a for a in ANGLES if a <= reach + 1e-6 and a >= at_least - 1e-6]
     if not needs_acute(bend, rules):
         ok = [a for a in ok if a >= ACUTE_BELOW]

@@ -159,6 +159,14 @@ def material_summary(part: Part, opts: UnfoldOptions) -> MaterialSummary:
         mw, mh, _ang = flat.min_rect
         if mw * mh < bw * bh and mw > 0:
             bw, bh = mw, mh
+    elif opts.grain_deg % 90 and flat.outline:
+        # A diagonal grain: the blank sits on the sheet turned so the
+        # rolling direction runs along the sheet, so the nest is the box
+        # round the blank turned by the grain angle.
+        from .orient import apply, envelope
+
+        pts = np.vstack([np.asarray(o, float).reshape(-1, 2) for o in flat.outline])
+        bw, bh = envelope(apply(pts, -math.radians(opts.grain_deg)))
 
     f = 1.0 + max(opts.scrap_factor, 0.0)
     nest = (bw * f, bh * f)

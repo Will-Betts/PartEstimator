@@ -257,10 +257,13 @@ class AdvancedPanel(QGroupBox):
         form.addRow("V-die", self.v_die)
 
         self.grain = QComboBox()
-        self.grain.addItems(["unconstrained", "0", "90"])
+        self.grain.addItems(["unconstrained", "0", "45", "90"])
         self.grain.setToolTip(
             "The sheet's rolling direction on the flat as shown and in the DXF:\n"
-            "0 = along X (the blank's long side), 90 = along Y.\n\n"
+            "0 = along X (the blank's long side), 90 = along Y, 45 = on the\n"
+            "diagonal, for a part with bends both ways: every bend line then\n"
+            "crosses the grain at 45°, and the blank is nested at 45° on the\n"
+            "sheet (the material estimate allows for that).\n\n"
             "Sheet bends more readily across the rolling direction than along "
             "it: a tight bend whose line runs with the grain is flagged as an "
             "error. Setting a grain direction overrides minimum-area placement, "

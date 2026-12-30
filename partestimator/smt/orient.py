@@ -39,6 +39,12 @@ across it. If a grain direction is set, the blank may only be placed square to
 it, so the choice collapses to 0 or 90 degrees and the minimum-area rectangle
 does not get a vote. That is a real constraint from the material, not a
 limitation of the code, and the tool should not quietly optimize past it.
+
+A 45 degree grain is for a part with bends both ways, so that none runs with
+the grain. The blank stays square to the drawing (0 or 90 as above) and the
+rolling direction crosses it diagonally: it is the blank that is turned 45
+degrees on the sheet, which the material estimate's nest allows for
+(report.material_summary).
 """
 
 from __future__ import annotations
@@ -108,7 +114,10 @@ def grain_angle(pts_2d, grain_deg: float) -> float:
     envelope with its sides swapped, so the only free choice left is which of
     them puts the long side along X.
     """
-    base = -math.radians(grain_deg)
+    # Squared to the nearest multiple of 90°: a diagonal grain (45°) leaves
+    # the blank square to the drawing, with the rolling direction across it
+    # at 45° -- the blank is turned on the SHEET, not on the drawing.
+    base = -math.radians(90.0 * round(grain_deg / 90.0))
     pts = np.asarray(pts_2d, dtype=float).reshape(-1, 2)
     if len(pts) < 2:
         return base

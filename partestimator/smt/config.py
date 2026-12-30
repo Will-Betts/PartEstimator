@@ -87,7 +87,7 @@ class UnfoldOptions:
     # more than one defensible answer, and the person looking at the model can
     # settle it in one click where an algorithm cannot.
     sheet_face: int | None = None
-    # Grain direction constraint for nesting: None | 0 | 90 (degrees).
+    # Grain direction constraint for nesting: None | 0 | 45 | 90 (degrees).
     grain_deg: int | None = None
     # Scrap allowance added to the nest rectangle, as a fraction.
     scrap_factor: float = 0.0
@@ -105,7 +105,12 @@ class UnfoldOptions:
     vt_min: float = 6.0
     vt_max: float = 12.0
     vt_pref: float = 8.0
-    # degrees the die must be tighter than the bend's included angle.
+    # Springback (springback.py): estimated per bend from the material,
+    # radius, angle, method and grain when `springback_auto`; the shop's
+    # measured springback for a 90° bend by material name wins over the
+    # estimate; `springback_deg` is used when not estimating.
+    springback_auto: bool = True
+    springback_measured: dict = field(default_factory=dict)
     springback_deg: float = 2.0
     # Air bending: a punch tip sharper than this many thicknesses creases the
     # bend (a "sharp bend") -- never auto-picked, a caution if chosen.

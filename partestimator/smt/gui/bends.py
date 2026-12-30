@@ -520,8 +520,9 @@ class _LibTable(QTableWidget):
     """One editable list: punches or dies."""
 
     def __init__(self, head, size_key, parse, items, extra=(), parent=None):
-        """`extra`: the optional shape columns after Notes, as (key, label,
-        kind) with kind "len" (a length in the row's units) or "style"."""
+        """`extra`: the optional columns after Notes, as (key, label, kind)
+        with kind "len" (a length in the row's units), "style" or
+        "sections" (the pieces on the rack, tooling.parse_sections)."""
         self.extra = tuple(extra)
         head = tuple(head) + tuple(lbl for _k, lbl, _kind in self.extra)
         super().__init__(0, len(head), parent)
@@ -568,6 +569,8 @@ class _LibTable(QTableWidget):
                 combo.addItems(list(tooling.PUNCH_STYLES))
                 combo.setCurrentText(v or "straight")
                 self.setCellWidget(r, c, combo)
+            elif kind == "sections":
+                self.setItem(r, c, QTableWidgetItem(tooling.format_sections(v, units)))
             else:
                 self.setItem(r, c, QTableWidgetItem(
                     "" if v is None else f"{_from_mm(v, units):.6g}"))
@@ -616,7 +619,7 @@ class ToolingDialog(QDialog):
     def __init__(self, lib: Library, folder, parent=None):
         super().__init__(parent)
         self.setWindowTitle("In-house tooling")
-        self.resize(1000, 460)
+        self.resize(1280, 460)
         self.folder = folder
         self.lib = lib
 
@@ -626,7 +629,11 @@ class ToolingDialog(QDialog):
             "bend. Angle blank = 88°. Max load blank = not checked. Max load is tons "
             "per foot on an inch row, metric tons per meter on a millimeter row. Height, "
             "style, relief and width are the tools' shape for the bend sequence's "
-            "collision check; blank = a standard shape.")
+            "collision check; blank = a standard shape. Sections are the pieces you "
+            "own, separated by spaces: a length, xN for N of them, L / R for a horn "
+            "piece at the operator's left / right end (25x2 30 100L 100R 500); blank "
+            "= any length. Horn: how far a horn's nose reaches past its body; blank "
+            "= 40 mm.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#555;")
         lay.addWidget(note)
@@ -636,11 +643,13 @@ class ToolingDialog(QDialog):
             ("Name", "Tip radius", "Angle", "Max load", "Units", "Notes"),
             "tip_radius", tooling.parse_punch, lib.punches,
             extra=(("height", "Height", "len"), ("style", "Style", "style"),
-                   ("relief", "Gooseneck relief", "len")))
+                   ("relief", "Gooseneck relief", "len"),
+                   ("sections", "Sections", "sections"), ("horn", "Horn", "len")))
         self.dies = _LibTable(
             ("Name", "V-opening", "Angle", "Max load", "Units", "Notes"),
             "v_opening", tooling.parse_die, lib.dies,
-            extra=(("width", "Width", "len"), ("height", "Height", "len")))
+            extra=(("width", "Width", "len"), ("height", "Height", "len"),
+                   ("sections", "Sections", "sections")))
         self.tabs.addTab(self.punches, "Punches")
         self.tabs.addTab(self.dies, "Dies")
         lay.addWidget(self.tabs, 1)

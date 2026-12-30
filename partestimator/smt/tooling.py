@@ -8,9 +8,9 @@ air bending the die opening sets the radius, the force and the shortest
 flange. So the library is two lists, and the program builds the pairs:
 
     shop\\punches.csv   name, tip_radius, angle, max_tons_per_ft, units, notes,
-                       height, style, relief
+                       height, style, relief, sections, horn
     shop\\dies.csv      name, v_opening,  angle, max_tons_per_ft, units, notes,
-                       width, height
+                       width, height, sections
 
 `units` (in or mm) applies to that row's lengths and to its rating: tons per
 foot on an inch row, metric tons per meter on a millimeter row -- the way American
@@ -24,6 +24,19 @@ check (sequence.py), and are optional: punch `height` (tip to the holder),
 set back from the tip line, which is what lets a return flange clear it);
 die `width` and `height`. Blank cells take standard shapes (`STANDARD`).
 
+SECTIONS: THE LENGTHS ON THE RACK
+---------------------------------
+`sections` lists the pieces of that tool the shop owns, in the row's units,
+separated by spaces: a length, `xN` for N of them, and `L` / `R` for a horn
+(ear) piece, which goes at the operator's left or right end of the punch:
+
+    25x2 30 35 40 45 50 100 100L 100R 200 300 500
+
+A solid tool is one piece ("48"). Blank means it can be made up to any
+length, as before. A punch's `horn` is how far a horn piece's nose reaches
+past its body (blank: 40 mm). The bend sequence builds each setup from these
+pieces (stations.py).
+
 THE RADIUS A PAIR FORMS
 -----------------------
 Worked out, never stored, because it depends on the material:
@@ -36,6 +49,8 @@ WHEN A PAIR SUITS A BEND (`pair_problems`, errors)
     punch angle <= die angle                   the punch has to fit the die
     vt_min * t <= V <= vt_max * t              6t..12t by default
     die angle <= included angle - springback   it can reach the bend's angle
+                                               (springback estimated per bend,
+                                               springback.py)
     required load <= punch and die ratings     where ratings are given
     each flange >= 0.65 V x sin 45° / sin(included / 2)
                                                it still sits on the die
@@ -107,9 +122,9 @@ MM_PER_M = 1000.0
 PUNCH_FILE = "punches.csv"
 DIE_FILE = "dies.csv"
 PUNCH_HEADER = ("name", "tip_radius", "angle", "max_tons_per_ft", "units", "notes",
-                "height", "style", "relief")
+                "height", "style", "relief", "sections", "horn")
 DIE_HEADER = ("name", "v_opening", "angle", "max_tons_per_ft", "units", "notes",
-              "width", "height")
+              "width", "height", "sections")
 PUNCH_STYLES = ("straight", "gooseneck")
 
 #: Shapes used where the library leaves them blank (mm).
@@ -117,7 +132,55 @@ STANDARD = {
     "punch_height": 101.6,          # 4 in, a common American-style punch
     "gooseneck_relief": 50.0,       # a typical neck set-back
     "die_height": 63.5,             # 2.5 in
+    "horn": 40.0,                   # a horn piece's nose past its body
 }
+
+
+@dataclass(frozen=True)
+class Piece:
+    """One length of sectioned tooling on the rack (mm)."""
+
+    length: float
+    count: int = 1
+    side: str = ""                  # "L" / "R": a horn piece for that end
+
+    def label(self, units: str) -> str:
+        v = _from_mm(self.length, units)
+        return f"{v:.6g}{self.side}" + (f"x{self.count}" if self.count > 1 else "")
+
+
+def parse_sections(text: str, units: str, where: str = "sections") -> tuple | None:
+    """'25x2 30 100L 100R 500' (row units) -> Pieces in mm; blank -> None."""
+    import re
+
+    text = (text or "").strip()
+    if not text:
+        return None
+    out: dict = {}
+    for tok in re.split(r"[\s,;]+", text):
+        if not tok:
+            continue
+        m = re.fullmatch(r"(\d+(?:\.\d+)?|\.\d+)([LRlr]?)(?:[xX*](\d+))?", tok)
+        if m is None:
+            raise ToolingError(f"{where}: cannot read section {tok!r} -- write a "
+                               f"length, L or R for a horn piece, xN for N of them")
+        length = _to_mm(float(m.group(1)), units)
+        if length <= 0:
+            raise ToolingError(f"{where}: a section must be longer than 0")
+        side = m.group(2).upper()
+        n = int(m.group(3) or 1)
+        if n < 1:
+            raise ToolingError(f"{where}: a count must be 1 or more")
+        key = (round(length, 6), side)
+        out[key] = out.get(key, 0) + n
+    return tuple(Piece(k[0], n, k[1]) for k, n in sorted(out.items(), key=lambda kv:
+                                                         (kv[0][1], kv[0][0])))
+
+
+def format_sections(pieces, units: str) -> str:
+    if not pieces:
+        return ""
+    return " ".join(p.label(units) for p in pieces)
 
 
 def standard_die_width(v_opening: float) -> float:
@@ -167,10 +230,20 @@ class Punch:
     style: str = "straight"         # or "gooseneck"
     relief: float | None = None     # mm, gooseneck set-back; None = standard
     recommended: bool = False       # a tool to buy or make (recommend.py)
+    sections: tuple | None = None   # Pieces on the rack; None = any length
+    horn: float | None = None       # mm, a horn piece's nose; None = standard
 
     @property
     def height_or_standard(self) -> float:
         return self.height or STANDARD["punch_height"]
+
+    @property
+    def horn_or_standard(self) -> float:
+        return self.horn or STANDARD["horn"]
+
+    @property
+    def has_horns(self) -> bool:
+        return bool(self.sections) and any(p.side for p in self.sections)
 
     @property
     def relief_or_standard(self) -> float:
@@ -190,6 +263,7 @@ class Die:
     width: float | None = None      # mm; None = standard for its V
     height: float | None = None     # mm; None = standard
     recommended: bool = False       # a tool to buy or make (recommend.py)
+    sections: tuple | None = None   # Pieces on the rack; None = any length
 
     @property
     def width_or_standard(self) -> float:
@@ -312,7 +386,9 @@ def parse_punch(rec: dict, line: int = 0) -> Punch:
         raise ToolingError(f"{where}: style must be straight or gooseneck, not {style!r}")
     return Punch(name, _to_mm(r, units), angle, load, units, notes,
                  _length(rec, "height", where, units), style,
-                 _length(rec, "relief", where, units))
+                 _length(rec, "relief", where, units),
+                 sections=parse_sections(rec.get("sections") or "", units, where),
+                 horn=_length(rec, "horn", where, units))
 
 
 def parse_die(rec: dict, line: int = 0) -> Die:
@@ -321,7 +397,8 @@ def parse_die(rec: dict, line: int = 0) -> Die:
     if v <= 0:
         raise ToolingError(f"{where}: v_opening must be positive")
     return Die(name, _to_mm(v, units), angle, load, units, notes,
-               _length(rec, "width", where, units), _length(rec, "height", where, units))
+               _length(rec, "width", where, units), _length(rec, "height", where, units),
+               sections=parse_sections(rec.get("sections") or "", units, where))
 
 
 def _read(path: Path, parse) -> tuple[list, list[str]]:
@@ -388,14 +465,17 @@ def save_library(lib: Library, folder: str | Path | None = None) -> None:
             w.writerow((p.name, _fmt(_from_mm(p.tip_radius, p.units)), _fmt(p.angle),
                         _fmt(_rating_from(p.max_load, p.units)), p.units, p.notes,
                         _len_out(p.height, p.units), p.style,
-                        _len_out(p.relief, p.units)))
+                        _len_out(p.relief, p.units),
+                        format_sections(p.sections, p.units),
+                        _len_out(p.horn, p.units)))
     with (folder / DIE_FILE).open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(DIE_HEADER)
         for d in lib.dies:
             w.writerow((d.name, _fmt(_from_mm(d.v_opening, d.units)), _fmt(d.angle),
                         _fmt(_rating_from(d.max_load, d.units)), d.units, d.notes,
-                        _len_out(d.width, d.units), _len_out(d.height, d.units)))
+                        _len_out(d.width, d.units), _len_out(d.height, d.units),
+                        format_sections(d.sections, d.units)))
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +495,33 @@ class Rules:
     sharp_tip_t: float = DEFAULT_SHARP_TIP_T
     radius_from: str = "either"            # "either" | "die" | "punch"
     capacity_n: float | None = None        # the press, newtons (None: unknown)
+    # Springback (springback.py): estimated per bend from the material when
+    # `springback_auto` and a material is given, the shop's measured value
+    # for the material when there is one ((name, degrees at 90°) pairs), and
+    # `springback_deg` otherwise.
+    springback_auto: bool = True
+    springback_measured: tuple = ()
+    material: object = None
+    method: str = "air"
+
+    def margin(self, bend, radius: float | None = None) -> float:
+        """Degrees the die must be tighter than `bend`'s included angle: its
+        springback when formed at `radius` (default: the bend's own)."""
+        if self.material is None or not (self.springback_auto or self.springback_measured):
+            return self.springback_deg
+        from .springback import estimate, measured_for
+
+        measured = measured_for(self.material, dict(self.springback_measured))
+        if measured is None and not self.springback_auto:
+            return self.springback_deg
+        r = bend.r_inner if radius is None else radius
+        sb = estimate(self.material, bend.thickness, r, math.degrees(bend.angle),
+                      self.method, None, measured)
+        if sb is None:
+            return self.springback_deg
+        if sb.takes_no_set:
+            return 180.0
+        return sb.angle_deg
 
     @classmethod
     def from_opts(cls, opts, part=None) -> "Rules":
@@ -426,6 +533,14 @@ class Rules:
             unit = choose_display_unit(getattr(opts, "display_units", "auto"),
                                        getattr(part, "file_units", None))
             cap_n = float(cap) * unit.newtons_per_force_unit
+        material = getattr(opts, "material", None)
+        if isinstance(material, str):
+            from .materials import get_material
+
+            try:
+                material = get_material(material)
+            except KeyError:
+                material = None
         return cls(
             tol_mm=opts.radius_match_tol,
             vt_min=opts.vt_min, vt_max=opts.vt_max, vt_pref=opts.vt_pref,
@@ -433,6 +548,11 @@ class Rules:
             sharp_tip_t=getattr(opts, "sharp_tip_t", DEFAULT_SHARP_TIP_T),
             radius_from=getattr(opts, "radius_from", "either") or "either",
             capacity_n=cap_n,
+            springback_auto=bool(getattr(opts, "springback_auto", True)),
+            springback_measured=tuple(sorted(
+                (getattr(opts, "springback_measured", None) or {}).items())),
+            material=material,
+            method=getattr(opts, "method", "air") or "air",
         )
 
 
@@ -485,7 +605,7 @@ def pair_risk(bend, pair: ToolPair, part, material, rules: Rules) -> int:
 def needs_acute(bend, rules: Rules) -> bool:
     """Standard (75-90°) tooling cannot reach this bend with springback."""
     included = 180.0 - math.degrees(bend.angle)
-    return included - rules.springback_deg < ACUTE_BELOW - 1e-6
+    return included - rules.margin(bend) < ACUTE_BELOW - 1e-6
 
 
 def pair_cautions(bend, pair: ToolPair, rules: Rules, method: str = "air") -> list[str]:
@@ -526,7 +646,7 @@ def tip_fit(pair: ToolPair, radius: float, material=None, method: str = "air") -
 def angle_fit(bend, pair: ToolPair, rules: Rules) -> float:
     """Degrees between the punch angle and the widest the bend allows: 0 for
     an 88° punch on a 90° bend with 2° springback, 58 for a 30° one."""
-    reach = 180.0 - math.degrees(bend.angle) - rules.springback_deg
+    reach = 180.0 - math.degrees(bend.angle) - rules.margin(bend)
     return abs(min(reach, pair.die.angle) - pair.punch.angle) + \
         max(0.0, reach - pair.die.angle)
 
@@ -549,9 +669,11 @@ def pair_problems(bend, pair: ToolPair, part, material, rules: Rules) -> list[st
             out.append(f"V {v / t:.1f}t is too wide (over {rules.vt_max:g}t)")
 
     included = 180.0 - math.degrees(bend.angle)
-    if d.angle > included - rules.springback_deg + 1e-6:
-        out.append(f"die {d.angle:g}° cannot reach {included:.0f}° included "
-                   f"(needs {included - rules.springback_deg:.0f}° or tighter)")
+    sb = rules.margin(bend, pair.radius(material, rules.method)
+                      if material is not None else None)
+    if d.angle > included - sb + 1e-6:
+        out.append(f"die {d.angle:g}° cannot reach {included:.0f}° included with "
+                   f"{sb:.1f}° springback (needs {included - sb:.1f}° or tighter)")
 
     if p.max_load is not None or d.max_load is not None:
         need = air_bend_tonnage(1.0, t, v, material, newtons_per_unit=1.0)  # N per mm

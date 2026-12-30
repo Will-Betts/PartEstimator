@@ -49,6 +49,10 @@ class MaterialRecord:
     property_source: str
     property_url: str
     notes: str
+    # Sheet metal springback (smt/springback.py): yield strength and Young's
+    # modulus, typical handbook values; blank for machining-only materials.
+    yield_mpa: float | None = None
+    modulus_gpa: float | None = None
 
 
 def _f(v):
@@ -74,6 +78,8 @@ def load(path: str | None = None) -> tuple[MaterialRecord, ...]:
                 k_curve=row["k_curve"].strip(), legacy_key=row["legacy_key"].strip(),
                 property_source=row["property_source"].strip(),
                 property_url=row["property_url"].strip(), notes=row["notes"].strip(),
+                yield_mpa=_f(row.get("yield_mpa")),
+                modulus_gpa=_f(row.get("modulus_gpa")),
             ))
     names = [m.name for m in out]
     if len(set(names)) != len(names):
