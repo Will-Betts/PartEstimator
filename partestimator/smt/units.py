@@ -56,11 +56,20 @@ class Unit:
         s = f"{v:,.{self.decimals}f}"
         return f"{s} {self.label}" if with_label else s
 
+    def drawing_length(self, mm: float, with_label: bool = False) -> str:
+        """A length as drawings show it: at most 3 decimal places."""
+        v = self.from_mm(mm)
+        s = f"{v:,.{min(self.decimals, DRAWING_DECIMALS)}f}"
+        return f"{s} {self.label}" if with_label else s
+
     def area(self, mm2: float, with_label: bool = True) -> str:
         v = mm2 * self.per_mm ** 2
         s = f"{v:,.{self.area_decimals}f}"
         return f"{s} {self.area_label}" if with_label else s
 
+
+#: Most decimal places a drawing shows (flat, setup sheet, step sketches).
+DRAWING_DECIMALS = 3
 
 MM = Unit(
     name="mm", label="mm", area_label="mm²", per_mm=1.0,

@@ -32,7 +32,16 @@ line, are where the tools are meant to touch, and are not tested.
 
 Not checked: the part swinging up mid-stroke (only start and end), the back
 gauge fingers, and the floor. Tools are taken to be as long as the bend
-(sectioned tooling); a flange beyond the ends of the bend passes the tools.
+(sectioned tooling) with a little to spare at each end; a flange beyond that
+passes the tools.
+
+PUNCH LENGTH
+------------
+When something stands near the ends of the bend -- the walls of a box,
+already bent up -- the punch is made shorter: the longest punch that clears
+them, centred on the bend, as long as it still covers the bend to within one
+thickness at each end. The step then gives that length (`Step.punch_len`),
+for the punch sections to set up. A wall closer in than that is a hit.
 
 THE ORDER
 ---------
@@ -364,6 +373,7 @@ def _apply(M, pts):
 class Check:
     hits: list = field(default_factory=list)       # ("start"|"end", what)
     gauge: float | None = None                     # back gauge, mm
+    punch_len: float | None = None                 # longest punch, when cut short
 
     @property
     def ok(self) -> bool:
@@ -498,34 +508,51 @@ class Sequencer:
 
         M, P, half_len = self.end_frame(formed, bid, s)
         top = formed_die_top(b.angle, r, t, v)
-        pts = self._points(M, P, formed | {bid}, skip_bend=bid)
-        near = pts[:, 1] ** 2 + pts[:, 2] ** 2 < (v / 2.0 + t) ** 2
-        for f in self._hits(pts[~near], half_len, t, tol, prof,
-                            die_profile(die, v, top), top, die):
-            out.hits.append(("end", f))
+        pts_e = self._points(M, P, formed | {bid}, skip_bend=bid)
+        near = pts_e[:, 1] ** 2 + pts_e[:, 2] ** 2 < (v / 2.0 + t) ** 2
+        pts_e = pts_e[~near]
+        die_e = die_profile(die, v, top)
 
-        M, P, half_len = self.start_frame(formed, bid, s)
+        M, P, half_s = self.start_frame(formed, bid, s)
         H_p = float(prof[:, 1].max())
         H_d = die.height_or_standard if die is not None else _standard("die_height")
         gap = self.press.open_height - H_p - H_d   # die top to punch tip, ram up
-        pts = self._points(M, P, formed)
-        for f in self._hits(pts, half_len, t, tol, prof + np.array([0.0, gap - t]),
-                            die_profile(die, v, -t), -t, die, open_height=True):
+        pts_s = self._points(M, P, formed)
+        prof_s = prof + np.array([0.0, gap - t])
+
+        # The punch: as long as the bend and a little, or shorter to clear
+        # what stands near its ends -- down to the bend less t at each end.
+        full = half_len + max(2.0 * t, 5.0)
+        block = min(_punch_block(pts_e, full, prof, tol),
+                    _punch_block(pts_s, full, prof_s, tol))
+        punch_half = full
+        if block < full:
+            punch_half = max(block - tol, half_len - t)
+            out.punch_len = 2.0 * punch_half
+
+        for f in self._hits(pts_e, half_len, t, tol, prof, die_e, top, die,
+                            punch_half=punch_half):
+            out.hits.append(("end", f))
+        for f in self._hits(pts_s, half_s, t, tol, prof_s, die_profile(die, v, -t), -t,
+                            die, open_height=True, punch_half=punch_half):
             out.hits.append(("start", f))
-        out.gauge = self._gauge(pts, t)
+        out.gauge = self._gauge(pts_s, t)
         return out
 
     def _hits(self, pts, half_len, t, tol, punch_yz, die_yz, die_top, die,
-              open_height=False) -> list[str]:
+              open_height=False, punch_half=None) -> list[str]:
         if not len(pts):
             return []
         press = self.press
         X, Y, Z = pts[:, 0], pts[:, 1], pts[:, 2]
         found = []
-        sel = np.abs(X) <= half_len + max(2.0 * t, 5.0)
-        yz = np.column_stack([Y, Z])[sel]
+        full = half_len + max(2.0 * t, 5.0)
+        ph = full if punch_half is None else punch_half
+        YZ = np.column_stack([Y, Z])
+        yz = YZ[np.abs(X) <= ph + 1e-9]
         if len(yz) and _inside_by(punch_yz, yz, tol).any():
             found.append("punch, ram up (open height)" if open_height else "punch")
+        yz = YZ[np.abs(X) <= full]
         if len(yz) and _inside_by(die_yz, yz, tol).any():
             found.append("die")
         H_p = float(punch_yz[:, 1].max())
@@ -577,6 +604,19 @@ class Sequencer:
         return bool(flip), bool(ang > math.radians(45.0))
 
 
+def _punch_block(pts, full_half, punch_yz, tol) -> float:
+    """|X| of the nearest part point inside the punch's side profile, within
+    `full_half` of the middle -- or `full_half` + 1 when none is."""
+    if not len(pts):
+        return full_half + 1.0
+    ax = np.abs(pts[:, 0])
+    sel = ax <= full_half
+    if not sel.any():
+        return full_half + 1.0
+    inside = _inside_by(punch_yz, pts[sel][:, 1:3], tol)
+    return float(ax[sel][inside].min()) if inside.any() else full_half + 1.0
+
+
 def geom_unit(v):
     n = np.linalg.norm(v)
     return v / n if n > 0 else v
@@ -603,6 +643,7 @@ class Step:
     turn: bool = False          # turn it round (end for end / 90°)
     gauge: float | None = None  # back gauge, die centre to flange edge, mm
     hits: list = field(default_factory=list)
+    punch_len: float | None = None   # longest punch that clears, when cut short
 
     @property
     def ok(self) -> bool:
@@ -734,7 +775,7 @@ def _build(seq: Sequencer, path, manual: bool) -> Sequence:
         c = _check(seq, formed, b, s)
         flip, turn = seq.handling(prev, (b, s))
         steps.append(Step(i, b, s, _key(seq.part.bends[b]), flip, turn, c.gauge,
-                          list(c.hits)))
+                          list(c.hits), c.punch_len))
         prev = (b, s)
         formed.add(b)
     return Sequence(steps, all(st.ok for st in steps), manual, seq.checks,
@@ -764,38 +805,59 @@ def evaluate(part, opts, order: list[int], press: Press | None = None,
     return out
 
 
-def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
-    """The side view of one step with the bend made, in the press frame (Y
-    across, Z up, mm): {"part": [(N,2) polylines], "punch": (N,2), "die": (N,2),
-    "gauge": float | None}. The part is its section at the middle of the bend:
-    flanges as their faces seen edge-on, formed bends as arcs."""
-    st = sequence.steps[index]
-    formed = frozenset(sequence.order()[:index])
+def _section(loop: np.ndarray) -> list[np.ndarray]:
+    """Where the plane X = 0 cuts a closed 3D loop: its (2,2) YZ segments."""
+    q = np.asarray(loop, float)
+    if len(q) < 3:
+        return []
+    x = q[:, 0]
+    cuts = []
+    for k in range(len(q)):
+        a, b = q[k], q[(k + 1) % len(q)]
+        if (a[0] > 0) != (b[0] > 0):
+            f = a[0] / (a[0] - b[0])
+            cuts.append((a + f * (b - a))[1:3])
+    if len(cuts) < 2 or x.min() > 0 or x.max() < 0:
+        return []
+    c = np.asarray(cuts)
+    axis = c[np.argmax(np.linalg.norm(c - c[0], axis=1))] - c[0]
+    c = c[np.argsort(c @ axis)]
+    return [c[k:k + 2] for k in range(0, len(c) - 1, 2)]
+
+
+def _side_view(seq: Sequencer, M, P, made) -> tuple[list, list]:
+    """The part in the press frame, seen from the side: (cut, beyond) --
+    its section at the middle of the bend (X = 0), and the outlines of the
+    faces that the section misses (a box's end walls)."""
     part, model = seq.part, seq.model
-    b = part.bends[st.bend_id]
-    M, P, _half = seq.end_frame(formed, st.bend_id, st.side)
-    lines = []
+    cut, beyond = [], []
     for fid, fl in part.flanges.items():
         for side in (0, 1):
             for region in fl.regions_for_side(side):
-                if region and len(region[0]) >= 2:
-                    q = _apply(M @ P[fid], np.asarray(region[0], float)[:, :3])
-                    lines.append(np.vstack([q[:, 1:3], q[:1, 1:3]]))
-    made = formed | {st.bend_id}
+                if not region or len(region[0]) < 2:
+                    continue
+                q = _apply(M @ P[fid], np.asarray(region[0], float)[:, :3])
+                segs = _section(q)
+                if segs:
+                    cut += segs
+                elif side == 0:
+                    beyond.append(np.vstack([q[:, 1:3], q[:1, 1:3]]))
     for bid, bb in part.bends.items():
         if bb.axis_x_dir is None or bid not in model.parent_of:
             continue
         dd = geom_unit(np.asarray(bb.axis_dir, float))
-        x = geom_unit(np.asarray(bb.axis_x_dir, float) - (np.asarray(bb.axis_x_dir) @ dd) * dd)
-        y = np.cross(dd, x)
         Pp = M @ P[model.parent_of[bid]]
         Pc = M @ P[model.child_of[bid]]
+        if abs(float((Pp[:3, :3] @ dd) @ np.array([1.0, 0.0, 0.0]))) < 0.9:
+            continue                         # across the view: not cut as an arc
+        x = geom_unit(np.asarray(bb.axis_x_dir, float) - (np.asarray(bb.axis_x_dir) @ dd) * dd)
+        y = np.cross(dd, x)
         u = np.linspace(bb.u_min, bb.u_max, 16)
         for rr in (bb.r_inner, bb.r_inner + bb.thickness):
             arc = np.asarray(bb.axis_point) + rr * (np.cos(u)[:, None] * x
                                                     + np.sin(u)[:, None] * y)
             if bid in made:
-                lines.append(_apply(Pp, arc)[:, 1:3])
+                cut.append(_apply(Pp, arc)[:, 1:3])
                 continue
             # Not made: flat between the flanges -- each end of the arc where
             # the flange it touches has put it.
@@ -804,16 +866,44 @@ def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
                 (np.linalg.norm(cp - arc[-1], axis=1).min() if len(cp) else 1.0)
             e_par, e_chi = (arc[0], arc[-1]) if near0 else (arc[-1], arc[0])
             seg = np.vstack([_apply(Pp, e_par[None]), _apply(Pc, e_chi[None])])
-            lines.append(seg[:, 1:3])
+            cut.append(seg[:, 1:3])
+    return cut, beyond
+
+
+def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
+    """The side view of one step, in the press frame (Y across, Z up, mm):
+
+        part     [(N,2)] the part with the bend made, cut at the middle of
+                 the bend: flange faces edge-on, formed bends as arcs
+        beyond   [(N,2)] outlines of faces the cut misses (walls standing at
+                 the ends of the bend), to draw faint
+        start    [(N,2)] the part as it lies on the die before the bend
+        punch, die   (N,2) profiles
+        gauge    die centre to the gauged edge at the start, mm, or None
+        punch_len    the longest punch that clears, when cut short, or None
+    """
+    st = sequence.steps[index]
+    formed = frozenset(sequence.order()[:index])
+    b = seq.part.bends[st.bend_id]
+    M, P, _half = seq.end_frame(formed, st.bend_id, st.side)
+    lines, beyond = _side_view(seq, M, P, formed | {st.bend_id})
+    Ms, Ps, _h = seq.start_frame(formed, st.bend_id, st.side)
+    start, _b = _side_view(seq, Ms, Ps, formed)
     v = seq._v(b)
     r, t = b.r_actual_or_cad, b.thickness
     pair = b.tool
+    top = formed_die_top(b.angle, r, t, v)
+    # The start is drawn on the same die: lift it from its own die top (-t).
+    start = [ln + np.array([0.0, top + t]) for ln in start]
     return {
         "part": lines,
+        "beyond": beyond,
+        "start": start,
         "punch": punch_profile(pair.punch if pair else None, r, t, v),
-        "die": die_profile(pair.die if pair else None, v,
-                           formed_die_top(b.angle, r, t, v)),
+        "die": die_profile(pair.die if pair else None, v, top),
+        "die_top": top,
         "gauge": st.gauge,
+        "punch_len": st.punch_len,
     }
 
 

@@ -323,7 +323,7 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
                 f"{opts.press_capacity_t:.1f} t. Use a wider die or bend in stages.")
 
         # --- flanges too short for the die -----------------------------------
-        min_flange = min_flange_length(v)
+        min_flange = min_flange_length(v, 180.0 - math.degrees(b.angle))
         for fid in (b.flange_a, b.flange_b):
             fl = part.flanges.get(fid)
             if fl is None or b.length_envelope <= 0:
@@ -332,8 +332,10 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
             if approx < min_flange:
                 add(ERROR, "flange_short",
                     f"flange {fid} at bend {n} is roughly {approx:.1f} mm wide, under "
-                    f"the {min_flange:.1f} mm minimum for a {v:.0f} mm V-die. It will "
-                    f"fall into the die rather than sit on the shoulders.")
+                    f"the {min_flange:.1f} mm minimum for a {v:.0f} mm V-die at "
+                    f"{b.angle_deg:.0f}° (a sharper bend needs a longer flange: it "
+                    f"leans further into the V). It will fall into the die rather "
+                    f"than sit on the shoulders.")
 
     # --- holes near bends --------------------------------------------------
     for h in part.holes:
@@ -482,25 +484,57 @@ def _geometry_checks(part, opts, flat, nums, frames) -> list[Finding]:
         if found is None:
             continue
         depth, p = found
+        b = part.bends[f.bend_id]
         n = nums.get(f.bend_id, f.bend_id)
         need = RELIEF_DEPTH_T * t
+        grow = zone_growth(b, f)
+        wider = ""
+        if grow > 0.05 * t:
+            wider = (f" Formed at R{unit.length(b.r_actual_or_cad, False)} rather than "
+                     f"the CAD R{unit.length(b.r_inner, False)}, the bend zone is "
+                     f"{unit.length(2 * grow)} wider than modelled, and the relief "
+                     f"has to clear the zone actually formed.")
         if depth < 0.25 * t:
+            if depth > -0.25 * t - grow and depth > -0.5 * t:
+                where = ("its relief (or cut) stops right at the edge of the bend "
+                         "zone, so the bend still ends in solid material")
+            else:
+                where = "it ends in solid material with no bend relief"
             out.append(Finding(
                 ERROR, "no_relief",
-                f"bend {n} ends in solid material with no bend relief. The "
-                f"flange beside it stays flat while the bend pulls on it, so the "
-                f"corner tears. Add a relief at least {unit.length(t)} wide "
-                f"running {unit.length(need)} past the bend zone, or end the "
-                f"bend at an edge.",
+                f"bend {n}: {where}. The flange beside it stays flat while the "
+                f"bend pulls on it, so the corner tears. Run a relief at least "
+                f"{unit.length(t)} wide on {unit.length(need)} past the bend zone "
+                f"(about {unit.length(need - depth)} further than now), or end the "
+                f"bend at an edge with nothing beside it." + wider,
                 (f.bend_id,), (float(p[0]), float(p[1]))))
         elif depth < need:
             out.append(Finding(
                 CAUTION, "shallow_relief",
                 f"bend {n}: the bend relief stops {unit.length(depth)} past the "
                 f"bend zone; at least {unit.length(need)} ({RELIEF_DEPTH_T:g}t) "
-                f"stops the corner tearing.",
+                f"stops the corner tearing." + wider,
                 (f.bend_id,), (float(p[0]), float(p[1]))))
     return out
+
+
+def zone_growth(bend, f=None) -> float:
+    """How far the zone the bend really forms reaches past the flat's bend
+    strip, each side (mm).
+
+    The flat keeps every flange at its CAD tangent line and holds the formed
+    part's outside dimensions, so a bend formed at a bigger radius than the
+    CAD's gets a NARROWER strip -- but on the sheet the real tangent lines are
+    further out, by the change in setback:
+
+        (R formed - R CAD) * tan(angle / 2)
+
+    (OSSB(R_formed) - OSSB(R_cad), independent of the K-factor). Zero when it
+    is formed at or under the CAD radius."""
+    dr = bend.r_actual_or_cad - bend.r_inner
+    if dr <= 0:
+        return 0.0
+    return dr * math.tan(min(abs(bend.angle), math.radians(179.0)) / 2.0)
 
 
 def _zone_offsets(half: float, eps: float) -> np.ndarray:
@@ -582,7 +616,8 @@ def _relief_at(blank, f, s, out_sign, bend, t, eps):
     material right against the bend zone.
     """
     r = bend.r_actual_or_cad
-    reach = f.half + 3.0 * (r + t) + t
+    grow = zone_growth(bend, f)
+    reach = f.half + grow + 3.0 * (r + t) + t
     delta = max(0.25 * t, eps)
     offsets = np.linspace(0.0, reach, 60)
     need = RELIEF_DEPTH_T * t
@@ -593,7 +628,9 @@ def _relief_at(blank, f, s, out_sign, bend, t, eps):
         if not inside.any():
             return None
         i = int(np.flatnonzero(inside)[0])
-        return float(offsets[i]) - f.half, pts[i]
+        # Measured from the zone the bend really forms (wider than the flat's
+        # strip when it is formed at a bigger radius than the CAD's).
+        return float(offsets[i]) - f.half - grow, pts[i]
 
     worst = None
     for side in (-1.0, 1.0):

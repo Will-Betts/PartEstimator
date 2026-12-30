@@ -216,6 +216,7 @@ class MainWindow(QMainWindow):
         self.t_bends.bendChanged.connect(self._bend_changed)
         self.bends_page.btn_tooling.clicked.connect(self.edit_tooling)
         self.bends_page.btn_rematch.clicked.connect(self.rematch_tooling)
+        self.bends_page.btn_best.clicked.connect(self.best_choice)
         self.bends_page.btn_up.clicked.connect(lambda: self.move_bend(-1))
         self.bends_page.btn_down.clicked.connect(lambda: self.move_bend(+1))
         self.bends_page.btn_reseq.clicked.connect(self.resequence)
@@ -866,10 +867,11 @@ class MainWindow(QMainWindow):
 
     def set_tooling_rules(self, tol_mm: float, vt_min: float, vt_max: float,
                           vt_pref: float, springback_deg: float,
-                          sharp_tip_t: float = 0.63) -> None:
+                          sharp_tip_t: float = 0.63, radius_from: str = "either") -> None:
         """The pairing rules (Settings). Apply from the next file opened, or
         now with Re-match; the tooling already chosen is left alone."""
         self.opts.sharp_tip_t = float(sharp_tip_t)
+        self.opts.radius_from = str(radius_from)
         self.opts.radius_match_tol = float(tol_mm)
         self.opts.vt_min, self.opts.vt_max = float(vt_min), float(vt_max)
         self.opts.vt_pref = float(vt_pref)
@@ -930,6 +932,21 @@ class MainWindow(QMainWindow):
             self._auto_assign()
         self._bend_changed()
 
+    def best_choice(self):
+        """The ideal tooling for every bend; the user may apply it."""
+        from ..report import resolve_unit
+        from .bends import BestChoiceDialog
+
+        if self.part is None:
+            return None
+        self._apply_options()
+        dlg = BestChoiceDialog(self.part, self.opts, resolve_unit(self.part, self.opts),
+                               self)
+        if dlg.exec() == BestChoiceDialog.Accepted and dlg.applied:
+            self.log(f"Best choice applied to {dlg.applied} bend(s).")
+            self._bend_changed()
+        return dlg
+
     def rematch_tooling(self) -> None:
         if self.part is None:
             return
@@ -941,7 +958,7 @@ class MainWindow(QMainWindow):
 
         self._apply_options()
         auto_assign(self.part, self.opts.tooling or Library(), self.opts.material,
-                    self.opts.method, Rules.from_opts(self.opts))
+                    self.opts.method, Rules.from_opts(self.opts, self.part))
 
     def _bend_changed(self) -> None:
         """A bend's tool or radius changed: new numbers now, new solid soon."""

@@ -110,6 +110,10 @@ class UnfoldOptions:
     # Air bending: a punch tip sharper than this many thicknesses creases the
     # bend (a "sharp bend") -- never auto-picked, a caution if chosen.
     sharp_tip_t: float = 0.63
+    # Air bending: what sets the radius in the auto-pick -- "either", "die"
+    # (tip no bigger than the V's natural radius) or "punch" (the sheet wraps
+    # the tip). See tooling.py.
+    radius_from: str = "either"
     # Manufacturability checks (smt.checks), from Settings: keep cuts at
     # least cut_clearance_t * t + R from a bend zone; warn of a bend segment
     # shorter than min_segment_v * its V-opening.

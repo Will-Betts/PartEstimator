@@ -153,6 +153,36 @@ class TestDimensionLayout(unittest.TestCase):
             for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
                 self.assertLessEqual(a1, b0 + 1e-9, spans)
 
+    def test_upright_text_spreads_rows_running_up_the_page(self):
+        # Bends along X: the chain runs up the page. Level text's width lies
+        # across those rows, so they spread out to fit it.
+        part, flat = _plate([20.0, 180.0])
+        flat.bend_lines = [(np.array([a[1], a[0]]), np.array([b[1], b[0]]), i, s)
+                           for a, b, i, s in flat.bend_lines]
+        flat.flange_loops = [lp[:, ::-1].copy() for lp in flat.flange_loops]
+        flat.strips = [lp[:, ::-1].copy() for lp in flat.strips]
+        pts = flat.all_points()
+        flat.bbox_min, flat.bbox_max = pts.min(axis=0), pts.max(axis=0)
+        th = 3.0
+        label = lambda v: f"{v:.3f}"                     # noqa: E731
+
+        def rows(upright):
+            ds = drawing.flange_dimensions(part, flat, text_h=th, label=label,
+                                           upright=upright)
+            return sorted({round(float(d.base[0]), 6) for d in ds})
+
+        aligned, level = rows(False), rows(True)
+        w = len("160.000") * drawing.CHAR_W * th
+        self.assertLess(aligned[1] - aligned[0], w)
+        self.assertGreater(level[1] - level[0], w)
+
+    def test_drawings_show_three_decimals_at_most(self):
+        from partestimator.smt.units import INCH, MM
+
+        self.assertEqual(INCH.drawing_length(25.4 * 1.23456), "1.235")
+        self.assertEqual(INCH.drawing_length(25.4, True), "1.000 in")
+        self.assertEqual(MM.drawing_length(12.3456), "12.35")
+
     def test_rows_spread_with_the_text(self):
         part, flat = _plate([20.0, 180.0])
 

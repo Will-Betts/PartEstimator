@@ -61,6 +61,17 @@ class SheetInfo:
     source: str = ""                     # the CAD file name
 
 
+def _view_points(view) -> np.ndarray:
+    """Every point of a step sketch, for its extent."""
+    shapes = [view["die"], view["punch"]] + list(view["part"]) + \
+        list(view.get("beyond", [])) + list(view.get("start", []))
+    pts = np.vstack([np.asarray(s, float) for s in shapes if len(s)])
+    g = view.get("gauge")
+    if g is not None:
+        pts = np.vstack([pts, [(-g, float(view.get("die_top", 0.0)))]])
+    return pts
+
+
 def _grain_text(opts) -> str:
     g = getattr(opts, "grain_deg", None)
     return "Not specified" if g is None else "Along arrow"
@@ -266,7 +277,7 @@ class _Page:
         s = fit(pts)[3]
         for _ in range(3):
             dims = flange_dimensions(part, flat, text_h=text_px / s,
-                                     label=lambda v: self.unit.length(v, False))
+                                     label=lambda v: self.unit.drawing_length(v))
             ext = [pts] + [np.vstack([d.base, d.base + d.direction * d.value,
                                       d.p1, d.p2]) for d in dims]
             lo, hi, span, s_new = fit(np.vstack(ext))
@@ -327,11 +338,23 @@ class _Page:
             self.p.drawLine(q(q1), q(q2))
             for a_pt, b_pt in ((q1, q2), (q2, q1)):
                 self._arrow(q(a_pt), q(b_pt))
+            # The value reads along its line (turned to read from below or
+            # from the right), just off it.
             mid = q((q1 + q2) / 2.0)
+            sa, sb = q(q1), q(q2)
+            ang = math.degrees(math.atan2(sb.y() - sa.y(), sb.x() - sa.x()))
+            if ang > 90.0:
+                ang -= 180.0
+            elif ang <= -90.0:
+                ang += 180.0
             w = 0.9 * DPI
-            self.text(QRectF(mid.x() - w / 2, mid.y() - 0.17 * DPI, w, 0.14 * DPI),
-                      self.unit.length(d.value, False), Qt.AlignCenter,
+            self.p.save()
+            self.p.translate(mid)
+            self.p.rotate(ang)
+            self.text(QRectF(-w / 2, -0.16 * DPI, w, 0.14 * DPI),
+                      self.unit.drawing_length(d.value), Qt.AlignCenter,
                       size=7 if d.overall else 6.5, bold=d.overall, colour="#00677a")
+            self.p.restore()
 
         # Grain arrow.
         from ..checks import _grain_dir
@@ -440,10 +463,10 @@ class _Page:
                        (False, True): "TURN"}.get((st.flip, st.turn), "")
                 step = f"{st.number}  {how}".rstrip()
                 colour = "#c81a1a" if st.hits else "#1f3b57" if how else "#000000"
-                gauge = u.length(st.gauge, False) if st.gauge is not None else ""
+                gauge = u.drawing_length(st.gauge) if st.gauge is not None else ""
             row([step, str(nums[b.id]), r.direction, f"{r.angle_deg:.1f}°",
-                 u.length(b.r_actual_or_cad, False), letters.get(b.id, ""),
-                 tool_label(b), u.length(r.v_die, False), gauge],
+                 u.drawing_length(b.r_actual_or_cad), letters.get(b.id, ""),
+                 tool_label(b), u.drawing_length(r.v_die), gauge],
                 fill=fill, colour=colour)
         if ordered:
             self.text(QRectF(inner.left(), y + 0.02 * DPI, inner.width(), 2 * rh),
@@ -481,8 +504,7 @@ class _Page:
                 view = None
             views.append(view)
             if view is not None:
-                shapes = [view["die"], view["punch"]] + list(view["part"])
-                allp = np.vstack([np.asarray(s, float) for s in shapes if len(s)])
+                allp = _view_points(view)
                 span = np.maximum(allp.max(axis=0) - allp.min(axis=0), 1e-6)
                 s = min(aw / span[0], ah / span[1])
                 scale = s if scale is None else min(scale, s)     # one scale for all
@@ -492,8 +514,7 @@ class _Page:
             area = QRectF(cx + 0.08 * DPI, cy + 0.06 * DPI, aw, ah)
             view = views[i]
             if view is not None:
-                shapes = [view["die"], view["punch"]] + list(view["part"])
-                allp = np.vstack([np.asarray(s, float) for s in shapes if len(s)])
+                allp = _view_points(view)
                 lo, hi = allp.min(axis=0), allp.max(axis=0)
                 span = np.maximum(hi - lo, 1e-6)
                 s = scale
@@ -503,23 +524,61 @@ class _Page:
                 def q(yz, lo=lo, hi=hi, s=s, ox=ox, oy=oy):
                     return QPointF(ox + (yz[0] - lo[0]) * s, oy + (hi[1] - yz[1]) * s)
 
+                # Faces beyond the cut (walls at the bend's ends), faint.
+                self.brush(None)
+                self.pen("#b8c2cc", 0.4)
+                for line in view.get("beyond", []):
+                    if len(line) >= 2:
+                        self.p.drawPolyline(QPolygonF([q(v) for v in line]))
                 for shape in (view["die"], view["punch"]):
                     self.pen("#000000", 0.5)
                     self.brush("#d9dde2")
                     self.p.drawPolygon(QPolygonF([q(v) for v in shape]))
                 self.brush(None)
+                # Where it starts: lying on the die, dashed.
+                self.pen("#5b8fb9", 0.5, dash=True)
+                for line in view.get("start", []):
+                    if len(line) >= 2:
+                        self.p.drawPolyline(QPolygonF([q(v) for v in line]))
                 self.pen("#c81a1a" if st.hits else "#1f3b57", 1.1)
                 for line in view["part"]:
                     if len(line) >= 2:
                         self.p.drawPolyline(QPolygonF([q(v) for v in line]))
+                # The back gauge: die centre to the gauged edge, under the
+                # die top, with the finger at the edge.
+                g = view.get("gauge")
+                if g is not None:
+                    zt = float(view.get("die_top", 0.0))
+                    a_pt, b_pt = q((0.0, zt)), q((-g, zt))
+                    y = a_pt.y() + 0.09 * DPI
+                    a2, b2 = QPointF(a_pt.x(), y), QPointF(b_pt.x(), y)
+                    self.pen("#00677a", 0.4)
+                    self.p.drawLine(a_pt, QPointF(a_pt.x(), y + 0.03 * DPI))
+                    self.p.drawLine(b_pt, QPointF(b_pt.x(), y + 0.03 * DPI))
+                    self.p.drawLine(a2, b2)
+                    self._arrow(a2, b2)
+                    self._arrow(b2, a2)
+                    fw = 0.05 * DPI
+                    self.brush("#00677a")
+                    self.p.drawPolygon(QPolygonF([b_pt, QPointF(b_pt.x() - fw, b_pt.y() - fw),
+                                                  QPointF(b_pt.x() - fw, b_pt.y() + fw)]))
+                    self.brush(None)
+                    w = 0.9 * DPI
+                    mid = (a2.x() + b2.x()) / 2
+                    self.text(QRectF(mid - w / 2, y + 0.01 * DPI, w, 0.13 * DPI),
+                              u.drawing_length(g), Qt.AlignCenter, size=6.5,
+                              colour="#00677a")
             b = part.bends[st.bend_id]
             how = st.handling_text().upper()
             lines = [f"STEP {st.number}   bend {nums[st.bend_id]}   setup "
                      f"{letters.get(st.bend_id, '')}   "
                      f"{'UP' if b.direction >= 0 else 'DOWN'} {b.angle_deg:.1f}°"]
             lines.append((how + "   " if how else "")
-                         + (f"gauge {u.length(st.gauge, False)}"
+                         + (f"gauge {u.drawing_length(st.gauge)}"
                             if st.gauge is not None else "gauge --"))
+            if st.punch_len is not None:
+                lines.append(f"punch sections no longer than "
+                             f"{u.drawing_length(st.punch_len, True)} (clears the walls)")
             if st.hits:
                 lines.append("HITS: " + ", ".join(sorted({w for _when, w in st.hits})))
             self.text(QRectF(cx + 0.08 * DPI, cy + ch - cap_h, cw - 0.16 * DPI, cap_h),
@@ -621,10 +680,10 @@ class _Page:
         cells = [
             ("PART NO", info.part_no, 0.13), ("REV", info.rev, 0.05),
             ("DESCRIPTION", info.description, 0.24), ("MATERIAL", material, 0.15),
-            ("THICKNESS", u.length(part.thickness), 0.09),
+            ("THICKNESS", u.drawing_length(part.thickness, True), 0.09),
             ("GRAIN", _grain_text(opts), 0.09),
-            ("BLANK", f"{u.length(flat.blank_length, False)} x "
-                      f"{u.length(flat.blank_width)}", 0.15),
+            ("BLANK", f"{u.drawing_length(flat.blank_length)} x "
+                      f"{u.drawing_length(flat.blank_width, True)}", 0.15),
             ("QTY", info.qty, 0.10),
         ]
         self.pen("#000000", 1.0)

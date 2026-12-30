@@ -195,9 +195,18 @@ def natural_air_bend_radius(v_die: float, material: Material) -> float:
     return material.air_radius_coeff * v_die
 
 
-def min_flange_length(v_die: float) -> float:
-    """Shortest flange that will still sit on the die shoulders."""
-    return 0.65 * v_die
+def min_flange_length(v_die: float, included_deg: float = 90.0) -> float:
+    """Shortest flange that will still sit on the die shoulders, for a bend
+    to `included_deg` (its inside angle when formed: 90 for a square bend).
+
+    At the bottom of the stroke each flange leans in at half the included
+    angle from upright, so the distance from the bend to where it rests on
+    the shoulder is (V/2) / sin(included/2): 0.71 V square, 1.0 V at 60°
+    included, 1.9 V at 30°. The shop rule of 0.65 V for a square bend is
+    scaled by that, and never under half the V (it has to span the gap)."""
+    inc = min(max(float(included_deg), 5.0), 180.0)
+    scale = math.sin(math.radians(45.0)) / math.sin(math.radians(inc / 2.0))
+    return max(0.5 * v_die, 0.65 * v_die * scale)
 
 
 def air_bend_tonnage(

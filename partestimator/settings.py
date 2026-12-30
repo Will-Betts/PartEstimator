@@ -62,6 +62,7 @@ MAX_PAD_IN = 12.0
 CHOICES = {
     "mesh_units": ("ask", "mm", "in", "cm", "m"),
     "default_units": ("in", "mm"),
+    "radius_from": ("either", "die", "punch"),
 }
 
 #: Allowed range of each number in the file; anything else falls back.
@@ -116,6 +117,9 @@ class Settings:
     # Air bending: a punch tip sharper than this many thicknesses creases the
     # bend -- never auto-picked, a caution if chosen.
     sharp_tip_t: float = 0.63
+    # Air bending: what the auto-pick lets set the radius: "either", "die"
+    # or "punch".
+    radius_from: str = "either"
     # Sheet metal checks: keep cuts this many thicknesses plus the radius
     # clear of a bend zone; warn of a bend segment shorter than this many
     # V-openings.
@@ -208,6 +212,7 @@ class Settings:
             "vt_min": self.die_vt_min, "vt_max": self.die_vt_max,
             "vt_pref": self.die_vt_pref, "springback_deg": self.springback_deg,
             "sharp_tip_t": self.sharp_tip_t,
+            "radius_from": self.radius_from,
         }
 
     def check_rules(self) -> dict:

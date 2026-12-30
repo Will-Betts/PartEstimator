@@ -37,7 +37,11 @@ WHEN A PAIR SUITS A BEND (`pair_problems`, errors)
     vt_min * t <= V <= vt_max * t              6t..12t by default
     die angle <= included angle - springback   it can reach the bend's angle
     required load <= punch and die ratings     where ratings are given
-    each flange >= 0.65 * V                    it sits on the die shoulders
+    each flange >= 0.65 V x sin 45° / sin(included / 2)
+                                               it still sits on the die
+                                               shoulders at the bottom of the
+                                               stroke (0.65 V square, 1.3 V
+                                               at 30° included)
 
 WHEN A PAIR WORKS BUT SHOULD NOT BE THE CHOICE (`pair_cautions`)
 ----------------------------------------------------------------
@@ -52,16 +56,29 @@ Never auto-picked; a caution on the Notes tab when chosen by hand.
 THE AUTO-PICK (`auto_assign`)
 -----------------------------
 Only suitable pairs with no cautions, whose radius is within the match
-tolerance of the CAD radius. In order:
+tolerance of the CAD radius, and that form it the way Settings > Radius from
+asks (below). In order:
 
     1. closest radius
-    2. tip fit: the punch tip closest to (never above) the formed radius --
-       in air bending a much sharper tip forms the same radius on paper, but
-       the closer tip forms it more consistently
-    3. angle fit: the punch angle closest to what the bend needs (an 88°
+    2. risk: a bend needing over 80% of the press's capacity in this V, or a
+       flange within 25% of the shortest this V takes -- the pair with fewer
+       of these wins (a wider V for the load, a narrower one for the flange)
+    3. tip fit: the punch tip closest to the die's natural radius, either way
+       -- a tip much sharper forms the same radius on paper but less
+       consistently; a tip much bigger makes the sheet wrap it, in a narrow V
+       that needs more force
+    4. angle fit: the punch angle closest to what the bend needs (an 88°
        punch for a 90° bend, not a 30° one)
-    4. the pair other bends already use (one setup fewer)
-    5. the V nearest the preferred multiple of t
+    5. the pair other bends already use (one setup fewer)
+    6. the V nearest the preferred multiple of t
+
+RADIUS FROM (air bending)
+-------------------------
+    either   whichever sets it (the default); tip fit prefers the two close
+    die      the die: the tip no bigger than the V's natural radius -- wider
+             V, less force, longer flanges, the radius moves with the material
+    punch    the punch: the tip at least the natural radius -- the sheet wraps
+             it; narrower V, more force, shorter flanges, a steadier radius
 
 A bend with nothing in range stays at its CAD radius and is flagged. Any pair
 can still be chosen by hand, suitable or not -- the problems are then
@@ -396,15 +413,73 @@ class Rules:
     vt_pref: float = 8.0
     springback_deg: float = 2.0
     sharp_tip_t: float = DEFAULT_SHARP_TIP_T
+    radius_from: str = "either"            # "either" | "die" | "punch"
+    capacity_n: float | None = None        # the press, newtons (None: unknown)
 
     @classmethod
-    def from_opts(cls, opts) -> "Rules":
+    def from_opts(cls, opts, part=None) -> "Rules":
+        cap = getattr(opts, "press_capacity_t", None)
+        cap_n = None
+        if cap:
+            from .units import choose_display_unit
+
+            unit = choose_display_unit(getattr(opts, "display_units", "auto"),
+                                       getattr(part, "file_units", None))
+            cap_n = float(cap) * unit.newtons_per_force_unit
         return cls(
             tol_mm=opts.radius_match_tol,
             vt_min=opts.vt_min, vt_max=opts.vt_max, vt_pref=opts.vt_pref,
             springback_deg=opts.springback_deg,
             sharp_tip_t=getattr(opts, "sharp_tip_t", DEFAULT_SHARP_TIP_T),
+            radius_from=getattr(opts, "radius_from", "either") or "either",
+            capacity_n=cap_n,
         )
+
+
+#: Steering thresholds: a bend this close to the press's capacity, or a
+#: flange this close to the shortest the V takes, is a risk (see above).
+LOAD_RISK = 0.8
+FLANGE_RISK = 1.25
+
+
+def natural_radius(pair: ToolPair, material) -> float:
+    return (getattr(material, "air_radius_coeff", 0.0) or 0.0) * pair.die.v_opening
+
+
+def radius_from_ok(pair: ToolPair, material, method: str, mode: str) -> bool:
+    """Does `pair` form the radius the way `mode` asks?"""
+    if method != "air" or mode not in ("die", "punch"):
+        return True
+    nat = natural_radius(pair, material)
+    tip = pair.punch.tip_radius
+    return tip <= nat * 1.05 + 1e-9 if mode == "die" else tip >= nat * 0.95 - 1e-9
+
+
+def shortest_flange(bend, part) -> float | None:
+    """The narrower of the bend's two flanges, roughly (area / bend length)."""
+    if part is None or bend.length_envelope <= 0:
+        return None
+    widths = [part.flanges[f].area / bend.length_envelope
+              for f in (bend.flange_a, bend.flange_b) if f in part.flanges]
+    return min(widths) if widths else None
+
+
+def pair_risk(bend, pair: ToolPair, part, material, rules: Rules) -> int:
+    """How many of the steering risks (see above) `pair` runs on `bend`."""
+    from .materials import air_bend_tonnage, min_flange_length
+
+    n = 0
+    v = pair.die.v_opening
+    if rules.capacity_n and bend.length_material > 0:
+        need = air_bend_tonnage(bend.length_material, bend.thickness, v, material,
+                                newtons_per_unit=1.0)
+        if need > LOAD_RISK * rules.capacity_n:
+            n += 1
+    short = shortest_flange(bend, part)
+    if short is not None:
+        if short < FLANGE_RISK * min_flange_length(v, 180.0 - math.degrees(bend.angle)):
+            n += 1
+    return n
 
 
 def needs_acute(bend, rules: Rules) -> bool:
@@ -432,12 +507,20 @@ def pair_cautions(bend, pair: ToolPair, rules: Rules, method: str = "air") -> li
     return out
 
 
-def tip_fit(pair: ToolPair, radius: float) -> float:
-    """How much sharper the punch tip is than the radius formed, as a
-    fraction of it: 0 is a tip that matches, 1 a knife edge."""
-    if radius <= 0:
+def tip_fit(pair: ToolPair, radius: float, material=None, method: str = "air") -> float:
+    """How far the punch tip is from the die's natural radius, as a fraction
+    of the bigger: 0 when they match, towards 1 for a knife edge in a wide V
+    or a big round tip in a narrow one. Bottoming and coining form the tip's
+    radius, so any tip fits. Without a material: how much sharper the tip is
+    than the radius formed."""
+    tip = pair.punch.tip_radius
+    if method in ("bottoming", "coining"):
         return 0.0
-    return max(0.0, (radius - pair.punch.tip_radius) / radius)
+    if material is None:
+        return max(0.0, (radius - tip) / radius) if radius > 0 else 0.0
+    nat = natural_radius(pair, material)
+    big = max(tip, nat)
+    return abs(tip - nat) / big if big > 0 else 0.0
 
 
 def angle_fit(bend, pair: ToolPair, rules: Rules) -> float:
@@ -479,7 +562,7 @@ def pair_problems(bend, pair: ToolPair, part, material, rules: Rules) -> list[st
                            f"{_rating_from(need, tool.units):.1f}")
 
     if part is not None and bend.length_envelope > 0:
-        shortest = min_flange_length(v)
+        shortest = min_flange_length(v, 180.0 - math.degrees(bend.angle))
         for fid in (bend.flange_a, bend.flange_b):
             fl = part.flanges.get(fid)
             if fl is None:
@@ -502,6 +585,8 @@ class Candidate:
     cautions: tuple[str, ...] = ()
     tip: float = 0.0       # tip_fit
     angle: float = 0.0     # angle_fit
+    risk: int = 0          # pair_risk
+    mode_ok: bool = True   # forms the radius the way Radius from asks
 
     @property
     def ok(self) -> bool:
@@ -510,11 +595,11 @@ class Candidate:
     @property
     def pickable(self) -> bool:
         """Suits the bend, with nothing that rules it out of the auto-pick."""
-        return not self.problems and not self.cautions
+        return not self.problems and not self.cautions and self.mode_ok
 
     def quality(self) -> tuple:
-        """The auto-pick's order before setups: radius, tip, angle."""
-        return (round(self.diff, 3), round(self.tip, 2), round(self.angle, 1))
+        """The auto-pick's order before setups: radius, risk, tip, angle."""
+        return (round(self.diff, 3), self.risk, round(self.tip, 2), round(self.angle, 1))
 
 
 def candidates(bend, lib: Library, part, material, method: str,
@@ -529,9 +614,12 @@ def candidates(bend, lib: Library, part, material, method: str,
             pair, r, diff, diff <= rules.tol_mm + 1e-9,
             tuple(pair_problems(bend, pair, part, material, rules)),
             tuple(pair_cautions(bend, pair, rules, method)),
-            tip_fit(pair, r), angle_fit(bend, pair, rules),
+            tip_fit(pair, r, material, method), angle_fit(bend, pair, rules),
+            pair_risk(bend, pair, part, material, rules),
+            radius_from_ok(pair, material, method, rules.radius_from),
         ))
-    out.sort(key=lambda c: (not c.ok, bool(c.cautions), not c.in_range, *c.quality(),
+    out.sort(key=lambda c: (not c.ok, bool(c.cautions), not c.mode_ok, not c.in_range,
+                            *c.quality(),
                             abs(c.pair.v_opening / t - rules.vt_pref), c.pair.name))
     return out
 

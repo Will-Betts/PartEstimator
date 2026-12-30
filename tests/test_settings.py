@@ -117,6 +117,14 @@ class TestSettingsFile(Restore):
             self.path.write_text(json.dumps({"default_units": raw}), encoding="utf-8")
             self.assertEqual(Settings.load(self.path).default_units, want, raw)
 
+    def test_radius_from(self):
+        self.assertEqual(Settings().radius_from, "either")
+        for raw, want in (("die", "die"), ("punch", "punch"), ("tip", "either"), (1, "either")):
+            self.path.write_text(json.dumps({"radius_from": raw}), encoding="utf-8")
+            s = Settings.load(self.path)
+            self.assertEqual(s.radius_from, want, raw)
+            self.assertEqual(s.tooling_rules()["radius_from"], want)
+
     def test_bad_values_fall_back_one_by_one(self):
         self.path.write_text(json.dumps({"stock_length_pad_in": -1, "stock_width_pad_in": "x",
                                          "stock_thickness_pad_in": 0.25}), encoding="utf-8")

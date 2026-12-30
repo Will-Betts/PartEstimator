@@ -211,7 +211,7 @@ def default_text_height(flat) -> float:
 
 
 def flange_dimensions(part, flat, text_h: float | None = None,
-                      label=None) -> list[Dim]:
+                      label=None, upright: bool = False) -> list[Dim]:
     """The flange dimensions on the flat.
 
     ON-AXIS BENDS (bend lines square to the blank's sides -- or, when none
@@ -230,6 +230,11 @@ def flange_dimensions(part, flat, text_h: float | None = None,
     flat's units (`default_text_height` if None), `label(value)` the text
     each value is shown as (for its width). Rows are 2.6 text heights apart,
     and a value whose text would overlap another's moves out a row.
+
+    The text is taken to read along its dimension line (a drawing's aligned
+    text) -- or, with `upright`, to stay level whatever the line's direction
+    (labels on screen), so on a dimension running up the page the text's
+    width lies across the rows and they are spaced for it.
     """
     pts = flat.all_points()
     if len(pts) < 3:
@@ -246,7 +251,7 @@ def flange_dimensions(part, flat, text_h: float | None = None,
     blank = Blank(flat)
     edges = _boundary_edges(flat, blank, th)
     for group in main:
-        out += _chain(group, pts, edges, th, gap, step, label)
+        out += _chain(group, pts, edges, th, gap, step, label, upright)
     for group in groups:
         if any(group is g for g in main):
             continue
@@ -288,7 +293,16 @@ def _end_edge(f, n, sign, pts, edges):
     return float(pn[i]), pts[i]
 
 
-def _chain(group, pts, edges, th, gap, step, label) -> list[Dim]:
+def _text_box(w, th, direction, upright) -> tuple[float, float]:
+    """(along, across) the dimension line: the extent of a value's text `w`
+    wide and `th` high, aligned with the line or (`upright`) level."""
+    if not upright:
+        return w, th
+    ux, uy = abs(float(direction[0])), abs(float(direction[1]))
+    return w * ux + th * uy, w * uy + th * ux
+
+
+def _chain(group, pts, edges, th, gap, step, label, upright=False) -> list[Dim]:
     d = group[0].d
     n = np.array([-d[1], d[0]])
     if n[0] < -1e-9 or (abs(n[0]) <= 1e-9 and n[1] < 0):
@@ -310,11 +324,17 @@ def _chain(group, pts, edges, th, gap, step, label) -> list[Dim]:
 
     # Each value's text sits centred on its segment; put it on the first row
     # where it clears every text already there.
+    boxes = [_text_box(len(label(s2 - s1)) * CHAR_W * th + 0.6 * th, th, n, upright)
+             for (s1, _), (s2, _) in zip(stations, stations[1:])]
+    across = max([bx[1] for bx in boxes] +
+                 [_text_box(len(label(stations[-1][0] - stations[0][0])) * CHAR_W * th
+                            + 0.6 * th, th, n, upright)[1]])
+    gap = max(gap, across / 2.0 + 1.2 * th)
+    step = max(step, across + 1.4 * th)
     row0 = float(pd.max()) + gap
     taken: list[list[tuple[float, float]]] = []
     out = []
-    for (s1, q1), (s2, q2) in zip(stations, stations[1:]):
-        w = len(label(s2 - s1)) * CHAR_W * th + 0.6 * th
+    for ((s1, q1), (s2, q2)), (w, _h) in zip(zip(stations, stations[1:]), boxes):
         c = (s1 + s2) / 2.0
         span = (c - w / 2.0, c + w / 2.0)
         level = 0
@@ -463,7 +483,7 @@ def tool_labels(part, flat, unit) -> list[Label]:
             ang -= 180.0 if ang > 0 else -180.0
         d = "UP" if b.direction >= 0 else "DOWN"
         text = (f"{f.number}  {letters[f.bend_id]}: {tool_label(b)}  "
-                f"{d} {b.angle_deg:.0f}° R{unit.length(b.r_actual_or_cad, False)}")
+                f"{d} {b.angle_deg:.0f}° R{unit.drawing_length(b.r_actual_or_cad)}")
         # Staggered along the lines, so labels of neighbouring parallel bends
         # do not sit side by side and collide.
         frac = (i % 3 + 1) / 4.0
@@ -580,17 +600,17 @@ def sections(part, unit, material=None, method: str = "air") -> list[Section]:
             v, d_ang = pair.die.v_opening, pair.die.angle
             p_r, p_ang = pair.punch.tip_radius, pair.punch.angle
             first = f"SETUP {letters[bids[0]]}: {pair.name}"
-            second = (f"Punch R{unit.length(p_r, False)} {p_ang:g}°   "
-                      f"Die V{unit.length(v, False)} {d_ang:g}°")
+            second = (f"Punch R{unit.drawing_length(p_r)} {p_ang:g}°   "
+                      f"Die V{unit.drawing_length(v)} {d_ang:g}°")
         else:
             v = b.v_die or 8.0 * t
             d_ang, p_r, p_ang = 88.0, r, 88.0
             first = f"SETUP {letters[bids[0]]}: no tooling from the library"
-            second = f"Die V{unit.length(v, False)} (Advanced V-die)"
+            second = f"Die V{unit.drawing_length(v)} (Advanced V-die)"
         angles = sorted({round(part.bends[i].angle_deg) for i in bids})
         third = ("Bend " if len(bids) == 1 else "Bends ") + ", ".join(
             str(nums[i]) for i in bids) + "   " + "/".join(f"{a}°" for a in angles) \
-            + f"   R{unit.length(r, False)}  T{unit.length(t, False)}"
+            + f"   R{unit.drawing_length(r)}  T{unit.drawing_length(t)}"
         punch, die, sheet = section_shapes(b.angle, r, t, v, d_ang, p_r, p_ang)
         out.append(Section(letters[bids[0]], key, bids, punch, die, sheet,
                            [first, second, third]))
