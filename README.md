@@ -1404,7 +1404,8 @@ behind the throat, and the open height.
 The order is searched for, best first: **fewest setups** (each punch / die
 pair's bends together), then the **fewest times the part is handled**
 (turned over -- the next bend goes the other way -- or turned round end for
-end or 90°). If no collision-free order exists, or none is found within a few
+end or 90°), weighed together with **the simpler side to the gauge** (see
+below). If no collision-free order exists, or none is found within a few
 seconds, the best order found is shown and the steps that hit are errors on
 the Notes tab, naming what they hit -- and, where one exists, the least
 tooling change that would clear the step where it stands: a taller straight
@@ -1425,10 +1426,18 @@ Not checked: the part's path during the stroke (only the start and the end),
 the back gauge fingers themselves, and the floor. Punches and dies are taken
 as long as the bend (sectioned tooling) with a little to spare, so a flange
 past the end of the bend passes them. **When something stands near the ends
-of the bend** -- the walls of a box already bent up -- the punch is made
-shorter: the longest that clears them, as long as it still covers the bend
-to within one thickness at each end. The step then says "punch sections no
-longer than ..." for the setup. Where the library has no shape for a tool, standard shapes are
+of the bend** -- the walls of a box already bent up over the punch, or
+hanging down beside the die -- that tool is made shorter: the longest that
+clears them, as long as it still covers the bend to within one thickness at
+each end. The step then says "punch sections no longer than ..." or "die
+sections no longer than ..." for the setup. The die holder and bed run the
+press's length, so a wall hanging lower than the die still hits them (the
+step then suggests a taller die).
+
+**The gauge side.** Of the two ways round, the one with less of the part
+behind the die is preferred: the simpler side goes to the back gauge and the
+operator holds the bigger one. It outweighs turning the part round (so it
+is turned to get it) but not turning it over. Where the library has no shape for a tool, standard shapes are
 used -- fill in the shape columns for real answers, gooseneck punches above
 all.
 

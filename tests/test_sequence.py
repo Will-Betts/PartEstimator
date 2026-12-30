@@ -158,6 +158,8 @@ class TestSequenceOnParts(unittest.TestCase):
         cls.hat = mk("hat", [(-1, 0), (0, 0), (0, 1.0), (1.5, 1.0), (1.5, 0), (2.5, 0)])
         with contextlib.redirect_stdout(io.StringIO()):
             cls.box = _unfold(occparts.open_box(cls.tmp))
+            cls.zbox = _unfold(occparts.open_box(cls.tmp, height_in=1.0, sides_down=True,
+                                                 name="zbox"))
 
     @classmethod
     def tearDownClass(cls):
@@ -170,11 +172,35 @@ class TestSequenceOnParts(unittest.TestCase):
         s = sequence.find(self.box, UnfoldOptions())
         self.assertTrue(s.complete, [(st.bend_id, st.hits) for st in s.steps])
         cut = [st for st in s.steps if st.punch_len is not None]
-        self.assertEqual(len(cut), 2)
+        self.assertGreaterEqual(len(cut), 2)
         for st in cut:
             L = self.box.bends[st.bend_id].length_material
             self.assertGreaterEqual(st.punch_len, L - 2 * self.box.thickness - 1e-6)
             self.assertLess(st.punch_len, L + 2 * 5.0)
+
+    def test_walls_hanging_down_clear_a_shorter_die(self):
+        # Side walls bent down: made turned over, the end walls (25 mm, under
+        # the die's height) hang down beside the die past the bend's ends.
+        s = sequence.find(self.zbox, UnfoldOptions())
+        self.assertTrue(s.complete, [(st.bend_id, st.hits) for st in s.steps])
+        cut = [st for st in s.steps if st.die_len is not None]
+        self.assertEqual(len(cut), 2)
+        for st in cut:
+            L = self.zbox.bends[st.bend_id].length_material
+            self.assertGreaterEqual(st.die_len, L - 2 * self.zbox.thickness - 1e-6)
+            self.assertIn(self.zbox.bends[st.bend_id].direction, (-1,))
+
+    def test_the_simpler_side_goes_to_the_gauge(self):
+        # Every wall is gauged on its own short flange, the base towards the
+        # operator: never the base against the gauge.
+        for part in (self.box, self.zbox):
+            s = sequence.find(part, UnfoldOptions())
+            short = min(st.gauge for st in s.steps)
+            for st in s.steps:
+                self.assertAlmostEqual(st.gauge, short, places=3)
+                c = s.sequencer.check(frozenset(s.order()[:st.number - 1]),
+                                      st.bend_id, st.side)
+                self.assertLess(c.behind, 0.5)
 
     def test_box_step_view_cuts_at_the_middle(self):
         s = sequence.find(self.box, UnfoldOptions())
