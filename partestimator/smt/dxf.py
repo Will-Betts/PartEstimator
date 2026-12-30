@@ -4,14 +4,14 @@ What is in the file, and nothing else:
 
     OUTLINE   outer profile of the blank        (continuous)
     HOLES     every internal cutout             (continuous)
-    BEND      every bend centreline, one layer:
+    BEND      every bend centerline, one layer:
                   bend UP   -> linetype DASHED
                   bend DOWN -> linetype PHANTOM
 
     BEND_NOTES  one TEXT per bend line: direction, angle, the radius it is
                 formed at and the punch / die that form it, e.g.
                     UP 90° R0.062 [P-1/16 / V0.50]
-                ([CAD] at the modelled radius, [MANUAL] for a hand value)
+                ([CAD] at the modeled radius, [MANUAL] for a hand value)
 
     The drawing layers (Settings > "DXF drawing layers", on by default):
 
@@ -34,7 +34,7 @@ Its coordinates were in fact right -- an L-bracket's outline read back at
 exactly the developed blank size -- but the file around them was not a clean
 inch drawing:
 
-  * `ezdxf.new(setup=True)` with ezdxf's default `units=6` (METRES) built the
+  * `ezdxf.new(setup=True)` with ezdxf's default `units=6` (METERS) built the
     whole template -- text styles, dimension styles, linetype patterns, the
     paper-space layout -- for a metric drawing, and only afterwards was
     $INSUNITS overwritten. The file declared one unit in its header and was
@@ -61,7 +61,7 @@ from pathlib import Path
 from .model import Part
 from .units import INCH, MM_PER_INCH
 
-LAYER_COLOURS = {
+LAYER_COLORS = {
     "OUTLINE": 7,   # white/black
     "HOLES": 5,     # blue
     "BEND": 1,      # red
@@ -153,9 +153,9 @@ def new_inch_document(ezdxf):
     for name, (desc, pattern) in LINETYPES.items():
         if name not in doc.linetypes:
             doc.linetypes.add(name, pattern=pattern, description=desc)
-    for name, colour in LAYER_COLOURS.items():
+    for name, color in LAYER_COLORS.items():
         if name not in doc.layers:
-            doc.layers.add(name, color=colour)
+            doc.layers.add(name, color=color)
     return doc
 
 
@@ -164,7 +164,7 @@ def export_dxf(part: Part, path: str | Path, exact: bool = True, unit=None,
     """Write the flat pattern to DXF, in inches.
 
     `unit` is accepted for compatibility with older callers and IGNORED: the
-    DXF is always inches. Geometry is millimetres internally and is divided by
+    DXF is always inches. Geometry is millimeters internally and is divided by
     25.4 exactly once, here, on the way out.
 
     The drawing layers need the options the flat was built with (`opts`), so
@@ -238,7 +238,7 @@ def _collect_face_exact(ops: list, profile, scale: float) -> None:
     from OCP.TopoDS import TopoDS
     from OCP.TopTools import TopTools_IndexedMapOfShape
 
-    from .occ.topo import discretise_edge, edge_has_curve
+    from .occ.topo import discretize_edge, edge_has_curve
 
     outer = BRepTools.OuterWire_s(profile)
     wires = TopTools_IndexedMapOfShape()
@@ -270,9 +270,9 @@ def _collect_face_exact(ops: list, profile, scale: float) -> None:
                 circ = curve.Circle()
                 c = circ.Location()
                 r = circ.Radius()
-                centre = (c.X() * scale, c.Y() * scale)
+                center = (c.X() * scale, c.Y() * scale)
                 if math.hypot(p1.X() - p0.X(), p1.Y() - p0.Y()) < 1e-9:
-                    ops.append(lambda m, c=centre, r=r * scale, d=attrs:
+                    ops.append(lambda m, c=center, r=r * scale, d=attrs:
                                m.add_circle(c, r, dxfattribs=d))
                 else:
                     a0 = math.degrees(math.atan2(p0.Y() - c.Y(), p0.X() - c.X()))
@@ -281,11 +281,11 @@ def _collect_face_exact(ops: list, profile, scale: float) -> None:
                     # down runs the other way, so swap the end angles.
                     if circ.Axis().Direction().Z() < 0:
                         a0, a1 = a1, a0
-                    ops.append(lambda m, c=centre, r=r * scale, a0=a0, a1=a1, d=attrs:
+                    ops.append(lambda m, c=center, r=r * scale, a0=a0, a1=a1, d=attrs:
                                m.add_arc(c, r, a0, a1, dxfattribs=d))
             else:
                 pts = [(float(p[0]) * scale, float(p[1]) * scale)
-                       for p in discretise_edge(edge)]
+                       for p in discretize_edge(edge)]
                 if len(pts) >= 2:
                     ops.append(lambda m, pts=pts, d=attrs:
                                m.add_lwpolyline(pts, dxfattribs=d))

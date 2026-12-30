@@ -159,7 +159,7 @@ class TestSteering(unittest.TestCase):
         from partestimator.smt.tooling import pair_risk
 
         # Bottoming forms the tip's radius in either die, so only the load
-        # and the preferred V/t (set to favour the narrow one) tell them apart.
+        # and the preferred V/t (set to favor the narrow one) tell them apart.
         b = bend(0.062)
         b.length_material = 1000.0
         lib2 = Library([Punch("P062", 0.062 * IN)],

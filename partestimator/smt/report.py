@@ -229,7 +229,7 @@ class Report:
     #: appear on a setup sheet: "12 x hole 6.500 mm dia".
     features: list[tuple[str, int]] = field(default_factory=list)
     is_blank: bool = False
-    #: Degrees the blank was turned to minimise its envelope, and the fraction
+    #: Degrees the blank was turned to minimize its envelope, and the fraction
     #: of bounding-box area that saved.
     orient_deg: float = 0.0
     orient_saving: float = 0.0
@@ -255,7 +255,7 @@ class Report:
         path.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
         return path
 
-    unit: object = None          # smt.units.Unit; None means millimetres
+    unit: object = None          # smt.units.Unit; None means millimeters
 
     def to_text(self) -> str:
         from .units import MM

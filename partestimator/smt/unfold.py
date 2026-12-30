@@ -319,7 +319,7 @@ def _flat_bend_record(
     sign = 1.0
     if bend.axis_x_dir is not None:
         # Where the bend meets each flange, in the cylinder's own angular
-        # parametrisation. Developing outward from the parent's tangent line
+        # parametrization. Developing outward from the parent's tangent line
         # toward the child's fixes both the origin and the direction of u.
         u_tangent = _tangent_angle(bend, n_p, o_p)
         u_child = _tangent_angle(bend, n_c, o_c)

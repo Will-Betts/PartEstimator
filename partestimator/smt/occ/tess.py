@@ -89,7 +89,7 @@ LINEAR_QUALITY = 1500.0
 #: v11 used 4 degrees and 90 segments per hole, which is finer than anything is
 #: visible at and cost roughly double the triangles on every curved face. The
 #: silhouette of a curve is what the eye judges, and 45 segments is already past
-#: the point where a corner can be seen on a hole a few millimetres across.
+#: the point where a corner can be seen on a hole a few millimeters across.
 ANGULAR_DEFLECTION = 0.14
 
 
@@ -132,7 +132,7 @@ class FaceRender:
 
 @dataclass
 class Scene:
-    """Everything the 3D view draws, in millimetres, in model coordinates."""
+    """Everything the 3D view draws, in millimeters, in model coordinates."""
 
     vertices: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
     triangles: np.ndarray = field(
@@ -164,7 +164,7 @@ class Scene:
         lo, hi = self.bounds()
         return hi - lo
 
-    def centre(self) -> np.ndarray:
+    def center(self) -> np.ndarray:
         lo, hi = self.bounds()
         return 0.5 * (lo + hi)
 

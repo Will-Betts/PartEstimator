@@ -4,7 +4,7 @@ The shipped CSVs are tuned over time, so a test that pins an exact number
 against them breaks every time someone recalibrates. The arithmetic tests
 therefore run against a small synthetic rate table and shop profile whose
 values are fixed here; the shipped data files are exercised separately for
-validity and for qualitative behaviour (ordering, monotonicity).
+validity and for qualitative behavior (ordering, monotonicity).
 """
 from __future__ import annotations
 

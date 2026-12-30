@@ -1,5 +1,5 @@
 """The sheet metal window, driven as a user would: open a bent part, switch
-views and colouring, recompute, pick the sheet face, export, cancel, and the
+views and coloring, recompute, pick the sheet face, export, cancel, and the
 ways each can fail.
 
 Needs the CAD kernel and Qt; skipped in the light CI environment.
@@ -77,13 +77,13 @@ class TestSheetWindow(unittest.TestCase):
         self.assertIsNone(w.opts.sheet_face)           # a new file forgets the picked face
         self.assertIn("bend", w.activity.toPlainText())
 
-    def test_views_colour_and_box(self):
+    def test_views_color_and_box(self):
         self.open()
         w = self.w
         w.show_view("flat")
         self.assertEqual(w._current_view, "flat")
-        w._colour_toggled(False)
-        self.assertFalse(w._colour_pref["flat"])
+        w._color_toggled(False)
+        self.assertFalse(w._color_pref["flat"])
         w.show_view("folded")
         w.show_view("no such view")                     # falls back to one there is
         # A box that does not sit snug on the blank says so.
@@ -156,8 +156,8 @@ class TestSheetWindow(unittest.TestCase):
 
     def test_failures(self):
         w = self.w
-        w._failed("Cancelled.", "")
-        self.assertEqual(w.statusBar().currentMessage(), "Cancelled.")
+        w._failed("Canceled.", "")
+        self.assertEqual(w.statusBar().currentMessage(), "Canceled.")
         with mock.patch.object(QMessageBox, "critical") as crit:
             w._failed("Exploded", "Traceback: ...")
         crit.assert_called_once()
@@ -252,7 +252,7 @@ class TestLegendAndRun(unittest.TestCase):
         texts = [legend._lay.itemAt(i).widget().text() for i in range(legend._lay.count())
                  if legend._lay.itemAt(i).widget() is not None]
         self.assertIn("bend", texts)
-        self.assertIn("NOT RECOGNISED", texts)
+        self.assertIn("NOT RECOGNIZED", texts)
         legend.show_roles(set())
 
     def test_run(self):

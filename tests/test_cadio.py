@@ -270,7 +270,7 @@ class TestMeshReaders(Tmp):
     def test_gltf_and_glb(self):
         p, t = box_tris()
         write_gltf(self.tmp / "b.gltf", p, t, translate=(1.0, 0.0, 0.0))
-        self.check(self.tmp / "b.gltf", shift=(1, 0, 0), scale=1000.0)    # metres
+        self.check(self.tmp / "b.gltf", shift=(1, 0, 0), scale=1000.0)    # meters
         write_glb(self.tmp / "b.glb", p, t)
         self.check(self.tmp / "b.glb", scale=1000.0)
         # An external .bin buffer, and a node matrix in place of TRS.
@@ -387,7 +387,7 @@ class TestMassProperties(unittest.TestCase):
         self.assertAlmostEqual(props.volume_mm3, 8.0)
         self.assertAlmostEqual(props.surface_area_mm2, 28.0)
         np.testing.assert_allclose(props.centroid_mm, [7.0, 6.0, 5.5])
-        # A box's inertia about its centre: V/12 (b^2 + c^2) etc.
+        # A box's inertia about its center: V/12 (b^2 + c^2) etc.
         want = np.diag([8 / 12 * (4 + 1), 8 / 12 * (16 + 1), 8 / 12 * (16 + 4)])
         np.testing.assert_allclose(props.inertia_tensor_about_centroid, want, atol=1e-9)
         self.assertTrue(health["watertight"])

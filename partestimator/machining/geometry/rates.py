@@ -22,7 +22,7 @@ Two kinds of row, and the distinction matters:
     They bound MRR by what the tool will actually take.
 
 The estimator takes the MINIMUM of the two bounds. That matters more
-than it sounds: on a 25 hp 40-taper cutting aluminium, the power bound
+than it sounds: on a 25 hp 40-taper cutting aluminum, the power bound
 works out near 70 in^3/min while the tool bound is near 20, so the
 machine is nowhere near its power limit and quoting the power figure
 would overstate the rate three-fold. In titanium the two converge.

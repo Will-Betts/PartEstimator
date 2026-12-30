@@ -112,11 +112,11 @@ class TestGrainWins(unittest.TestCase):
         )
 
 
-class TestAsModelled(unittest.TestCase):
-    def test_as_modelled_leaves_it_exactly_where_it_was(self):
+class TestAsModeled(unittest.TestCase):
+    def test_as_modeled_leaves_it_exactly_where_it_was(self):
         pts = turned(RECT, 30.0)
         self.assertAlmostEqual(
-            orient.choose_angle(pts, mode="as_modelled"), 0.0, places=9
+            orient.choose_angle(pts, mode="as_modeled"), 0.0, places=9
         )
 
 

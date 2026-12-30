@@ -57,10 +57,10 @@ def box_in_frame(points, axes) -> OrientedBox:
     proj = pts @ a.T
     lo, hi = proj.min(axis=0), proj.max(axis=0)
     extents = hi - lo
-    centre = ((lo + hi) / 2.0) @ a
-    return OrientedBox(kind="rectilinear", center_mm=centre, axes=a, extents_mm=extents,
+    center = ((lo + hi) / 2.0) @ a
+    return OrientedBox(kind="rectilinear", center_mm=center, axes=a, extents_mm=extents,
                        volume_mm3=float(np.prod(extents)),
-                       corners_mm=_box_corners(centre, a, extents))
+                       corners_mm=_box_corners(center, a, extents))
 
 
 def sorted_frame(box: OrientedBox) -> np.ndarray:
@@ -198,7 +198,7 @@ def ray_box_face(origin, direction, box: OrientedBox, extents=None):
     """Which face of `box` a ray enters by: (axis index, +1 or -1), or None.
 
     `extents` overrides the box's own, for a stock drawn larger than the
-    part but on the same centre and axes.
+    part but on the same center and axes.
     """
     a = np.asarray(box.axes, dtype=float)
     half = np.asarray(box.extents_mm if extents is None else extents, dtype=float) / 2.0

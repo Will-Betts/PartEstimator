@@ -11,7 +11,7 @@ hole. That is wrong for anything but the simplest drilled hole:
   * A blind hole's drill point is a cone; without it, blind holes were
     indistinguishable from through holes.
 
-So a hole is modelled here as a STACK of co-axial features along one axis
+So a hole is modeled here as a STACK of co-axial features along one axis
 line -- cylindrical steps, plus any cones and any capping plane -- which
 is then classified end to end:
 
@@ -230,7 +230,7 @@ def _split_axial_runs(group, ref_point, ref_dir):
     Two features belong to the same hole only if their axial spans touch or
     overlap (within AXIAL_GAP_TOLERANCE_MM). A real gap means there is
     something -- material or free space -- between them, so they are
-    separate holes that happen to share a centreline.
+    separate holes that happen to share a centerline.
     """
     if len(group) <= 1:
         return [group]

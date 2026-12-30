@@ -336,7 +336,7 @@ class TestReliefAtTheFormedRadius(unittest.TestCase):
         found = [f for f in find_problems(self.part, UnfoldOptions(material="CRS"), self.fl)
                  if f.code == "no_relief"]
         self.assertEqual(len(found), 2)
-        self.assertIn("wider than modelled", found[0].text)
+        self.assertIn("wider than modeled", found[0].text)
         self.assertIn("further than now", found[0].text)
 
     def test_a_smaller_radius_needs_no_more(self):

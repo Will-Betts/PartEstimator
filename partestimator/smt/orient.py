@@ -38,7 +38,7 @@ it, and a tight bend with the grain will crack material that would have survived
 across it. If a grain direction is set, the blank may only be placed square to
 it, so the choice collapses to 0 or 90 degrees and the minimum-area rectangle
 does not get a vote. That is a real constraint from the material, not a
-limitation of the code, and the tool should not quietly optimise past it.
+limitation of the code, and the tool should not quietly optimize past it.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ import numpy as np
 from . import geom
 
 #: How the blank is turned before it is measured and exported.
-MODES = ("min_area", "as_modelled", "grain")
+MODES = ("min_area", "as_modeled", "grain")
 
 
 def rotation_2d(angle: float) -> np.ndarray:
@@ -130,11 +130,11 @@ def choose_angle(
     """
     if grain_deg is not None:
         return grain_angle(pts_2d, grain_deg)
-    if mode == "as_modelled":
+    if mode in ("as_modeled", "as_modelled"):     # the older spelling still works
         return 0.0
     if mode == "grain":
         # Asked for grain alignment without saying which way. Nothing to align
-        # to, so leave it as modelled rather than guess a rolling direction.
+        # to, so leave it as modeled rather than guess a rolling direction.
         return 0.0
     return min_area_angle(pts_2d)
 

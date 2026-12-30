@@ -64,7 +64,7 @@ class Flange:
     # plane sits one thickness away.
     origin_b: np.ndarray | None = None
 
-    # Discretised boundary loops of each face, in 3D world coordinates, outer
+    # Discretized boundary loops of each face, in 3D world coordinates, outer
     # wire first. Extracted ONCE at detection time and cached here.
     #
     # This is what makes the live K-factor slider possible. Detection does not
@@ -213,7 +213,7 @@ class Bend:
     inner_face: Any = None
     outer_face: Any = None
 
-    # The cylinder's own parametrisation, and the real trimmed boundary of its
+    # The cylinder's own parametrization, and the real trimmed boundary of its
     # inner face. Together these let the bend zone be DEVELOPED rather than
     # approximated by a rectangle -- see geom.develop_cylinder.
     axis_x_dir: np.ndarray | None = None
@@ -269,20 +269,20 @@ class Hole:
     """A through feature, reported for pierce count and cut length."""
 
     id: int
-    centre: np.ndarray
+    center: np.ndarray
     diameter: float | None        # None for non-circular cutouts
     perimeter: float
     flange_id: int | None = None
 
     def __post_init__(self) -> None:
-        self.centre = np.asarray(self.centre, dtype=float)
+        self.center = np.asarray(self.center, dtype=float)
 
 
 @dataclass
 class FlatPattern:
     """The developed blank."""
 
-    # Outer boundary and hole boundaries as 2D polylines (already discretised
+    # Outer boundary and hole boundaries as 2D polylines (already discretized
     # for reporting; the exact geometry lives on `face`).
     outline: list[np.ndarray] = field(default_factory=list)
     holes: list[np.ndarray] = field(default_factory=list)
@@ -315,13 +315,13 @@ class Part:
     material: str = "CRS"
 
     # Thickness as MEASURED from the geometry. This is what detection and the
-    # bend allowances use. `nominal_thickness` is the nearest catalogue gauge and
+    # bend allowances use. `nominal_thickness` is the nearest catalog gauge and
     # is for reporting only -- it must never be fed back into a geometric test.
     measured_thickness: float = 0.0
     nominal_thickness: float | None = None
 
     # What unit the source file declared: "mm", "in" or None if undeclared.
-    # Geometry is always stored in millimetres regardless.
+    # Geometry is always stored in millimeters regardless.
     file_units: str | None = None
 
     # Why detection accepted or rejected each candidate. See occ.detect.Funnel.
@@ -343,9 +343,9 @@ class Part:
     #: B-rep face index the user nominated as the sheet surface, if any.
     sheet_face: int | None = None
 
-    # How far the flat pattern was turned to minimise its bounding box, in
+    # How far the flat pattern was turned to minimize its bounding box, in
     # radians. Recorded so the number on screen can be explained, and so the
-    # rotation can be undone if you need the blank in its modelled orientation.
+    # rotation can be undone if you need the blank in its modeled orientation.
     flat_rotation: float = 0.0
     #: Fraction of bounding-box area that rotation saved.
     flat_rotation_saving: float = 0.0

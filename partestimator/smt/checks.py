@@ -265,14 +265,14 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
             how = b.tool.name if b.tool is not None else "the hand-entered radius"
             add(CAUTION, "tool_mismatch",
                 f"bend {n}: formed at R{unit.length(r, False)} ({how}) but "
-                f"modelled at R{unit.length(b.r_inner, False)} -- more than "
+                f"modeled at R{unit.length(b.r_inner, False)} -- more than "
                 f"{unit.length(opts.radius_match_tol)} apart. The flat holds the "
                 f"outside dimensions; the inside radius will not match the model.")
         if b.flat_width < 0:
             add(ERROR, "flat_overlap",
                 f"bend {n}: at R{unit.length(r, False)} the flanges overlap "
                 f"in the flat by {unit.length(-b.flat_width)}. The radius is much "
-                f"larger than modelled; check that the outside dimensions can "
+                f"larger than modeled; check that the outside dimensions can "
                 f"still be held.")
 
         # --- minimum inside radius, and the grain --------------------------
@@ -340,16 +340,16 @@ def _bend_checks(part, opts, flat, nums, frames) -> list[Finding]:
     # --- holes near bends --------------------------------------------------
     for h in part.holes:
         for b in sorted(part.bends.values(), key=lambda x: x.id):
-            d = distance_to_bend_zone(h.centre, b)
+            d = distance_to_bend_zone(h.center, b)
             zone = b.r_inner + 1.5 * t
             if d < zone:
                 xy = None
                 if flat is not None and h.flange_id is not None:
-                    p = flat.to_flat(part, h.flange_id, h.centre)
+                    p = flat.to_flat(part, h.flange_id, h.center)
                     xy = None if p is None else (float(p[0]), float(p[1]))
                 out.append(Finding(
                     CAUTION, "hole_near_bend",
-                    f"hole at {np.round(h.centre, 1).tolist()} sits {d:.1f} mm from "
+                    f"hole at {np.round(h.center, 1).tolist()} sits {d:.1f} mm from "
                     f"bend {nums.get(b.id, b.id)}, inside the {zone:.1f} mm deformation "
                     f"zone. It will distort into an oval. Move it, or pierce after "
                     f"forming.", (b.id,), xy or _at(frames.get(b.id)), (h.id,)))
@@ -492,7 +492,7 @@ def _geometry_checks(part, opts, flat, nums, frames) -> list[Finding]:
         if grow > 0.05 * t:
             wider = (f" Formed at R{unit.length(b.r_actual_or_cad, False)} rather than "
                      f"the CAD R{unit.length(b.r_inner, False)}, the bend zone is "
-                     f"{unit.length(2 * grow)} wider than modelled, and the relief "
+                     f"{unit.length(2 * grow)} wider than modeled, and the relief "
                      f"has to clear the zone actually formed.")
         if depth < 0.25 * t:
             if depth > -0.25 * t - grow and depth > -0.5 * t:

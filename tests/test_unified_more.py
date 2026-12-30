@@ -85,7 +85,7 @@ class TestUnifiedLogic(unittest.TestCase):
                           s.min_tabs, s.fixture_enabled), (0.12, 0.5, 0.375, 5, True))
         self.assertGreater(s.channel_depth_2_in, s.channel_depth_1_in)
 
-    def test_edit_settings_cancelled(self):
+    def test_edit_settings_canceled(self):
         before = self.w.settings.sheet_cutoff_in
         with mock.patch.object(self.mod.SettingsDialog, "exec", return_value=QDialog.Rejected):
             self.w.edit_settings()

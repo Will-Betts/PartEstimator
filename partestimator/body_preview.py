@@ -1,10 +1,10 @@
-"""A 3D look at every body of a multi-body file, before any is analysed.
+"""A 3D look at every body of a multi-body file, before any is analyzed.
 
 The body dialog lists the bodies by name and size; this shows them where
 the file places them, so the part can be told from the bolts and fixtures
 round it by eye. Turn the view by dragging, zoom with the wheel, and click a
 body to choose it. The chosen body is drawn solid blue and the rest as
-faint glass; with "All bodies" each body gets a colour of its own, matching
+faint glass; with "All bodies" each body gets a color of its own, matching
 the swatch beside its name in the list.
 
 The meshes are light (cadio.bodies.list_bodies(preview=True)): made in the
@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-#: One colour per body when they are all shown (repeats past ten).
+#: One color per body when they are all shown (repeats past ten).
 PALETTE = ("#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948",
            "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac")
 CHOSEN = "#1d4ed8"
@@ -31,13 +31,13 @@ def has_preview(bodies: list[dict]) -> bool:
     return any(len(b.get("preview_triangles", ())) for b in bodies)
 
 
-def body_colour(index: int) -> str:
+def body_color(index: int) -> str:
     return PALETTE[index % len(PALETTE)]
 
 
-def swatch(colour: str, size: int = 12) -> QIcon:
+def swatch(color: str, size: int = 12) -> QIcon:
     pix = QPixmap(size, size)
-    pix.fill(QColor(colour))
+    pix.fill(QColor(color))
     return QIcon(pix)
 
 
@@ -93,7 +93,7 @@ class BodyPreview(QWidget):
 
     # -- drawing ---------------------------------------------------------------
     def set_selected(self, index: int | None) -> None:
-        """Show body `index` chosen (None: all of them, each in its colour)."""
+        """Show body `index` chosen (None: all of them, each in its color)."""
         self.selected = index
         for actor in self._actors:
             self.plotter.remove_actor(actor)
@@ -102,7 +102,7 @@ class BodyPreview(QWidget):
             if mesh is None:
                 continue
             if index is None:
-                kw = {"color": body_colour(i), "opacity": 1.0}
+                kw = {"color": body_color(i), "opacity": 1.0}
             elif i == index:
                 kw = {"color": CHOSEN, "opacity": 1.0}
             else:
@@ -149,7 +149,7 @@ class BodyPreview(QWidget):
         actor = picker.GetActor()
         return self._actor_body.get(_key(actor)) if actor is not None else None
 
-    def body_at_centre(self) -> int | None:
+    def body_at_center(self) -> int | None:
         """The body in the middle of the view (for tests and checks)."""
         w, h = self.plotter.renderer.GetSize()
         return self.pick(w // 2, h // 2)

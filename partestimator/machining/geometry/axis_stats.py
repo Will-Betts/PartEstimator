@@ -3,7 +3,7 @@
 On a prismatic part, hole axes fall into a handful of discrete directions
 and a cluster count is the natural measure -- it equals the number of
 machine orientations. On a CONTOURED part where holes are normal to a
-curved surface, the axes form a *continuum*: neighbouring holes differ by
+curved surface, the axes form a *continuum*: neighboring holes differ by
 a fraction of a degree, and there is no natural gap to cluster on. Two
 consequences shaped this module.
 

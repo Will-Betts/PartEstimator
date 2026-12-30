@@ -2,7 +2,7 @@
 clearing, the custom library editor and its errors, and the orientation
 controls asked to act with nothing to act on.
 
-Needs Qt (and the extrusion catalogue, which is plain Python).
+Needs Qt (and the extrusion catalog, which is plain Python).
 """
 from __future__ import annotations
 

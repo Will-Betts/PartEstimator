@@ -1,4 +1,4 @@
-"""The guards in the extrusion catalogue and the stock rules: profiles that
+"""The guards in the extrusion catalog and the stock rules: profiles that
 cannot exist, duplicate and unreadable library files, empty point sets, and
 stock checks handed nothing. Plain Python.
 """

@@ -207,7 +207,7 @@ class TestNonRectangularBendZone(unittest.TestCase):
 class TestDevelopmentAgreesWithTheRectangleWhenItShould(unittest.TestCase):
     """A genuinely rectangular bend zone must develop to the old answer.
 
-    The development is a generalisation, not a replacement -- where the old
+    The development is a generalization, not a replacement -- where the old
     rectangle was right it has to stay right, or every previously correct part
     would shift.
     """

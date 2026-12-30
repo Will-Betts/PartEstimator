@@ -49,7 +49,7 @@ class TestRecommend(unittest.TestCase):
         # It forms the bend within tolerance and passes every pairing rule.
         self.assertLessEqual(best.diff, opts.radius_match_tol)
         self.assertEqual(pair_problems(bend, best.pair, part, mat, rules), [])
-        self.assertIn(best.pair.die.v_opening, (12.0, 16.0))          # catalogue V
+        self.assertIn(best.pair.die.v_opening, (12.0, 16.0))          # catalog V
         self.assertEqual(best.pair.die.angle, 88.0)
 
     def test_a_punch_for_the_die_you_have(self):

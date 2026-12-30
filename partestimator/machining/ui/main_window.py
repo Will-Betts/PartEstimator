@@ -379,7 +379,7 @@ class MainWindow(QMainWindow):
 
         self.chk_show_box = QCheckBox("Bounding box")
         self.chk_show_box.setChecked(False)
-        self.chk_show_box.setToolTip("Grey dashed outline of the selected bounding box.")
+        self.chk_show_box.setToolTip("Gray dashed outline of the selected bounding box.")
         self.chk_show_box.toggled.connect(self._on_overlay_toggled)
         layout.addWidget(self.chk_show_box)
 
@@ -1020,7 +1020,7 @@ class MainWindow(QMainWindow):
                        self._fixture_runner, self._access_runner):
             if runner is not None:
                 runner.cancel()
-        self.statusBar().showMessage("Cancelled.")
+        self.statusBar().showMessage("Canceled.")
 
     def _on_unit_changed(self, text: str):
         old_unit = self.display_unit
@@ -1291,7 +1291,7 @@ class MainWindow(QMainWindow):
         dlg = SaveToLibraryDialog(path.stem if existing is None else existing.part, fields,
                                   existing, est.door_to_door_minutes if est else None,
                                   lib.folder, self)
-        if not dlg.exec():                     # cancelled
+        if not dlg.exec():                     # canceled
             return
         fields.update(dlg.values())
         try:

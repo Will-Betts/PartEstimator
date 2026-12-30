@@ -12,7 +12,7 @@ Rebuild it after changing either.
 
 Everything is AS SHIPPED, whatever this PC has been set to: the shipped shop
 profile (no shop tuning), the shipped stock allowances and fixturing
-standard (not settings.json), and the built-in extrusion catalogue (no
+standard (not settings.json), and the built-in extrusion catalog (no
 custom library).
 
 Rendered by Qt's rich-text engine straight to PDF: no package beyond what
@@ -197,17 +197,17 @@ def build_html(L: Live) -> str:
     add('<p class="small"><b>As shipped.</b> Every setting, rate and worked example in this '
         "document uses the tool's shipped parameters: the published rate table, the shipped "
         "shop profile with no shop tuning, the default Settings, and the built-in extrusion "
-        "catalogue. A shop's own tuning and settings change the numbers, not the method.</p>")
+        "catalog. A shop's own tuning and settings change the numbers, not the method.</p>")
     add("<h2>Executive summary</h2>")
     add("<p><b>Part Estimator</b> is a desktop tool that reads a 3D model of a part and "
         "tells you how it will be made and roughly how long it will take. It runs entirely "
-        "on the user's PC, with no network connection and no licence server, and it keeps "
+        "on the user's PC, with no network connection and no license server, and it keeps "
         "everything in its own folder.</p>")
     add(bullets([
         "<b>One window, two tools.</b> Open a file and the tool decides whether the part is "
         "<b>sheet metal</b> (bent or flat blank at gauge thickness) or <b>machined</b>, and "
         "opens it on the matching tab. The user can override the decision.",
-        "<b>Sheet Metal tab:</b> recognises the bends, develops the flat pattern with "
+        "<b>Sheet Metal tab:</b> recognizes the bends, develops the flat pattern with "
         "K-factor bend allowances, sizes the sheet stock, and exports DXF, STEP and a "
         "report. <b>Machine flat</b> writes the flat as a STEP with an obround dogbone "
         "relief in every inside corner the minimum cut radius cannot reach, and opens it "
@@ -224,7 +224,7 @@ def build_html(L: Live) -> str:
         "one to estimate.",
     ]))
     add("<p><b>How the cycle time is reached, in one paragraph.</b> The part's geometry is "
-        "turned into quantities a machinist would recognise: the volume of stock outside the "
+        "turned into quantities a machinist would recognize: the volume of stock outside the "
         "part's convex envelope, the volume of its pockets, the area of its flat and round "
         "faces and of its freeform surfaces, and every hole with its diameter and depth. Each "
         "quantity is divided by a removal rate (cubic inches per minute, square inches per "
@@ -238,7 +238,7 @@ def build_html(L: Live) -> str:
         "parts are priced by a separate lathe model.</p>")
     add("<p><b>What it is and is not.</b> The estimate is a physically grounded starting "
         "point, not a quote engine trained on one shop's history. Out of the box it reflects "
-        "catalogue data and typical overheads. Accuracy for a given shop comes from the "
+        "catalog data and typical overheads. Accuracy for a given shop comes from the "
         "shop tuning library (section 10). The document says where each number comes from "
         "and which assumptions are loosest.</p>")
 
@@ -254,8 +254,8 @@ def build_html(L: Live) -> str:
         ["Shop settings", f"{len(P.values)} named settings in shop_profile.csv, each "
                           f"documented; any can be overridden by the shop's tuning."],
         ["Extrusions", f"{L.extrusions} standard profiles (angles, channels, tees, zees, "
-                       f"bulb angles, tubes, bars) plus a user catalogue." if L.extrusions
-         else "Standard aerospace and commercial profiles plus a user catalogue."],
+                       f"bulb angles, tubes, bars) plus a user catalog." if L.extrusions
+         else "Standard aerospace and commercial profiles plus a user catalog."],
         ["Checks", f"Machining self-test plus {L.tests} automated tests, run on every "
                    f"change; continuous integration on Windows and Linux, Python 3.11–3.13."],
     ], widths=[18, 82]))
@@ -271,7 +271,7 @@ def build_html(L: Live) -> str:
                         "thickness, and looks for brake bends. The part opens on the Sheet "
                         "Metal or Machining tab, with the reason shown in a banner.",
          "classify.py"],
-        ["3a. Sheet metal", "Bends recognised, flat pattern developed, DXF/STEP/report "
+        ["3a. Sheet metal", "Bends recognized, flat pattern developed, DXF/STEP/report "
                             "exported.", "smt/"],
         ["3b. Machining analysis", "In a worker process: tessellation, faces, holes, "
                                    "bounding boxes and cylinder, stock, extrusion fit, "
@@ -289,7 +289,7 @@ def build_html(L: Live) -> str:
     ], widths=[16, 62, 22]))
     add("<p>Heavy work always runs in a separate process. The CAD kernel does not release "
         "Python's interpreter lock, so a thread would freeze the window; a process keeps the "
-        "window responsive, can be cancelled at once, and a crash inside the kernel takes "
+        "window responsive, can be canceled at once, and a crash inside the kernel takes "
         "down only the worker.</p>")
 
     # -- files -----------------------------------------------------------------------
@@ -307,7 +307,7 @@ def build_html(L: Live) -> str:
     add("<p><b>Several bodies.</b> An assembly or multi-body export lists its bodies, named "
         "from the STEP assembly tree, with their sizes and volumes; the biggest is "
         "preselected. The chosen body is written to a STEP file of its own (in its assembly "
-        "position) and that file is classified and analysed, so every later stage sees only "
+        "position) and that file is classified and analyzed, so every later stage sees only "
         "that body. A selector beside the file name switches body without reopening. A "
         "mesh's separate pieces are its bodies. Beside the list, a 3D view shows every body "
         "where the file places it (a light mesh made while the file is read: one deflection "
@@ -343,7 +343,7 @@ def build_html(L: Live) -> str:
         f"through a face directly opposite (within 10°) count. The part is uniform when at "
         f"least 80% of the measured area lies within ±3% of one thickness and no more than "
         f"1% is thinner (a thinner region is a pocket or step). A bend is what the sheet "
-        f"metal tool's own detector recognises, so classification and unfolding cannot "
+        f"metal tool's own detector recognizes, so classification and unfolding cannot "
         f"disagree. The scan has a 20-second budget.</p>")
 
     # -- machining analysis --------------------------------------------------------------
@@ -410,7 +410,7 @@ def build_html(L: Live) -> str:
         "grows wherever it must to leave a frame round the channel (section 9).</p>")
     add("<p><b>Extrusion sections and fit.</b> A profile's section is drawn with its root "
         "fillet in every inside corner between two square faces (the standards' r; the "
-        "catalogue takes the wall thickness); toe radii are left out. Volume uses the "
+        "catalog takes the wall thickness); toe radii are left out. Volume uses the "
         "standard's listed area when there is one, else the drawn section's. The profile "
         "is fitted on points spread over the part's surface. Along each axis of the part's "
         "box it is tried either side up, either way across the part, and square to the "
@@ -423,8 +423,8 @@ def build_html(L: Live) -> str:
         "flagged.</p>")
     add("<p><b>Custom sizes.</b> The user can also enter any size of a shape. It snaps "
         "first to the smallest that holds the part: each leg as long as the part reaches "
-        "and each wall as thin as it allows (at least 1/32\"). Thickness and centring "
-        "are solved per shape, e.g. a tee's stem centred on the part's stem and its "
+        "and each wall as thin as it allows (at least 1/32\"). Thickness and centering "
+        "are solved per shape, e.g. a tee's stem centered on the part's stem and its "
         "flange symmetric about it. Every axis and way round is tried, and the least "
         "material wins. The size can be adjusted from there and saved to the custom "
         "library.</p>")
@@ -447,7 +447,7 @@ def build_html(L: Live) -> str:
         "<b>chip load</b> (inch per tooth) for a carbide end mill, a <b>unit power</b> "
         "(horsepower per cubic inch per minute), and drilling speed and feed. Every row in "
         "machining_rates.csv carries its published value, a derate (0.80 on speeds and feeds, "
-        "to move from catalogue to production) and the source URL. The tool set assumed is "
+        "to move from catalog to production) and the source URL. The tool set assumed is "
         f"a {ct.ROUGH_TOOL_DIA_IN:.3f}\" {ct.ROUGH_TOOL_FLUTES}-flute rougher at "
         f"{ct.ROUGH_RADIAL_FRACTION:.0%} radial and {ct.ROUGH_AXIAL_FRACTION:.0%} axial "
         f"engagement, a {ct.FINISH_TOOL_DIA_IN:.3f}\" finisher and a "
@@ -479,7 +479,7 @@ def build_html(L: Live) -> str:
          f"x engagement {r['engagement']:.0%} x pocket duty "
          f"{P.get('rough_pocket_duty'):.0%}/{r['duty']:.0%}"],
     ], widths=[26, 30, 44]))
-    add("<p>In aluminium the tool is the limit and horsepower is irrelevant; in titanium, "
+    add("<p>In aluminum the tool is the limit and horsepower is irrelevant; in titanium, "
         "Inconel and hard steels the two bounds converge and power starts to matter. Each "
         "term reports which bound won. The <b>duty factor</b> is the largest single "
         "correction in the model: a published rate is what a fully engaged tool sustains, "
@@ -563,11 +563,11 @@ def build_html(L: Live) -> str:
         "z-map does. For each setup direction (the stock's top and bottom, then its four "
         "sides, used only for what top and bottom cannot reach) the part is projected onto "
         "a grid: the <b>height map</b>, the highest point of the part over each cell. A "
-        "flat end mill of radius r cutting at level L can put its centre wherever no part "
-        "stands above L within r, and it sweeps everything within r of those centres:</p>")
+        "flat end mill of radius r cutting at level L can put its center wherever no part "
+        "stands above L within r, and it sweeps everything within r of those centers:</p>")
     add(eq("blocked = height map > L\n"
-           "centres = distance to blocked  >  r\n"
-           "swept   = distance to centres  <= r"))
+           "centers = distance to blocked  >  r\n"
+           "swept   = distance to centers  <= r"))
     add("<p>Flat faces and curved faces whose axis runs along a setup direction are sampled; a "
         "sample is finished by a tool when the tool sweeps its open side at its own height, "
         "no deeper than 3 tool diameters below the top. The 1/2\" finisher is tried first, "
@@ -616,7 +616,7 @@ def build_html(L: Live) -> str:
            "tap  = (depth x 0.75) / (tap_rpm x pitch) in, the same out, + overhead"))
     add("<p>Without the cycle overhead a 1/4\" hole half an inch deep would cost half a "
         "second; the real cycle is several seconds, and on a part with sixty holes that "
-        "is minutes. Tapped holes are recognised from standard tap-drill diameters (inch "
+        "is minutes. Tapped holes are recognized from standard tap-drill diameters (inch "
         "and metric coarse) within 0.004\"; the count can be overridden per part. Hole and "
         "tap time already include their own positioning, so the rapid allowance is not "
         "charged on them again.</p>")
@@ -729,14 +729,14 @@ def build_html(L: Live) -> str:
                         f"({P.get('lathe_max_rpm'):,.0f} rpm) clamps it. Power also caps rpm: "
                         "π D x DOC x ipr x rpm ≤ hp_eff / unit power. Divided by turn duty "
                         f"({P.get('turn_rough_duty'):.0%})."],
-        ["Facing", "Both ends to the centre: ∫ dr / (ipr x rpm(r)), with the same "
-                   "constant-speed-then-clamp behaviour toward the centre."],
+        ["Facing", "Both ends to the center: ∫ dr / (ipr x rpm(r)), with the same "
+                   "constant-speed-then-clamp behavior toward the center."],
         ["ID boring", f"Axial holes over {P.get('turn_bore_above_in'):.2f}\" drilled to that "
                       "size, then bored out pass by pass."],
         ["Finish turning", "Turned area (OD, bores, faces) at the feed the Ra target allows: "
                            "Ra = f² / (32 r_nose), with r_nose = 1/32\" and the theoretical Ra "
                            f"taken {P.get('turn_ra_practical_factor'):.1f}x finer than the "
-                           "target; capped at the catalogue finishing feed; rate 12 x sfm x f "
+                           "target; capped at the catalog finishing feed; rate 12 x sfm x f "
                            "in²/min."],
         ["Live-tool milling", "What the turned envelope holds that the part does not (flats, "
                               f"slots, cross features), at the live tool's "
@@ -778,7 +778,7 @@ def build_html(L: Live) -> str:
         "<b>Tabs.</b> 0.060\" x 0.250\", one per 4\" of outline (at least three), placed on "
         "straight walls away from corners, each at the height where the part's wall actually "
         "meets the outline, and only where it connects to solid material.",
-        "<b>Stock.</b> The part is centred; the plate grows to the next 1/4\" to leave at "
+        "<b>Stock.</b> The part is centered; the plate grows to the next 1/4\" to leave at "
         "least a 1/4\" frame, plus the vise grip and clearance on the clamped edge.",
         "<b>Estimate.</b> Only the facing, the channel (at 35% of the open rate) and what lies "
         "inside it are removed; operations come from the procedure; the 180° turn and the "
@@ -789,9 +789,9 @@ def build_html(L: Live) -> str:
 
     # -- tuning -----------------------------------------------------------------------------
     add("<h2>10. Making it the shop's number</h2>")
-    add("<p>No catalogue knows a shop's machines, fixtures and programmers. The <b>shop "
+    add("<p>No catalog knows a shop's machines, fixtures and programmers. The <b>shop "
         "tuning library</b> closes the gap. Parts the shop has run are added (their geometry "
-        "is analysed once and captured as a few kilobytes; the CAD files are not kept) with "
+        "is analyzed once and captured as a few kilobytes; the CAD files are not kept) with "
         "the inputs they were run with and the <b>measured door-to-door minutes</b>. The fit "
         "then adjusts a chosen set of shop settings. The library lives in the tool's "
         "folder (nothing is written outside it); a new copy of the tool finds the library of "
@@ -807,7 +807,7 @@ def build_html(L: Live) -> str:
         "hole multiplier, deep pockets the roughing multiplier, curved and contoured parts the "
         "ball-nose multiplier. A setting no part relies on stays at its shipped value, and "
         "the report says so.</p>")
-    add(eq("minimise  Σ parts    ρ( ln(estimate / measured) / 0.25 )²\n"
+    add(eq("minimize  Σ parts    ρ( ln(estimate / measured) / 0.25 )²\n"
            "        + Σ settings ( ln(value / shipped) / σ )²     σ = ln 1.5 (Normal), "
            "ln 3 (Loose), ln 1.2 (Firm)"))
     add(bullets([
@@ -868,10 +868,10 @@ def build_html(L: Live) -> str:
         "moves finishing, not the 63 µin factor.",
         "Per-part overhead is not a candidate either: minutes added to every part alike "
         "pad the small ones and hide which kind of time is off.",
-        "The width is chosen by leave-one-out cross-validation on the estimate linearised at "
+        "The width is chosen by leave-one-out cross-validation on the estimate linearized at "
         "the current answer, where it is exact and costs one small solve: e₋ᵢ = eᵢ / (1 − hᵢᵢ), "
         "h the weighted ridge hat matrix. The full nonlinear fit follows, the estimate is "
-        "linearised again, and that repeats until the width settles.",
+        "linearized again, and that repeats until the width settles.",
         "The whole search is then repeated with each part left out and that part estimated "
         "by the result: the honest error for a new part. The standard settings are checked "
         "the same way and shown beside it; if the deep tune does not beat them, it says to "
@@ -910,7 +910,7 @@ def build_html(L: Live) -> str:
         "the lathe's speed does not pull the milled roughing factor with it.",
         "STEP files written with every face as a B-spline are read as the planes, "
         "cylinders, cones, spheres and tori they are (OCCT GeomConvert_SurfToAnaSurf, "
-        "0.001 mm), with neighbouring patches merged (ShapeUpgrade_UnifySameDomain); a "
+        "0.001 mm), with neighboring patches merged (ShapeUpgrade_UnifySameDomain); a "
         "rebuilt shape that is less valid or changes volume by more than 0.1% is dropped "
         "for the original. Records captured before this (analysis 7) whose surface is "
         "mostly spline are flagged for Refresh geometry.",
@@ -936,7 +936,7 @@ def build_html(L: Live) -> str:
     add("<h2>11. Sheet metal</h2>")
     add("<p>A <b>bend</b> is a pair of coaxial cylindrical faces whose radii differ by the "
         "thickness, tangent to the flanges they join, with the axis perpendicular to those "
-        "flanges' normals, tested locally against each bend's own neighbours. Coaxial pieces "
+        "flanges' normals, tested locally against each bend's own neighbors. Coaxial pieces "
         "split by a hole are merged first. Every other face gets a role: hole, countersink, "
         "chamfer, slot end, corner radius, cut edge, or formed (the only kind warned about, "
         "since it has no flat development).</p>")
@@ -955,8 +955,8 @@ def build_html(L: Live) -> str:
         "STEP, bend table and report.</p>")
     add("<h3>Inputs</h3>")
     add(table(["Input", "What it does"], [
-        ["Units", "Millimetres or inches, for every number shown and exported (the geometry "
-                  "is always held in millimetres)."],
+        ["Units", "Millimeters or inches, for every number shown and exported (the geometry "
+                  "is always held in millimeters)."],
         ["Material", "From the shared material library: density, tensile strength, minimum "
                      "bend radii (across and with the grain), the natural air-bend radius "
                      "and the K-factor curve."],
@@ -998,7 +998,7 @@ def build_html(L: Live) -> str:
                       "run in worker processes; the window stays responsive and can cancel."],
         ["Data", "machining_rates.csv (published, sourced, derated), shop_profile.csv (shop "
                  "limits and overheads, each with its reason), materials.csv (density, sheet "
-                 "properties, K curves), extrusion catalogues, settings.json (stock "
+                 "properties, K curves), extrusion catalogs, settings.json (stock "
                  "allowances, fixturing standard, sheet cutoff, mesh units)."],
         ["Privacy", "No network connection after install; nothing written outside the tool's "
                     "folder except the per-user cache of extracted bodies; logs record "
@@ -1066,7 +1066,7 @@ def build_html(L: Live) -> str:
     # -- limitations ---------------------------------------------------------------------------
     add("<h2>14. Assumptions and limits</h2>")
     add(bullets([
-        "Rates are catalogue data, derated and duty-corrected. The shipped estimate is a "
+        "Rates are catalog data, derated and duty-corrected. The shipped estimate is a "
         "starting point; the tuning library makes it a shop's number.",
         "One tool set is assumed (5/8\" rougher, 1/2\" finisher, 1/2\" ball). Strategy "
         "differences (high-efficiency roughing, special tools) show up as calibration.",

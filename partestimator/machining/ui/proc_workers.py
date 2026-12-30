@@ -206,7 +206,7 @@ class AnalysisRunner(QObject):
         self._process = None
         self._thread = None
         self._pump = None
-        self._cancelled = False
+        self._canceled = False
 
     # -------------------------------------------------------------- start
     def start_analysis(self, path: str, options: dict):
@@ -235,7 +235,7 @@ class AnalysisRunner(QObject):
         self._start(_child_step_export, (path, out_path, units))
 
     def _start(self, entry, args):
-        self._cancelled = False
+        self._canceled = False
         # The folder that CONTAINS the `partestimator` package, so the spawned child
         # can import partestimator.machining.geometry however it was launched.
         project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
@@ -280,7 +280,7 @@ class AnalysisRunner(QObject):
 
     # ------------------------------------------------------------- finish
     def _on_finished(self, result):
-        if self._cancelled:
+        if self._canceled:
             self._cleanup()
             self.done.emit()
             return
@@ -289,7 +289,7 @@ class AnalysisRunner(QObject):
         self.done.emit()
 
     def _on_failed(self, title, message):
-        if not self._cancelled:
+        if not self._canceled:
             self.failed.emit(title, message)
         self._cleanup()
         self.done.emit()
@@ -297,7 +297,7 @@ class AnalysisRunner(QObject):
     def cancel(self):
         """Hard-terminates the child. This is the whole point of using a
         process: it interrupts even a C++ call that ignores Python."""
-        self._cancelled = True
+        self._canceled = True
         if self._process is not None and self._process.is_alive():
             self._process.terminate()
         self._cleanup()

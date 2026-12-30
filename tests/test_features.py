@@ -1,7 +1,7 @@
 """Feature classification: the rules that let a dirty STEP file through.
 
 Every part in a real job carries countersunk holes, chamfered edges, slots and
-corner reliefs. Up to v5 those were unrecognised geometry and the tool said so
+corner reliefs. Up to v5 those were unrecognized geometry and the tool said so
 in a way that made a correct answer look wrong. These tests pin the rules that
 tell each of them apart -- and, more importantly, pin the cases that used to
 break, so they cannot come back.
@@ -227,7 +227,7 @@ class TestRoundFeatures(unittest.TestCase):
         """A bend that failed a gate must not be silently absorbed.
 
         This is the only misclassification that changes the blank length, so it
-        is reported as unrecognised rather than filed under something harmless.
+        is reported as unrecognized rather than filed under something harmless.
         """
         f = classify(
             sheet() + [cylinder(2, [0, 1, 0], [0, 0, 0], 4.0, math.pi / 2, 50.0,
@@ -235,7 +235,7 @@ class TestRoundFeatures(unittest.TestCase):
             self.adj, T, self.tol,
         )[2]
         self.assertIs(f.role, Role.UNKNOWN)
-        self.assertIn("unrecognised bend", f.reason)
+        self.assertIn("unrecognized bend", f.reason)
 
 
 class TestEdgeTreatments(unittest.TestCase):

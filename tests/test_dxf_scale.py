@@ -131,7 +131,7 @@ class TestDxfScale(unittest.TestCase):
         self.assertEqual(len(circles), 1)
         self.assertAlmostEqual(circles[0].dxf.radius * 2, 0.250, delta=TOL)
         # The hole sits 1.000 from the free end of the base leg and on the
-        # centreline of the 4.000 width -- in the flat, along the long axis.
+        # centerline of the 4.000 width -- in the flat, along the long axis.
         _sx, _sy, box = self._profile_size(doc)
         c = circles[0].dxf.center
         long_x = sx >= sy

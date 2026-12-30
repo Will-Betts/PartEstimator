@@ -13,8 +13,8 @@ flange. So the library is two lists, and the program builds the pairs:
                        width, height
 
 `units` (in or mm) applies to that row's lengths and to its rating: tons per
-foot on an inch row, tonnes per metre on a millimetre row -- the way American
-and European catalogues quote them. `angle` blank means 88 degrees, standard
+foot on an inch row, metric tons per meter on a millimeter row -- the way American
+and European catalogs quote them. `angle` blank means 88 degrees, standard
 tooling; `max_tons_per_ft` blank means no rating, so no check. Edit them in
 Excel or with Tooling... on the Bends tab.
 
@@ -139,7 +139,7 @@ DEFAULT_MATCH_TOL_MM = 0.030 * MM_PER_IN
 
 
 def _load_per_mm(rating: float | None, units: str) -> float | None:
-    """A catalogue rating (tons/ft or tonnes/m) as newtons per mm of bend."""
+    """A catalog rating (tons/ft or metric tons/m) as newtons per mm of bend."""
     if rating is None:
         return None
     if units == "in":
@@ -509,7 +509,7 @@ def pair_cautions(bend, pair: ToolPair, rules: Rules, method: str = "air") -> li
 
 def tip_fit(pair: ToolPair, radius: float, material=None, method: str = "air") -> float:
     """How far the punch tip is from the die's natural radius, as a fraction
-    of the bigger: 0 when they match, towards 1 for a knife edge in a wide V
+    of the bigger: 0 when they match, toward 1 for a knife edge in a wide V
     or a big round tip in a narrow one. Bottoming and coining form the tip's
     radius, so any tip fits. Without a material: how much sharper the tip is
     than the radius formed."""

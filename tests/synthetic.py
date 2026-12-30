@@ -214,12 +214,12 @@ def closed_box() -> Part:
 def twin_tab_flange() -> Part:
     """One bend line, TWO separate tabs on it. The v12 bug, as a fixture.
 
-    Modelled on a real part: a plate with a long bend across the top, but the
+    Modeled on a real part: a plate with a long bend across the top, but the
     flange material cut away in the middle so only two tabs stand up -- one at
     each end, each with a hole. The tabs are coplanar, share one bend axis, and
     are disconnected from each other.
 
-    Geometry, in millimetres:
+    Geometry, in millimeters:
 
         base            0 <= x <= 200, in z = 0, outward normal +Z
         bend            axis along X at (y = 0, z = R), 90 degrees

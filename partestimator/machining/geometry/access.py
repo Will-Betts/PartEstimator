@@ -18,13 +18,13 @@ So access is simulated, the way a CAM z-map simulation does it:
      sides) the part is projected onto a grid: the HEIGHT MAP, the highest
      point of the part over each cell, seen from the tool's side.
   2. A flat end mill of radius r coming down from that side can put its
-     centre wherever no part material within r stands above the level it is
+     center wherever no part material within r stands above the level it is
      cutting at. The ground it sweeps is everything within r of those
-     centres. At a given level L that is two distance transforms:
+     centers. At a given level L that is two distance transforms:
 
          blocked  = height map > L
-         centres  = distance to blocked  >  r
-         swept    = distance to centres  <= r
+         centers  = distance to blocked  >  r
+         swept    = distance to centers  <= r
 
      A prismatic part has a handful of distinct heights, and the answer only
      changes when L crosses one, so few levels are needed.
@@ -383,7 +383,7 @@ def _corner_residue(swept, blocked, r: float, cell: float) -> np.ndarray:
 
 
 def _outcomes(direction: _Direction, surface, samples, normals, test,
-              cell: float, cancelled=None, lenient=None) -> np.ndarray:
+              cell: float, canceled=None, lenient=None) -> np.ndarray:
     """Per sample, from this direction: the first tool (index) that finishes
     it within reach, LONG, or BLOCKED. Samples not `test`ed are UNTESTED.
 
@@ -432,7 +432,7 @@ def _outcomes(direction: _Direction, surface, samples, normals, test,
     # each level works on a window round its own samples.
     margin = int(math.ceil(2.0 * max(radii) / cell)) + 3
     for L in np.unique(level):
-        if cancelled is not None and cancelled():
+        if canceled is not None and canceled():
             break
         m = np.nonzero(level == L)[0]
         i0, i1 = max(int(cx[m].min()) - margin, 0), min(int(cx[m].max()) + margin + 1, nx)
@@ -449,10 +449,10 @@ def _outcomes(direction: _Direction, surface, samples, normals, test,
             todo = best > t                 # not yet finished by a bigger tool
             if not todo.any():
                 break
-            centres = dist > r - 0.5 * cell
-            if not centres.any():
+            centers = dist > r - 0.5 * cell
+            if not centers.any():
                 continue
-            swept = ndimage.distance_transform_edt(~centres) * cell <= r + 0.75 * cell
+            swept = ndimage.distance_transform_edt(~centers) * cell <= r + 0.75 * cell
             hit = swept[mx, my]
             corner = soft[m] & ~hit & todo
             if corner.any():
@@ -505,7 +505,7 @@ def _wall_passes(out: AccessResult, P, T, tri_face, axes, extents, q_tri, qn, qp
 
 
 def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(),
-            detailed: bool = False, cancelled=None) -> AccessResult:
+            detailed: bool = False, canceled=None) -> AccessResult:
     """Access for a part: `points`/`triangles` its mesh (mm), `tri_face` the
     face (index into `faces`) of each triangle, `axes`/`extents` the stock
     frame (rows of `axes` are its directions)."""
@@ -551,7 +551,7 @@ def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(
     primary = np.full(len(q), UNTESTED, dtype=np.int8)
     sides = np.full(len(q), UNTESTED, dtype=np.int8)
     for direction in _directions(axes, extents):
-        if cancelled is not None and cancelled():
+        if canceled is not None and canceled():
             break
         dn = qn @ direction.d
         floor = qplane & (dn > cos_p)
@@ -562,7 +562,7 @@ def analyze(points, triangles, tri_face, faces: FaceInfo, axes, extents, holes=(
             test &= (primary >= BLOCKED) & ~q_blend
             if not test.any():
                 continue
-        res = _outcomes(direction, surface, q, qn, test, cell, cancelled, lenient=qplane)
+        res = _outcomes(direction, surface, q, qn, test, cell, canceled, lenient=qplane)
         if not direction.primary:
             # Long reach from the side is a long tool down the length of the
             # part (an edge round seen end-on): not an end-mill job.

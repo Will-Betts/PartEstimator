@@ -92,7 +92,7 @@ class TestUChannel2D(unittest.TestCase):
 class TestDevelopmentPathEndToEnd(unittest.TestCase):
     """The developed bend must give the same blank the rectangle did.
 
-    Developing the real cylindrical face is a generalisation, not a
+    Developing the real cylindrical face is a generalization, not a
     replacement. Where the old rectangular strip was correct it has to stay
     correct to the last decimal, or every part that already worked would shift.
     """
@@ -192,7 +192,7 @@ class TestKSensitivity2D(unittest.TestCase):
         self.assertAlmostEqual(widths[0], widths[5], places=12)
 
 
-class TestFrameAgreement(unittest.TestCase):
+class TestFrameagerement(unittest.TestCase):
     def test_matches_occ_flat_frame(self):
         """model2d and occ.flatten must choose the same in-plane axes.
 

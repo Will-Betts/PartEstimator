@@ -101,7 +101,7 @@ class TestTangencyToleranceScaling(unittest.TestCase):
         )
 
     def test_scaling_does_not_admit_a_genuinely_wrong_standoff(self):
-        """Half a millimetre out on R50 is still not tangent."""
+        """Half a millimeter out on R50 is still not tangent."""
         r = 50.0
         self.assertFalse(
             cylinder_tangent_to_plane(

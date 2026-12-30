@@ -1,7 +1,7 @@
 """Edge cases of the geometry helpers: the 2D hull and enclosing circle, the
 sheet metal bend graph, STEP loading (missing, garbage, surfaces, several
 bodies), mesh extraction (untessellated, moved, older kernels) and hole
-probing (open arcs, cancelling, progress).
+probing (open arcs, canceling, progress).
 
 The hull and the graph are plain Python; the rest needs the CAD kernel.
 """
@@ -37,9 +37,9 @@ class TestHull2d(unittest.TestCase):
         self.assertEqual(len(self.h.convex_hull_2d(np.array([[0, 0], [0, 0], [1, 1]]))), 2)
         self.assertEqual(self.h.min_area_rectangle_2d(np.zeros((0, 2)), already_hulled=True)[0],
                          0.0)
-        area, centre, wh, _a = self.h.min_area_rectangle_2d(np.array([[2.0, 3.0]]))
-        self.assertEqual((area, tuple(centre), wh), (0.0, (2.0, 3.0), (0.0, 0.0)))
-        area, centre, wh, angle = self.h.min_area_rectangle_2d(np.array([[0, 0], [3.0, 4.0]]))
+        area, center, wh, _a = self.h.min_area_rectangle_2d(np.array([[2.0, 3.0]]))
+        self.assertEqual((area, tuple(center), wh), (0.0, (2.0, 3.0), (0.0, 0.0)))
+        area, center, wh, angle = self.h.min_area_rectangle_2d(np.array([[0, 0], [3.0, 4.0]]))
         self.assertEqual((area, wh), (0.0, (5.0, 0.0)))
         self.assertAlmostEqual(angle, np.arctan2(4, 3))
         same = np.array([[1.0, 1.0], [1.0, 1.0], [1.0, 1.0]])
@@ -218,9 +218,9 @@ class TestMeshUtils(unittest.TestCase):
         from OCP.TopoDS import TopoDS
 
         face = TopoDS.Face_s(TopExp_Explorer(moved, TopAbs_FACE).Current())
-        area, centre = self.m.face_area_and_centroid_from_triangulation(face)
+        area, center = self.m.face_area_and_centroid_from_triangulation(face)
         self.assertAlmostEqual(area, 100.0, places=6)
-        self.assertGreaterEqual(centre[0], 100.0 - 1e-6)
+        self.assertGreaterEqual(center[0], 100.0 - 1e-6)
 
     def test_older_kernel_accessors(self):
         # An older OCP has no Coord()/Get(): the per-component fallbacks.
@@ -301,7 +301,7 @@ class TestHoleProbe(unittest.TestCase):
         gone = next(h for h in holes if h not in kept)
         self.assertIn("not enclosed", gone.reject_reason)
         kept, stats = hole_probe.probe_holes(shape, holes, diag, should_cancel=lambda: True)
-        self.assertTrue(stats.cancelled)
+        self.assertTrue(stats.canceled)
         self.assertEqual(len(kept), len(holes))                  # nothing lost
         loose = SimpleNamespace(axis_direction=None, axis_point=None)
         kept, _s = hole_probe.probe_holes(shape, [loose], diag)

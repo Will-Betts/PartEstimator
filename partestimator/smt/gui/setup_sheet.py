@@ -70,13 +70,14 @@ class SheetInfo:
 
 
 #: Steps per BEND SEQUENCE page.
-STEP_ROWS = 4
+STEP_ROWS = 3
 #: The page 1 warnings box: its text height (in) and characters per line.
 WARN_BOX_IN, WARN_CHARS = 1.18, 120
 #: A WARNINGS page: its text height (in) and characters per line.
 WARN_PAGE_IN, WARN_PAGE_CHARS = 6.6, 190
-REFERENCE = ("FOR REFERENCE ONLY -- a recommended manufacturing plan. The engineering "
-             "drawing governs.")
+#: Across the top and bottom of every page: the sheet is a recommended
+#: manufacturing plan, and the engineering drawing governs.
+REFERENCE = "FOR REFERENCE ONLY"
 
 
 def _lines(f, chars) -> int:
@@ -112,21 +113,6 @@ def _pages(sequence, findings) -> list[tuple]:
     return out
 
 
-def _plan_extent(view):
-    """(lo, hi) of a plan view: the part, the tools and the gauge line."""
-    pts = [np.asarray(f[0], float) for f in view["faces"] if len(f[0])]
-    dh, dw = view["die"]
-    pts.append(np.array([[-dh, -dw], [dh, dw]]))
-    if view["gauge"] is not None:
-        pts.append(np.array([[0.0, -view["gauge"]]]))
-    allp = np.vstack(pts)
-    return allp.min(axis=0), allp.max(axis=0)
-
-
-def u_gauge(unit, g) -> str:
-    return f"GAUGE {unit.drawing_length(g)}"
-
-
 def _grain_text(opts) -> str:
     g = getattr(opts, "grain_deg", None)
     return "Not specified" if g is None else "Along arrow"
@@ -153,8 +139,9 @@ def write_setup_sheet(path, part, opts, flat, info: SheetInfo, findings=None,
                       sequence=None) -> Path:
     """Write the setup sheet to `path` (PDF). `flat` is the current Flat2D,
     `sequence` the bend sequence (sequence.Sequence; worked out if None).
-    Page 1: flat, bends in forming order, setups, warnings. Page 2, when
-    there is a sequence: a side view of every step."""
+    Page 1: flat, bends in forming order, setups, warnings. Then, when there
+    is a sequence, the BEND SEQUENCE pages; then, when page 1 cannot hold
+    them all, the WARNINGS pages."""
 
     from ..report import resolve_unit
 
@@ -197,24 +184,20 @@ def _paint_page(p, part, opts, flat, info, findings, unit, sequence, plan, i) ->
     else:
         _paint_warnings(p, part, opts, flat, info, findings, unit, sequence, pages,
                         i + 1, kind[1], kind[2])
-    _watermark(p)
+    _reference_bands(p, unit)
 
 
-def _watermark(p) -> None:
-    """FOR REFERENCE ONLY, large and faint across the page."""
-    p.save()
-    p.translate(PAGE_W_IN * DPI / 2.0, PAGE_H_IN * DPI / 2.0)
-    p.rotate(-28.0)
-    f = QFont("Arial")
-    f.setPointSizeF(52)
-    f.setBold(True)
-    p.setFont(f)
-    p.setPen(QColor(200, 30, 30, 38))
-    w, h = 13.0 * DPI, 1.4 * DPI
-    p.drawText(QRectF(-w / 2, -h / 2, w, h), Qt.AlignCenter, "FOR REFERENCE ONLY")
-    p.restore()
-
-
+def _reference_bands(p, unit) -> None:
+    """FOR REFERENCE ONLY across the top and the bottom of the page."""
+    pg = _Page(p, unit)
+    m = MARGIN_IN
+    for y in (0.1, PAGE_H_IN - 0.33):
+        r = QRectF(*pg.px(m, y, PAGE_W_IN - 2 * m, 0.22))
+        pg.pen("#c81a1a", 0.6)
+        pg.brush("#fdeaea")
+        p.drawRect(r)
+        pg.brush(None)
+        pg.text(r, REFERENCE, Qt.AlignCenter, size=9, bold=True, color="#c81a1a")
 
 def render_setup_sheet_image(part, opts, flat, info: SheetInfo, findings=None,
                              dpi: int = 150, sequence=None, page: int = 1):
@@ -316,22 +299,22 @@ class _Page:
         f.setBold(bold)
         self.p.setFont(f)
 
-    def pen(self, colour="#000000", width_pt=0.6, dash=False):
+    def pen(self, color="#000000", width_pt=0.6, dash=False):
 
-        pen = QPen(QColor(colour))
+        pen = QPen(QColor(color))
         pen.setWidthF(width_pt / 72.0 * DPI)
         if dash:
             pen.setStyle(Qt.DashLine)
         self.p.setPen(pen)
 
-    def brush(self, colour=None):
+    def brush(self, color=None):
 
-        self.p.setBrush(QBrush(QColor(colour)) if colour else Qt.NoBrush)
+        self.p.setBrush(QBrush(QColor(color)) if color else Qt.NoBrush)
 
-    def text(self, rect, s, align=None, size=8, bold=False, colour="#000000"):
+    def text(self, rect, s, align=None, size=8, bold=False, color="#000000"):
 
         self.font(size, bold)
-        self.pen(colour)
+        self.pen(color)
         self.p.drawText(rect, align if align is not None
                         else (Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap), s)
 
@@ -345,7 +328,7 @@ class _Page:
         self.pen("#1f3b57", 0.1)
         self.p.drawRect(bar)
         self.text(QRectF(bar.left() + 0.06 * DPI, bar.top(), bar.width(), bar.height()),
-                  s, size=8.5, bold=True, colour="#ffffff")
+                  s, size=8.5, bold=True, color="#ffffff")
         return QRectF(box.left() + 0.06 * DPI, bar.bottom() + 0.05 * DPI,
                       box.width() - 0.12 * DPI, box.bottom() - bar.bottom() - 0.1 * DPI)
 
@@ -453,7 +436,7 @@ class _Page:
             self.p.rotate(ang)
             self.text(QRectF(-w / 2, -0.16 * DPI, w, 0.14 * DPI),
                       self.unit.drawing_length(d.value), Qt.AlignCenter,
-                      size=7 if d.overall else 6.5, bold=d.overall, colour="#00677a")
+                      size=7 if d.overall else 6.5, bold=d.overall, color="#00677a")
             self.p.restore()
 
         # Grain arrow.
@@ -485,7 +468,7 @@ class _Page:
         self.text(QRectF(inner.left(), inner.top(), inner.width(), 0.2 * DPI),
                   f"Scale fits page.  Dimensions in {self.unit.label}, measured square "
                   f"to the bend lines.  Red dashed = bend UP, blue dashed = bend DOWN.",
-                  Qt.AlignRight | Qt.AlignVCenter, size=6, colour="#555555")
+                  Qt.AlignRight | Qt.AlignVCenter, size=6, color="#555555")
 
     def _arrow(self, tip, tail):
 
@@ -517,13 +500,14 @@ class _Page:
         letters = setup_letters(part)
         flagged = by_bend(findings)
         u = self.unit
-        cols = [("STEP", 0.12), ("BEND", 0.09), ("DIR", 0.11), ("ANGLE", 0.10),
-                ("R ACT", 0.09), ("SET", 0.06), ("PUNCH / DIE", 0.24), ("V", 0.09),
-                ("GAUGE", 0.10)]
+        L = u.label
+        cols = [("STEP", 0.11), ("BEND", 0.08), ("DIR", 0.10), ("ANGLE", 0.09),
+                (f"R ACT ({L})", 0.11), ("SET", 0.05), ("PUNCH / DIE", 0.22),
+                (f"V ({L})", 0.10), (f"GAUGE ({L})", 0.14)]
         rh = 0.19 * DPI
         y = inner.top()
 
-        def row(cells, bold=False, fill=None, colour="#000000"):
+        def row(cells, bold=False, fill=None, color="#000000"):
             nonlocal y
             x = inner.left()
             if fill:
@@ -535,7 +519,7 @@ class _Page:
                 w = frac * inner.width()
                 self.text(QRectF(x + 0.03 * DPI, y, w - 0.03 * DPI, rh), val,
                           Qt.AlignLeft | Qt.AlignVCenter, size=7, bold=bold or i == 0,
-                          colour=colour if i == 0 else "#000000")
+                          color=color if i == 0 else "#000000")
                 x += w
             self.pen("#bbbbbb", 0.3)
             self.p.drawLine(inner.left(), y + rh, inner.right(), y + rh)
@@ -557,75 +541,73 @@ class _Page:
             fill = None
             if mine:
                 fill = "#fde3e3" if any(f.severity == ERROR for f in mine) else "#fff1d6"
-            step, colour, gauge = "", "#000000", ""
+            step, color, gauge = "", "#000000", ""
             if st is not None:
                 how = {(True, True): "FLIP+TURN", (True, False): "FLIP",
                        (False, True): "TURN"}.get((st.flip, st.turn), "")
                 step = f"{st.number}  {how}".rstrip()
-                colour = "#c81a1a" if st.hits else "#1f3b57" if how else "#000000"
+                color = "#c81a1a" if st.hits else "#1f3b57" if how else "#000000"
                 gauge = u.drawing_length(st.gauge) if st.gauge is not None else ""
             row([step, str(nums[b.id]), r.direction, f"{r.angle_deg:.1f}°",
                  u.drawing_length(b.r_actual_or_cad), letters.get(b.id, ""),
                  tool_label(b), u.drawing_length(r.v_die), gauge],
-                fill=fill, colour=colour)
+                fill=fill, color=color)
         if ordered:
             self.text(QRectF(inner.left(), y + 0.02 * DPI, inner.width(), 2 * rh),
                       "FLIP: turn the part over first.  TURN: turn it end for end or "
-                      "round 90°.  GAUGE: die centre line to the part edge on the back "
+                      "round 90°.  GAUGE: die center line to the part edge on the back "
                       "gauge fingers.", Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
-                      size=6, colour="#333333")
+                      size=6, color="#333333")
 
     # -- the steps ------------------------------------------------------------------------
 
     def steps(self, box, part, opts, sequence, first=0, end=None):
-        """The BEND SEQUENCE table: a row per step, its plan view on the right."""
+        """The BEND SEQUENCE: a row per step -- the step's data stacked on the
+        left, its plan view as loaded, and the part after the bend in 3D."""
         from ..drawing import bend_numbers, setup_letters
-        from ..sequence import step_force, top_view
+        from ..sequence import step_force
         from ..tooling import tool_label
+        from . import step_views as sv
 
         steps = sequence.steps
         end = len(steps) if end is None else end
         inner = self.heading(
-            box, "BEND SEQUENCE  (plan view of each step as loaded: the bend line on "
-                 "the die, back gauge at the top, operator at the bottom)")
+            box, "BEND SEQUENCE  (drawing face = the side seen in the flat pattern on "
+                 "sheet 1.  Orange center line = this bend, yellow = what folds; solid = "
+                 "bent up, dashed = bent down)")
         nums = bend_numbers(part)
         letters = setup_letters(part)
         u = self.unit
-        cols = [("STEP", 0.05), ("SETUP", 0.055), ("BEND", 0.05), ("DIR", 0.05),
-                ("ANGLE", 0.065), ("GAUGE", 0.075), ("EST. FORCE", 0.08),
-                ("HANDLING / TOOLING", 0.175), ("PLAN VIEW", 0.40)]
+        fr = (0.17, 0.47, 0.36)
         head_h = 0.22 * DPI
         rh = (inner.height() - head_h) / STEP_ROWS
+        plan_w, plan_h = fr[1] * inner.width() - 0.1 * DPI, rh - 0.34 * DPI
+        after_w, after_h = fr[2] * inner.width() - 0.1 * DPI, rh - 0.2 * DPI
 
-        # One scale for every plan view, so the steps compare.
-        views = {}
-        for i in range(len(steps)):
-            try:
-                views[i] = top_view(sequence.sequencer, sequence, i) \
-                    if sequence.sequencer is not None else None
-            except Exception:  # noqa: BLE001
-                views[i] = None
-        vw = cols[-1][1] * inner.width() - 0.16 * DPI
-        vh = rh - 0.40 * DPI            # room for the gauge label and OPERATOR
-        scale = None
-        for v in views.values():
-            if v is None:
-                continue
-            lo, hi = _plan_extent(v)
-            span = np.maximum(hi - lo, 1e-6)
-            s = min(vw / span[0], vh / span[1])
-            scale = s if scale is None else min(scale, s)
+        # Every view of the sheet at one scale, plan and 3D each, so the
+        # steps compare.
+        geo = {}
+        if sequence.sequencer is not None:
+            for i in range(len(steps)):
+                try:
+                    state = sv.step_state(sequence, i)
+                    geo[i] = (state, sv.plan_geometry(part, state),
+                              sv.after_geometry(part, state))
+                except Exception:  # noqa: BLE001 -- a view is not worth the sheet
+                    geo[i] = None
+        ps = [sv.plan_scale(g[1], plan_w, plan_h) for g in geo.values() if g]
+        as_ = [sv.after_scale(g[2], after_w, after_h) for g in geo.values() if g]
+        plan_s, after_s = (min(ps) if ps else None), (min(as_) if as_ else None)
 
-        x = inner.left()
         self.pen("#e8edf2", 0.1)
         self.brush("#e8edf2")
         self.p.drawRect(QRectF(inner.left(), inner.top(), inner.width(), head_h))
         self.brush(None)
-        for name, frac in cols:
-            w = frac * inner.width()
-            self.text(QRectF(x + 0.04 * DPI, inner.top(), w - 0.04 * DPI, head_h), name,
+        x = inner.left()
+        for name, f in zip(("STEP", "PLAN VIEW (AS LOADED)", "AFTER THE BEND"), fr):
+            self.text(QRectF(x + 0.04 * DPI, inner.top(), f * inner.width(), head_h), name,
                       Qt.AlignLeft | Qt.AlignVCenter, size=7, bold=True)
-            x += w
+            x += f * inner.width()
         for k, i in enumerate(range(first, end)):
             st = steps[i]
             b = part.bends[st.bend_id]
@@ -635,99 +617,58 @@ class _Page:
                 self.brush("#fde3e3")
                 self.p.drawRect(QRectF(inner.left(), y, inner.width(), rh))
                 self.brush(None)
-            force = step_force(part, opts, b, u)
-            notes = [st.handling_text().upper() or "no handling", tool_label(b)]
-            for kind, L in (("punch", st.punch_len), ("die", st.die_len)):
-                if L is not None:
-                    notes.append(f"{kind} sections <= {u.drawing_length(L, True)}")
-            if st.hits:
-                notes.append("HITS: " + ", ".join(sorted({w for _when, w in st.hits})))
-            cells = [str(st.number), letters.get(b.id, ""), str(nums[b.id]),
-                     "UP" if b.direction >= 0 else "DOWN", f"{b.angle_deg:.1f}°",
-                     u.drawing_length(st.gauge) if st.gauge is not None else "--",
-                     f"{force:.1f} {u.force_label}" if force > 0 else "--",
-                     "\n".join(notes)]
-            x = inner.left()
-            for c, ((name, frac), val) in enumerate(zip(cols, cells)):
-                w = frac * inner.width()
-                big = c in (0, 2, 4, 5, 6)
-                self.text(QRectF(x + 0.04 * DPI, y + 0.04 * DPI, w - 0.06 * DPI,
-                                 rh - 0.08 * DPI), val,
-                          Qt.AlignLeft | (Qt.AlignVCenter if c < 7 else Qt.AlignTop)
-                          | Qt.TextWordWrap,
-                          size=(10 if big else 7.5) if c < 7 else 6.5, bold=c in (0, 5),
-                          colour="#c81a1a" if (st.hits and c == 7) else "#000000")
-                x += w
-            view = views.get(i)
-            if view is not None and scale:
-                area = QRectF(x + 0.08 * DPI, y + 0.24 * DPI, vw, vh)
-                self._plan(area, view, scale, b, st)
+            x0 = inner.left()
+            self._step_block(QRectF(x0 + 0.06 * DPI, y + 0.07 * DPI,
+                                    fr[0] * inner.width() - 0.1 * DPI, rh - 0.1 * DPI),
+                             part, opts, st, b, nums, letters, step_force, tool_label, sv)
+            g = geo.get(i)
+            if g is not None and plan_s and after_s:
+                x1 = x0 + fr[0] * inner.width()
+                sv.draw_plan(self, QRectF(x1 + 0.05 * DPI, y + 0.24 * DPI, plan_w, plan_h),
+                             part, g[0], g[1], plan_s, u, DPI)
+                x2 = x1 + fr[1] * inner.width()
+                sv.draw_after(self, QRectF(x2 + 0.05 * DPI, y + 0.1 * DPI, after_w, after_h),
+                              g[2], after_s, DPI)
             self.pen("#999999", 0.4)
             self.p.drawLine(QPointF(inner.left(), y + rh), QPointF(inner.right(), y + rh))
         if sequence.note:
             self.text(QRectF(inner.left(), inner.bottom() - 0.18 * DPI, inner.width(),
-                             0.18 * DPI), sequence.note, size=6.5, colour="#c81a1a")
+                             0.18 * DPI), sequence.note, size=6.5, color="#c81a1a")
 
-    def _plan(self, area, view, s, bend, st):
-        """One step's plan view in `area` at `s` px per mm, centred."""
-        lo, hi = _plan_extent(view)
-        span = hi - lo
-        ox = area.left() + (area.width() - span[0] * s) / 2
-        oy = area.top() + (area.height() - span[1] * s) / 2
-
-        def q(x, y):
-            return QPointF(ox + (x - lo[0]) * s, oy + (y - lo[1]) * s)
-
-        # The die under the part.
-        dh, dw = view["die"]
-        self.pen("#9aa3ab", 0.4)
-        self.brush("#eceff2")
-        self.p.drawRect(QRectF(q(-dh, -dw), q(dh, dw)))
-        # The part: what lies flat filled, walls standing up as outlines.
-        col = "#c81a1a" if st.hits else "#1f3b57"
-        for loop, lying in sorted(view["faces"], key=lambda f: f[1]):
-            poly = QPolygonF([q(float(x), float(y)) for x, y in loop])
-            self.pen(col, 0.6 if lying else 0.9)
-            self.brush(QColor(221, 227, 234, 200) if lying else None)
-            self.p.drawPolygon(poly)
-        self.brush(None)
-        # The punch over it, as long as set up: see it clear the walls.
-        ph = view["punch"]
-        pw = min(dw, 6.0) * 0.5
-        self.pen("#4a5560", 0.5)
-        self.brush(QColor(74, 85, 96, 90))
-        self.p.drawRect(QRectF(q(-ph, -pw), q(ph, pw)))
-        self.brush(None)
-        x0, x1 = view["bend"]
-        self.pen("#c0392b" if bend.direction >= 0 else "#2457a6", 1.2, dash=True)
-        self.p.drawLine(q(x0, 0.0), q(x1, 0.0))
-        # The back gauge: the finger line, and the distance to it.
-        g = view["gauge"]
-        if g is not None:
-            self.pen("#00677a", 0.8)
-            a, b = q(lo[0], -g), q(hi[0], -g)
-            self.p.drawLine(a, b)
-            fw = 0.05 * DPI
-            for fx in (lo[0] + 0.62 * span[0], lo[0] + 0.88 * span[0]):
-                tip = q(fx, -g)
-                self.brush("#00677a")
-                self.p.drawPolygon(QPolygonF([tip, QPointF(tip.x() - fw, tip.y() - fw),
-                                              QPointF(tip.x() + fw, tip.y() - fw)]))
-                self.brush(None)
-            # Dimension just left of the part, label above the finger line.
-            d0, d1 = q(lo[0], 0.0), q(lo[0], -g)
-            d0.setX(d0.x() - 0.07 * DPI)
-            d1.setX(d1.x() - 0.07 * DPI)
-            self.pen("#00677a", 0.4)
-            self.p.drawLine(d0, d1)
-            self.p.drawLine(QPointF(d0.x() - 0.03 * DPI, d0.y()), q(x0, 0.0))
-            self._arrow(d0, d1)
-            self._arrow(d1, d0)
-            self.text(QRectF(a.x() - 0.1 * DPI, a.y() - 0.17 * DPI, 1.2 * DPI, 0.14 * DPI),
-                      u_gauge(self.unit, g), Qt.AlignLeft | Qt.AlignBottom, size=6.5,
-                      bold=True, colour="#00677a")
-        self.text(QRectF(area.left(), area.bottom() + 0.01 * DPI, area.width(), 0.11 * DPI),
-                  "OPERATOR", Qt.AlignHCenter | Qt.AlignTop, size=5, colour="#777777")
+    def _step_block(self, r, part, opts, st, b, nums, letters, step_force, tool_label, sv):
+        """One step's data, stacked: label on the left, value with its unit."""
+        u = self.unit
+        self.text(QRectF(r.left(), r.top(), r.width(), 0.3 * DPI), f"STEP {st.number}",
+                  Qt.AlignLeft | Qt.AlignTop, size=13, bold=True,
+                  color="#c81a1a" if st.hits else "#000000")
+        force = step_force(part, opts, b, u)
+        lie, handle = sv.load_text(part, st)
+        rows = [("SETUP", letters.get(b.id, "") or "--", True),
+                ("BEND", str(nums[b.id]), True),
+                ("ANGLE", f"{b.angle_deg:.1f}°", True),
+                ("GAUGE", u.drawing_length(st.gauge, True) if st.gauge is not None else "--",
+                 True),
+                ("FORCE", f"{force:.1f} {u.force_label}" if force > 0 else "--", True),
+                ("LOAD", lie, False), ("HANDLE", handle, False),
+                ("TOOLING", tool_label(b), False)]
+        for kind, L in (("punch", st.punch_len), ("die", st.die_len)):
+            if L is not None:
+                rows.append(("", f"{kind} sections <= {u.drawing_length(L, True)}", False))
+        if st.hits:
+            rows.append(("HITS", ", ".join(sorted({w for _when, w in st.hits})), False))
+        lw = 0.6 * DPI
+        y = r.top() + 0.34 * DPI
+        for label, value, big in rows:
+            lh = (0.18 if big else 0.15) * DPI
+            hit = label == "HITS"
+            self.text(QRectF(r.left(), y, lw, lh), label, Qt.AlignLeft | Qt.AlignVCenter,
+                      size=6, color="#c81a1a" if hit else "#666666")
+            n = 1 if big else max(1, math.ceil(len(value) / 24))
+            self.text(QRectF(r.left() + lw, y, r.width() - lw, lh * n), value,
+                      Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap,
+                      size=9.5 if big else 7, bold=big or hit,
+                      color="#c81a1a" if hit else "#000000")
+            y += lh * n
 
     # -- setups -------------------------------------------------------------------------
 
@@ -806,7 +747,7 @@ class _Page:
             col = "#c81a1a" if f.severity == ERROR else "#b86e00"
             num = f"{first + i + 1}. " if heading_counts is not None else ""
             self.text(QRectF(inner.left(), y, 0.8 * DPI, lh), num + tag,
-                      Qt.AlignLeft | Qt.AlignTop, size=6.5, bold=True, colour=col)
+                      Qt.AlignLeft | Qt.AlignTop, size=6.5, bold=True, color=col)
             self.text(QRectF(inner.left() + 0.8 * DPI, y, inner.width() - 0.8 * DPI, h),
                       f.text, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, size=6.5)
             y += h
@@ -835,7 +776,7 @@ class _Page:
         self.pen("#000000", 1.0)
         self.brush(None)
         self.p.drawRect(box)
-        top_h = box.height() * 0.62
+        top_h = box.height() * 0.68
         x = box.left()
         for label, value, frac in cells:
             w = frac * box.width()
@@ -843,7 +784,7 @@ class _Page:
             self.pen("#000000", 0.5)
             self.p.drawRect(r)
             self.text(QRectF(x + 0.04 * DPI, box.top() + 0.02 * DPI, w, 0.14 * DPI),
-                      label, Qt.AlignLeft | Qt.AlignTop, size=5.5, colour="#555555")
+                      label, Qt.AlignLeft | Qt.AlignTop, size=5.5, color="#555555")
             self.text(QRectF(x + 0.04 * DPI, box.top() + 0.14 * DPI, w - 0.08 * DPI,
                              top_h - 0.16 * DPI), value or "",
                       Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap,
@@ -860,10 +801,7 @@ class _Page:
                    "checked for collisions in 3D against the tooling and press.")
         else:
             seq = "Bend sequence has collisions: see the warnings."
-        half = foot.height() / 2.0
-        self.text(QRectF(foot.left(), foot.top(), foot.width(), half), REFERENCE,
-                  Qt.AlignLeft | Qt.AlignVCenter, size=6.5, bold=True, colour="#c81a1a")
-        self.text(QRectF(foot.left(), foot.top() + half, foot.width(), half),
+        self.text(foot,
                   f"SHEET METAL SETUP SHEET{src}   Generated {stamp} by Part "
                   f"Estimator.  {seq}   SHEET {page} OF {pages}",
-                  Qt.AlignLeft | Qt.AlignVCenter, size=6, colour="#333333")
+                  Qt.AlignLeft | Qt.AlignVCenter, size=6, color="#333333")

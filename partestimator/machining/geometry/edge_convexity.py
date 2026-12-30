@@ -1,7 +1,7 @@
 """Edge convexity: how much of the part's edge length is INTERNAL corners.
 
 Total edge length is a poor complexity measure -- it's dominated by tangent
-edges and by however the modeller happened to split surfaces. Concave edge
+edges and by however the modeler happened to split surfaces. Concave edge
 length is much better aligned with machining effort, because internal
 corners are exactly what force small tools, slow contouring passes and
 extra finishing work. An outside corner costs nothing; an inside corner
@@ -35,7 +35,7 @@ times those):
   * the DETAIL edge length: sharp edges, convex and concave, where neither
     face is a hole's;
   * the detail REGIONS: faces joined across tangent edges (a wall and the
-    fillets that blend into it, a cylinder split in two by the modeller)
+    fillets that blend into it, a cylinder split in two by the modeler)
     count as one -- roughly one region per toolpath.
 """
 from __future__ import annotations

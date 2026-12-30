@@ -71,7 +71,7 @@ def code_lines(path: Path):
 
 
 class TestPathRedaction(unittest.TestCase):
-    """A path is not the part, but it names the customer and the programme."""
+    """A path is not the part, but it names the customer and the program."""
 
     def test_a_windows_path_with_spaces_is_reduced_to_the_file_name(self):
         line = (
@@ -245,15 +245,15 @@ class TestDependenciesArePinnedExactly(unittest.TestCase):
                 self.assertNotIn("~", line)
                 self.assertNotIn("*", line)
 
-    def test_every_pinned_package_has_a_licence_entry(self):
-        """The licence manifest has to keep up with the pins, not lag them."""
+    def test_every_pinned_package_has_a_license_entry(self):
+        """The license manifest has to keep up with the pins, not lag them."""
         reqs = [
             l.split("==")[0].strip().lower()
             for l in (ROOT / "requirements.txt").read_text().splitlines()
             if l.strip() and not l.strip().startswith("#")
         ]
-        licences = (ROOT / "THIRD_PARTY_LICENSES.txt").read_text().lower()
-        missing = [r for r in reqs if r not in licences]
+        licenses = (ROOT / "THIRD_PARTY_LICENSES.txt").read_text().lower()
+        missing = [r for r in reqs if r not in licenses]
         self.assertEqual(
             missing, [], f"not listed in THIRD_PARTY_LICENSES.txt: {missing}"
         )

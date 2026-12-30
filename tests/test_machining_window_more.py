@@ -219,7 +219,7 @@ class TestActions(WindowCase):
         w._on_cancel_clicked()
         runner.cancel.assert_called_once()
         w._thin_runner = None
-        self.assertEqual(w.statusBar().currentMessage(), "Cancelled.")
+        self.assertEqual(w.statusBar().currentMessage(), "Canceled.")
 
     def test_worker_failure(self):
         with mock.patch.object(QMessageBox, "critical") as crit:
@@ -274,7 +274,7 @@ class TestTuningErrors(WindowCase):
         folder = self.tmp / "lib"
         with mock.patch.dict(os.environ, {mw.tuning.ENV_DIR: str(folder)}):
             with mock.patch.object(tw.SaveToLibraryDialog, "exec", return_value=0):
-                w.save_to_library()                            # cancelled
+                w.save_to_library()                            # canceled
             self.assertFalse((folder / mw.tuning.LIBRARY_FILE).exists())
             with mock.patch.object(tw.SaveToLibraryDialog, "exec", return_value=1), \
                     mock.patch.object(mw.tuning.Library, "save", side_effect=OSError("excel")), \
@@ -340,16 +340,16 @@ class TestPicking(WindowCase):
         w = self.w
         w._on_pick_requested("stock")
         rect = w.stock_controls.rect_box()
-        centre = np.asarray(rect.center_mm, dtype=float)
+        center = np.asarray(rect.center_mm, dtype=float)
         up = np.asarray(rect.axes[2], dtype=float)
         with mock.patch.object(w.viewer, "pick_ray",
-                               return_value=(centre + up * 500, -up)), \
+                               return_value=(center + up * 500, -up)), \
                 mock.patch.object(w.stock_controls, "set_stock_face") as set_face:
             w._on_view_click(5, 5)
         set_face.assert_called_once_with(2)
         side = np.cross(up, rect.axes[0])
         with mock.patch.object(w.viewer, "pick_ray",
-                               return_value=(centre + side * 500 + up * 500, side)), \
+                               return_value=(center + side * 500 + up * 500, side)), \
                 mock.patch.object(w.stock_controls, "pick_problem") as problem:
             w._on_view_click(5, 5)
         problem.assert_called_once_with("That missed the stock.")
@@ -416,7 +416,7 @@ class TestFixturePaths(WindowCase):
         self.assertIn("Tab 2", warn.call_args[0][2])
         w._on_fixture_exported({"path": "x.step", "volumes_in3": {"Stock": 1.0}})
 
-    def test_export_cancelled_or_nothing_to_export(self):
+    def test_export_canceled_or_nothing_to_export(self):
         w = self.w
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")):
             w.export_fixture()

@@ -340,9 +340,9 @@ class MergedCylinder:
 def _angle_offset(ref_x: np.ndarray, other_x: np.ndarray, axis: np.ndarray) -> float:
     """Signed angle about `axis` from ref_x to other_x.
 
-    Two faces cut from the same cylinder normally share a parametrisation, but
+    Two faces cut from the same cylinder normally share a parametrization, but
     faces that came from different surfaces (or survived a translation round
-    trip) may not. Normalising U by this offset before merging keeps the swept
+    trip) may not. Normalizing U by this offset before merging keeps the swept
     angle honest instead of silently mixing two parameter origins.
     """
     c = float(np.dot(ref_x, other_x))
@@ -452,7 +452,7 @@ def edge_has_curve(edge) -> bool:
     THIS IS THE GUARD THAT WAS IN THE WRONG FILE.
 
     v7 added exactly this check, and put it only in `smt/occ/tess.py` -- the
-    display code. But `discretise_edge` below is called from `face_loops`, which
+    display code. But `discretize_edge` below is called from `face_loops`, which
     detection uses on every flange and every bend face, and from the DXF export.
     Neither goes anywhere near the viewer. So the crash reported against v7 and
     v8 reproduced with `--diagnose`, which loads and analyses a file with no Qt,
@@ -468,8 +468,8 @@ def edge_has_curve(edge) -> bool:
         from certain translators -- which is precisely the "not super clean"
         STEP files this tool exists to handle.
 
-    Handing either to `BRepAdaptor_Curve` is undefined behaviour. Undefined
-    behaviour in a native library is an access violation, not a Python
+    Handing either to `BRepAdaptor_Curve` is undefined behavior. Undefined
+    behavior in a native library is an access violation, not a Python
     exception, which is why wrapping the call in `try/except` never helped: the
     process is killed before any handler runs and all that reaches you is exit
     code -1073741819.
@@ -497,7 +497,7 @@ def edge_has_curve(edge) -> bool:
     return False
 
 
-def discretise_edge(edge, deflection: float = 0.01) -> list[np.ndarray]:
+def discretize_edge(edge, deflection: float = 0.01) -> list[np.ndarray]:
     """Sample an edge into points. Returns [] for an edge with no 3D curve.
 
     Callers must cope with an empty result. Returning nothing is always
@@ -537,7 +537,7 @@ def _walk_with_explorer(wire, face, deflection):
         try:
             while exp.More():
                 edge = exp.Current()
-                seg = discretise_edge(edge, deflection)
+                seg = discretize_edge(edge, deflection)
                 if len(seg) < 2:
                     exp.Next()
                     continue
@@ -567,7 +567,7 @@ def _chain_edges(wire, deflection):
     segments: list[np.ndarray] = []
     exp = TopExp_Explorer(wire, TopAbs_EDGE)
     while exp.More():
-        seg = discretise_edge(TopoDS.Edge_s(exp.Current()), deflection)
+        seg = discretize_edge(TopoDS.Edge_s(exp.Current()), deflection)
         if len(seg) >= 2:
             segments.append(np.asarray(seg, dtype=float))
         exp.Next()
@@ -589,7 +589,7 @@ def wire_points(
     1. ORDER. `TopExp_Explorer` over a wire yields its edges in whatever order
        the topology happens to store them -- NOT the order they connect. Walking
        a wire that way makes the polyline jump between unrelated parts of the
-       boundary, which draws a recognisable outline with stray sweeps across it.
+       boundary, which draws a recognizable outline with stray sweeps across it.
 
     2. ORIENTATION. An edge stores points in its own curve's parameter
        direction, independent of the direction the wire traverses it. Sampling a
@@ -652,7 +652,7 @@ def face_loops_safe(face: TopoDS_Face, index: int,
 
 
 def face_loops(face: TopoDS_Face, deflection: float = 0.05) -> list[np.ndarray]:
-    """Discretised boundary loops of a face, outer wire first.
+    """Discretized boundary loops of a face, outer wire first.
 
     Captured once at detection time and cached on the model, so the GUI can
     redraw the flat pattern at any K-factor with nothing but numpy. See

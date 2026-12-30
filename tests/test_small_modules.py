@@ -72,7 +72,7 @@ class TestSheetCommandLine(Tmp):
 
     def test_quiet_and_nothing_written(self):
         rc, out, _err = self.run_cli("-q", "--no-dxf", "--no-step", "--no-json",
-                                     "--orient", "as_modelled", "--no-origin",
+                                     "--orient", "as_modeled", "--no-origin",
                                      "--no-gauge-snap", "--grain", "90")
         self.assertEqual(rc, 0)
         self.assertEqual(out, "")

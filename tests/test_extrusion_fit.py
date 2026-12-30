@@ -29,7 +29,7 @@ def box(l_in, w_in, t_in):
 
 def prism(section_in, length_in):
     """Vertices and side triangles of a prism along X with this section,
-    centred like `box`."""
+    centered like `box`."""
     sec = np.asarray(section_in, dtype=float)
     sec = sec - (sec.min(axis=0) + sec.max(axis=0)) / 2.0
     n = len(sec)

@@ -3,7 +3,7 @@
 A bottom-up estimate built from published cutting data will never match a
 specific shop out of the box. Published rates assume a rigid short tool, a
 new edge and ideal coolant; your machines, fixtures, programmers and
-tooling differ in ways no catalogue can know. The honest way to close
+tooling differ in ways no catalog can know. The honest way to close
 that gap is to measure it, not to guess at it.
 
 USAGE

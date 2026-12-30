@@ -57,7 +57,7 @@ class TestMaterialTables(unittest.TestCase):
         self.assertAlmostEqual(natural_air_bend_radius(16.0, mat), 2.496, places=3)
 
     def test_tonnage_against_published_chart(self):
-        """2 mm mild steel in a 16 mm vee is about 15-17 t per metre."""
+        """2 mm mild steel in a 16 mm vee is about 15-17 t per meter."""
         mat = get_material("CRS")
         tons = air_bend_tonnage(1000.0, 2.0, 16.0, mat)
         self.assertTrue(13.0 < tons < 19.0, tons)
@@ -218,7 +218,7 @@ class TestWarnings(unittest.TestCase):
             self.assertFalse(any("minimum" in x or "grain" in x for x in w), (mat, w))
 
     def test_natural_air_bend_radius_mismatch_is_flagged(self):
-        """The expensive one: modelled radius the tooling will not produce."""
+        """The expensive one: modeled radius the tooling will not produce."""
         part = synthetic.u_channel()
         # 2 mm CRS in the default 16 mm vee naturally makes R2.5, not R6.
         for b in part.bends.values():
@@ -229,8 +229,8 @@ class TestWarnings(unittest.TestCase):
     def test_natural_radius_warning_quantifies_the_error(self):
         """The warning must state how far out the blank actually lands.
 
-        R6 modelled vs R2.5 natural on 2 mm CRS: the allowance differs by
-        theta*(dR + t*dK), which is several millimetres per bend -- enough to
+        R6 modeled vs R2.5 natural on 2 mm CRS: the allowance differs by
+        theta*(dR + t*dK), which is several millimeters per bend -- enough to
         scrap a batch, so the number has to be real and not a placeholder.
         """
         from partestimator.smt.allowance import bend_allowance, k_factor

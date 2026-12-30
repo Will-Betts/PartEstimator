@@ -85,7 +85,7 @@ Nothing was installed outside this folder, so there is nothing else to clean up.
 ### Network: none at runtime
 
 After setup, **nothing in this tool opens a socket.** Not telemetry, not
-analytics, not auto-update, not crash reporting, not a licence check, not a font
+analytics, not auto-update, not crash reporting, not a license check, not a font
 or CDN fetch.
 
 Enforced, not asserted. `tests/test_imports.py` walks every module and fails the
@@ -96,7 +96,7 @@ An endpoint that is not written down cannot be reached by accident.
 
 ### Libraries that reach out by default, and what was done about each
 
-| What | Default behaviour | What SMTv13 does |
+| What | Default behavior | What SMTv13 does |
 |---|---|---|
 | **pip** | Contacts PyPI on *every* invocation to check for a newer pip | `PIP_DISABLE_PIP_VERSION_CHECK=1` set in the launcher |
 | **pip cache** | Writes hundreds of MB to `%LOCALAPPDATA%\pip`, permanently | `PIP_CACHE_DIR` redirected inside this folder, then deleted after setup |
@@ -128,7 +128,7 @@ bend counts, thicknesses. It does not record file contents, model text, or full
 paths.
 
 Paths get special treatment because a path is not the part, but on a real
-network share it names the customer, the programme and the revision, and a log
+network share it names the customer, the program and the revision, and a log
 file that ends up pasted into an email should not carry that. Two mechanisms:
 
 1. `name_only()` at every call site that deliberately mentions a file.
@@ -161,7 +161,7 @@ enforces it.
 Every dependency is pinned to an exact version, including the transitive ones,
 so nothing floats between installs. `tests/test_privacy.py` fails if a
 requirement is not an exact `==` pin, and separately fails if a pinned package
-has no entry in `THIRD_PARTY_LICENSES.txt` — so the licence manifest cannot lag
+has no entry in `THIRD_PARTY_LICENSES.txt` — so the license manifest cannot lag
 the pins.
 
 **Three things are deliberately not installed**, and together they are larger
@@ -206,7 +206,7 @@ resolving every OCP and Qt symbol against its module's imports, which catches
 the commonest class — a name used but never imported — without the kernel being
 present.
 
-### Recognising a bend
+### Recognizing a bend
 
 A brake bend is a **pair of coaxial cylindrical faces** where:
 
@@ -216,10 +216,10 @@ A brake bend is a **pair of coaxial cylindrical faces** where:
 4. the axis is **perpendicular** to those planes' normals.
 
 Conditions 3 and 4 are the discriminator, and they are evaluated *locally* —
-against each cylinder's own neighbours, never against a global "sheet normal",
+against each cylinder's own neighbors, never against a global "sheet normal",
 which is meaningless on a part whose flanges point four different ways.
 
-| | tangent to neighbours | axis · adjoining normal | sweep |
+| | tangent to neighbors | axis · adjoining normal | sweep |
 |---|---|---|---|
 | bend | yes | ≈ 0 | < 180° |
 | corner fillet | yes | ≈ ±1 | ≤ 90° |
@@ -230,7 +230,7 @@ cylindrical face into topologically separate faces that share an axis and a
 radius. Without merging them first, one bend reads as three and every number
 downstream is wrong.
 
-### Recognising everything else
+### Recognizing everything else
 
 New in v6, and the reason a "dirty" STEP file now works. Every face gets a role,
 classified against the sheet normal *where it sits*:
@@ -248,7 +248,7 @@ classified against the sheet normal *where it sits*:
 
 v5 warned on every cone it saw, which meant a perfectly correct flat pattern
 arrived with a paragraph attached saying it was probably wrong. That is the
-specific behaviour this replaces.
+specific behavior this replaces.
 
 ### The unfold
 
@@ -358,15 +358,15 @@ everything that was not part of the footprint.
    surfaces inside it — parallel, and either on the reference plane or one
    thickness behind it. Centroid proximity was the obvious alternative and is
    much weaker: on a tray the base and a folded-over flange have centroids
-   millimetres apart and the wrong one wins.
+   millimeters apart and the wrong one wins.
 4. Apply that flange's rigid transform, the same one the solver already
    computed.
 5. Replace bend chunks with flat strips one bend allowance wide, and fuse.
 
 Every feature survives because it is attached to the metal being moved —
-including geometry the classifier never recognised, which is the decisive
+including geometry the classifier never recognized, which is the decisive
 advantage over extruding the blank and re-cutting the features that were
-recognised.
+recognized.
 
 **Volume is checked afterwards.** A rigid motion conserves it, so a discrepancy
 means a chunk was dropped or placed twice, and it says so rather than handing
@@ -397,9 +397,9 @@ Three further things make the formed view quick:
 - **Gradient fitting is skipped while dragging.** Fitting the shading is a
   least-squares solve per curved face; during a drag the mean is used instead.
 
-Colouring is also remembered **per view**: off for the formed part, which reads
+Coloring is also remembered **per view**: off for the formed part, which reads
 better plain and is what a CAD viewer looks like, and on for the flat, where the
-colours are how you check a countersink came out on the side you meant.
+colors are how you check a countersink came out on the side you meant.
 
 ### Two performance bugs worth naming
 
@@ -442,7 +442,7 @@ With a matrix there are no Euler angles left to lock up, so the tumble is free
 and unlimited in every direction. Each drag pre-multiplies a small rotation
 expressed in **camera** axes — post-multiplying would rotate about the model's
 own axes, which drifts away from the cursor the moment the part is not square to
-the screen. The matrix is re-orthonormalised by SVD on every drag, because
+the screen. The matrix is re-orthonormalized by SVD on every drag, because
 composing thousands of small rotations slowly loses orthogonality and a matrix
 that is no longer a rotation shears the part instead of turning it.
 
@@ -461,7 +461,7 @@ uselessness, or present but broken. A black viewport with nothing to explain it
 is a worse failure than a slightly slower one.
 
 **v6 drew triangles and that was the mistake.** Thousands of them, individually,
-at a chord tolerance near a millimetre and twenty degrees around a curve. It was
+at a chord tolerance near a millimeter and twenty degrees around a curve. It was
 slow because the cost of software rendering is Qt call count, and it looked
 faceted because it was.
 
@@ -509,12 +509,12 @@ and which have only been read.
 - **Path redaction** — Windows paths with spaces, UNC shares, POSIX paths, and
   seven prose strings proven untouched.
 - **Compliance properties** — no network-capable imports, no URL literals, no
-  subprocess, no user-profile writes, exact pins, licence manifest complete,
+  subprocess, no user-profile writes, exact pins, license manifest complete,
   CRLF line endings, pure ASCII, quoted paths in the launcher.
 - **Multi-region flanges** — two tabs on one bend line both reach the blank,
   neither becomes a hole, and the area accounts for both. Verified by
   reintroducing each failure mode separately.
-- **The results panels, against real report output**, in millimetres and
+- **The results panels, against real report output**, in millimeters and
   inches, on every flattenable fixture.
 - **The window constructs**, and every handler a signal is wired to exists.
   Verified by reintroducing two shipped bugs.
@@ -557,10 +557,10 @@ loads and analyses a file with no Qt, no window and no tessellation. It did.
 Which meant the entire v7 fix had been applied to a module the crashing path
 never executes.
 
-The actual fault: `topo.discretise_edge` constructs `BRepAdaptor_Curve` on
+The actual fault: `topo.discretize_edge` constructs `BRepAdaptor_Curve` on
 whatever edge it is handed. An edge can have no 3D curve in two ways — it is
 degenerate, or it carries only a pcurve — and either makes that undefined
-behaviour, which in a native library is an access violation rather than an
+behavior, which in a native library is an access violation rather than an
 exception. That function is called by `face_loops`, which detection runs on
 every flange and every bend face, and by the DXF writer.
 
@@ -591,8 +591,8 @@ tessellation could produce that, and all three are gone:
    also buying nothing — a sheet metal part meshes in milliseconds.
 2. **`BRepAdaptor_Curve` on an edge with no 3D curve.** Degenerate edges were
    checked for; an edge carrying only a pcurve is a *different* thing and also
-   has nothing to sample. Handing either to the adaptor is undefined behaviour,
-   and undefined behaviour in a native library is an access violation, not an
+   has nothing to sample. Handing either to the adaptor is undefined behavior,
+   and undefined behavior in a native library is an access violation, not an
    exception — which is why the `try/except` around it saved nothing.
 3. **Re-meshing the same shape up to four times** to hit a triangle budget while
    holding results from earlier passes. The budget is gone entirely.
@@ -615,7 +615,7 @@ could import them — let alone build anything.
 `tests/qtstub.py` supplies a permissive fake PySide6, and
 `tests/test_gui_smoke.py` builds the whole window with it — every widget's real
 `__init__`, the real layout code, the real signal wiring. None of these bugs is
-about Qt behaviour; they are Python mistakes, and every one shows up the instant
+about Qt behavior; they are Python mistakes, and every one shows up the instant
 the object is constructed.
 
 **The first version of the stub was worse than useless and it is worth saying

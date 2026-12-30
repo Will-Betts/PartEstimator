@@ -32,7 +32,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from ..config import UnfoldOptions
-from ..diag import LOGGER, Cancelled, Stage, name_only
+from ..diag import LOGGER, Canceled, Stage, name_only
 
 #: Hard references to everything in flight. See the module docstring.
 _ACTIVE: set = set()
@@ -44,14 +44,14 @@ class JobHandle:
 
     thread: QThread
     worker: QObject
-    cancelled: bool = False
+    canceled: bool = False
     _flag: dict = field(default_factory=lambda: {"stop": False})
 
     def cancel(self) -> None:
-        self.cancelled = True
+        self.canceled = True
         self._flag["stop"] = True
 
-    def is_cancelled(self) -> bool:
+    def is_canceled(self) -> bool:
         return bool(self._flag["stop"])
 
 
@@ -73,9 +73,9 @@ class _BaseWorker(QObject):
     def run(self) -> None:
         try:
             result = self.work()
-        except Cancelled as exc:
-            LOGGER.info("cancelled: %s", exc)
-            self.failed.emit("Cancelled.", "")
+        except Canceled as exc:
+            LOGGER.info("canceled: %s", exc)
+            self.failed.emit("Canceled.", "")
         except Exception as exc:  # noqa: BLE001 -- nothing may fail silently
             tb = traceback.format_exc()
             LOGGER.error("worker failed: %s\n%s", exc, tb)
@@ -99,7 +99,7 @@ class OpenResult:
     making you ask for it twice was two clicks and a wait standing between a
     file and a number. So opening now does the whole job and lands on the flat.
     The folded part is still there behind the Form button, which is the right
-    way round: the as-modelled shape is the reference, not the goal.
+    way round: the as-modeled shape is the reference, not the goal.
     """
 
     part: Any
@@ -157,7 +157,7 @@ class OpenWorker(_BaseWorker):
         shape = load_step(self.path)
         stage.done()
 
-        stage.check_cancelled()
+        stage.check_canceled()
         part = detect(shape, opts, stage, file_units=declared)
 
         out = OpenResult(
@@ -165,7 +165,7 @@ class OpenWorker(_BaseWorker):
             is_blank=bool(part.is_blank),
         )
 
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Unfolding...")
         # Every bend onto the best in-house punch/die pair in tolerance; the
         # rest stay at their CAD radius and are flagged. Never remembered
@@ -189,14 +189,14 @@ class OpenWorker(_BaseWorker):
         # preview came to disagree in an earlier version.
         M_frame, _angle, _saved = oriented_flat_frame(part, result, opts)
 
-        stage.check_cancelled()
+        stage.check_canceled()
         solid, extruded = self._build_solid(part, result, M_frame, stage)
         part.flat_solid = solid
         part.flat_is_extruded = extruded
         out.extruded = extruded
 
         if solid is not None:
-            stage.check_cancelled()
+            stage.check_canceled()
             stage("Drawing the blank...")
             try:
                 roles, infos = classify_shape(solid, part.thickness, opts.tol)
@@ -207,7 +207,7 @@ class OpenWorker(_BaseWorker):
                 LOGGER.warning("the flat view could not be drawn: %s", exc)
 
         # Last, because it is the least urgent thing on screen.
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Drawing the folded part...")
         try:
             out.folded_scene = build_scene(
@@ -289,7 +289,7 @@ class FlatRebuildWorker(_BaseWorker):
 
             out.flat = build_flat(self.part, self.result, self.opts)
             out.solid, out.extruded = out.flat.solid, True
-        stage.check_cancelled()
+        stage.check_canceled()
         roles, infos = classify_shape(out.solid, self.part.thickness, self.opts.tol)
         out.scene = build_scene(out.solid, infos)
         out.roles = roles
@@ -323,7 +323,7 @@ class ExportWorker(_BaseWorker):
             self.part.flat = build_flat(self.part, result, self.opts)
             stage.done()
 
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Writing files...")
         written = write_outputs(
             self.part, self.opts, self.out_dir, self.stem,
@@ -363,7 +363,7 @@ class MachineFlatWorker(_BaseWorker):
                 self.part.flat = build_flat(self.part, result, self.opts)
                 stage.done()
             solid = self.part.flat.solid
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Cutting the reliefs...")
         res = write_machinable(solid, self.radius_mm, self.path)
         stage.done(f"{len(res.reliefs)} relief(s)")

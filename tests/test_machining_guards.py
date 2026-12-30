@@ -1,4 +1,4 @@
-"""Guards in the machining geometry: edge convexity cancelled or fed edges it
+"""Guards in the machining geometry: edge convexity canceled or fed edges it
 cannot read, thin-wall and undercut scans on awkward inputs, a turned part
 with a spherical end and a filleted shoulder, and the axis statistics
 without scipy.

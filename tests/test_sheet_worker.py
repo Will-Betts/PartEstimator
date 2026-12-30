@@ -1,6 +1,6 @@
 """The sheet metal window's worker (smt/gui/worker.py), run synchronously:
 an open whose drawings fail but whose numbers stand, an extruded blank that
-also fails, an export that has to build the flat first, cancelling, an
+also fails, an export that has to build the flat first, canceling, an
 error, and the job handle and relay.
 
 Needs the CAD kernel and Qt.
@@ -75,9 +75,9 @@ class TestSheetWorker(unittest.TestCase):
         self.assertIsNone(res.part.flat_solid)
         self.assertTrue(any("no 3D flat" in p or "extruded" in p for p in got["progress"]))
 
-    def test_cancelled_and_failed(self):
+    def test_canceled_and_failed(self):
         got = self.run_worker(self.open_worker(stop=True))
-        self.assertEqual(got["failed"], [("Cancelled.", "")])
+        self.assertEqual(got["failed"], [("Canceled.", "")])
         from partestimator.smt.config import UnfoldOptions
         from partestimator.smt.gui.worker import OpenWorker
 
@@ -107,9 +107,9 @@ class TestSheetWorker(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             _BaseWorker({"stop": False}).work()
         job = JobHandle(thread=None, worker=None)
-        self.assertFalse(job.is_cancelled())
+        self.assertFalse(job.is_canceled())
         job.cancel()
-        self.assertTrue(job.cancelled and job.is_cancelled())
+        self.assertTrue(job.canceled and job.is_canceled())
         seen = []
         relay = _Relay(seen.append, lambda m, tb: seen.append((m, tb)), seen.append,
                        lambda: seen.append("released"))

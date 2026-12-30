@@ -19,7 +19,7 @@ whose dimensions are impossible.
 
 STANDARD PROFILES. `machining/data/standard_extrusions.csv` holds the
 aerospace extrusion standards, one row per die (dash number), picked by part
-number such as AND10134-1205. The cancelled AND101xx drawings and the SAE
+number such as AND10134-1205. The canceled AND101xx drawings and the SAE
 AMS101xx standards that replaced them share the same dash numbers, so
 AMS10134-1205 finds the same row. Columns `a_in` ... `r_in` map onto the
 same fields as above, plus three shapes only the standards use:
@@ -49,7 +49,7 @@ profile is tried every way round -- either side up, either way along the
 part's section and in the section's own tightest rectangle as well as the
 box's -- and slid to where it holds the most of the part. Where to slide it
 is found first by lining the profile's faces up with the part's flat faces
-(an off-centre tee lines its stem up with the part's stem), then, if that
+(an off-center tee lines its stem up with the part's stem), then, if that
 does not hold the part, by a grid over every place the section can sit,
 then refined. It holds the part when 98% of the points lie inside its
 section; of the ways that do, the shortest cut wins (the area is fixed, so
@@ -279,7 +279,7 @@ class ExtrusionProfile:
     # -- fitting -------------------------------------------------------
 
     def fits_rect(self, c1: float, c2: float, loose: bool = False) -> bool:
-        """Does a c1 x c2 rectangle (inches, centred) fit inside the profile's
+        """Does a c1 x c2 rectangle (inches, centered) fit inside the profile's
         envelope, in either orientation?
 
         `loose` asks only whether the section box could fit at all, for when
@@ -325,7 +325,7 @@ class ExtrusionProfile:
     # -- drawing -------------------------------------------------------
 
     def outline_loops(self) -> list[list[tuple[float, float]]]:
-        """Closed outline(s) in inches, centred on the envelope: the outer
+        """Closed outline(s) in inches, centered on the envelope: the outer
         loop, then a tube's bore."""
         return self._outline[0]
 
@@ -377,13 +377,13 @@ class ExtrusionProfile:
             c = self.c
             pts = [(0.0, 0.0), (b, 0.0), (b, t), (t, t), (t, a), (t - c, a),
                    (t - c, a - t), (0.0, a - t)]
-            return plain(_centred(pts))
+            return plain(_centered(pts))
         if s == "bulb_angle":
             pts, fl = _bulb_angle(a, b, t, self.r)
-            return [_centred(pts)], [fl]
+            return [_centered(pts)], [fl]
         if s == "bulb_tee":
             pts, fl = _bulb_tee(a, b, t, t2, self.r)
-            return [_centred(pts)], [fl]
+            return [_centered(pts)], [fl]
         raise ValueError(f"unknown extrusion shape {s!r}")
 
     @cached_property
@@ -504,8 +504,8 @@ def _circle(r: float) -> list[tuple[float, float]]:
              r * math.sin(2 * math.pi * k / CIRCLE_SEGMENTS)) for k in range(CIRCLE_SEGMENTS)]
 
 
-def _centred(pts) -> list[tuple[float, float]]:
-    """Shift an outline so its bounding box is centred on the origin."""
+def _centered(pts) -> list[tuple[float, float]]:
+    """Shift an outline so its bounding box is centered on the origin."""
     xs, ys = [x for x, _ in pts], [y for _, y in pts]
     cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
     return [(x - cx, y - cy) for x, y in pts]
@@ -937,7 +937,7 @@ def auto_profiles(profiles):
 class _Candidate:
     fits: bool                    # section box inside the profile's envelope
     length_in: float
-    centre_mm: np.ndarray
+    center_mm: np.ndarray
     d: np.ndarray                 # extrusion direction
     u: np.ndarray                 # profile x
     v: np.ndarray                 # profile y
@@ -947,7 +947,7 @@ class _Candidate:
 
     @property
     def placement(self):
-        return (tuple(float(x) for x in self.centre_mm), tuple(float(x) for x in self.d),
+        return (tuple(float(x) for x in self.center_mm), tuple(float(x) for x in self.d),
                 tuple(float(x) for x in self.u), tuple(float(x) for x in self.v))
 
 
@@ -999,7 +999,7 @@ def _inside_fraction(loops, xy: np.ndarray, tol: float = INSIDE_TOL_IN) -> float
 @lru_cache(maxsize=256)
 def _raster(profile: ExtrusionProfile):
     """A picture of the section for the coarse screen: (x0, y0, cell, grid),
-    grid[iy, ix] True where the cell's centre is in the metal, the outline
+    grid[iy, ix] True where the cell's center is in the metal, the outline
     widened by the inside tolerance and most of a cell."""
     loops = profile.outline_loops()
     allp = np.vstack([np.asarray(lp, dtype=float) for lp in loops])
@@ -1064,7 +1064,7 @@ def _face_positions(vals: np.ndarray, top: int = 8) -> list[float]:
 
 
 def _axis_offsets(vals: np.ndarray, lo: float, hi: float, half: float, edges) -> list[float]:
-    """Where to try the profile's centre along one way: centred, flush with
+    """Where to try the profile's center along one way: centered, flush with
     either side, and every place that lines a face of the profile up with a
     flat face of the part."""
     first, last = hi - half - FIT_TOL_IN, lo + half + FIT_TOL_IN
@@ -1153,11 +1153,11 @@ def _refine(loops, xy: np.ndarray, ox: float, oy: float, frac: float, bounds, st
     return ox, oy, frac
 
 
-def _poses(profile: ExtrusionProfile, pts_mm: np.ndarray, centre_mm: np.ndarray,
+def _poses(profile: ExtrusionProfile, pts_mm: np.ndarray, center_mm: np.ndarray,
            d: np.ndarray, fu: np.ndarray, fv: np.ndarray, length_in: float):
     """The profile every way round across the part, each slid to where it
     holds the most of it (see the module notes)."""
-    rel = (pts_mm - centre_mm) / MM_PER_INCH
+    rel = (pts_mm - center_mm) / MM_PER_INCH
     loops = profile.outline_loops()
     ex_, ey_ = profile.envelope_in
     hx, hy = ex_ / 2.0, ey_ / 2.0
@@ -1227,16 +1227,16 @@ def _poses(profile: ExtrusionProfile, pts_mm: np.ndarray, centre_mm: np.ndarray,
                 inside, on = _point_stats(loops, xy - (ox, oy))
                 frac = float(inside.mean())
             on_face = float(on.mean())
-        out.append(_Candidate(True, length_in, centre_mm + (ox * u + oy * v) * MM_PER_INCH,
+        out.append(_Candidate(True, length_in, center_mm + (ox * u + oy * v) * MM_PER_INCH,
                               d, u, v, section, frac, on_face))
     return out
 
 
-def _centred_candidate(profile, fits, length_in, centre, d, a, b, ca, cb) -> _Candidate:
-    """Without points: centred, the profile's longer way along the longer."""
+def _centered_candidate(profile, fits, length_in, center, d, a, b, ca, cb) -> _Candidate:
+    """Without points: centered, the profile's longer way along the longer."""
     ex_, ey_ = profile.envelope_in
     u, v, sec = (a, b, (ca, cb)) if ex_ >= ey_ else (b, a, (cb, ca))
-    return _Candidate(fits, length_in, np.asarray(centre, dtype=float).copy(), d, u, v, sec)
+    return _Candidate(fits, length_in, np.asarray(center, dtype=float).copy(), d, u, v, sec)
 
 
 def _candidates(profile: ExtrusionProfile, rect_box, cylinder,
@@ -1246,16 +1246,16 @@ def _candidates(profile: ExtrusionProfile, rect_box, cylinder,
     if rect_box is not None:
         ext = [float(e) / MM_PER_INCH for e in rect_box.extents_mm]
         axes = [_unit(row) for row in rect_box.axes]
-        centre = np.asarray(rect_box.center_mm, dtype=float)
+        center = np.asarray(rect_box.center_mm, dtype=float)
         for k in range(3):
             i, j = [m for m in range(3) if m != k]
             if ext[i] < ext[j]:
                 i, j = j, i
             fits = profile.fits_rect(ext[i], ext[j], loose=pts_mm is not None)
-            poses = (_poses(profile, pts_mm, centre, axes[k], axes[i], axes[j], ext[k])
+            poses = (_poses(profile, pts_mm, center, axes[k], axes[i], axes[j], ext[k])
                      if fits and pts_mm is not None else [])
-            out.extend(poses or [_centred_candidate(
-                profile, fits and pts_mm is None, ext[k], centre, axes[k],
+            out.extend(poses or [_centered_candidate(
+                profile, fits and pts_mm is None, ext[k], center, axes[k],
                 axes[i], axes[j], ext[i], ext[j])])
     if cylinder is not None and profile.shape in ROUND_SHAPES:
         d = _unit(cylinder.axis_direction)
@@ -1276,18 +1276,18 @@ def _candidates(profile: ExtrusionProfile, rect_box, cylinder,
 
 def _hinted(profile, pts_mm, hint) -> list[_Candidate]:
     """The placement given (a custom size's own), and the ways round it."""
-    centre, d, u, v = (np.asarray(a, dtype=float) for a in hint)
+    center, d, u, v = (np.asarray(a, dtype=float) for a in hint)
     d, u, v = _unit(d), _unit(u), _unit(v)
     along = pts_mm @ d
-    centre = centre + ((along.min() + along.max()) / 2.0 - float(centre @ d)) * d
+    center = center + ((along.min() + along.max()) / 2.0 - float(center @ d)) * d
     length = float(along.max() - along.min()) / MM_PER_INCH
-    rel = (pts_mm - centre) / MM_PER_INCH
+    rel = (pts_mm - center) / MM_PER_INCH
     x, y = rel @ u, rel @ v
     inside, on = _point_stats(profile.outline_loops(), np.column_stack((x, y)))
-    fixed = _Candidate(True, length, centre, d, u, v,
+    fixed = _Candidate(True, length, center, d, u, v,
                        (float(x.max() - x.min()), float(y.max() - y.min())),
                        float(inside.mean()), float(on.mean()))
-    return [fixed] + _poses(profile, pts_mm, centre, d, u, v, length)
+    return [fixed] + _poses(profile, pts_mm, center, d, u, v, length)
 
 
 def surface_samples(points_mm, triangles, n: int = MAX_POINTS, seed: int = 0):
@@ -1445,7 +1445,7 @@ def _same_pose(profile, a: _Candidate, b: _Candidate) -> bool:
     loop = loop[::max(1, len(loop) // 24)]
 
     def placed(c):
-        return c.centre_mm + (loop[:, :1] * c.u + loop[:, 1:2] * c.v) * MM_PER_INCH
+        return c.center_mm + (loop[:, :1] * c.u + loop[:, 1:2] * c.v) * MM_PER_INCH
 
     pa, pb = placed(a), placed(b)
     gap = np.linalg.norm(pa[:, None, :] - pb[None, :, :], axis=2).min(axis=1).max()
@@ -1532,7 +1532,7 @@ def faces_on_profile(profile: ExtrusionProfile, placement, points_mm, triangles,
     tri = np.asarray(triangles, dtype=np.int64).reshape(-1, 3)
     if len(tri) == 0 or len(pts) == 0:
         return 0.0, 0.0
-    centre, d, u, v = (np.asarray(a, dtype=float) for a in placement)
+    center, d, u, v = (np.asarray(a, dtype=float) for a in placement)
     a, b, c = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
     cross = np.cross(b - a, c - a)
     norm = np.linalg.norm(cross, axis=1)
@@ -1541,7 +1541,7 @@ def faces_on_profile(profile: ExtrusionProfile, placement, points_mm, triangles,
     if not keep.any():
         return 0.0, 0.0
     tri, cross, norm = tri[keep], cross[keep], norm[keep]
-    rel = (pts - centre) / MM_PER_INCH
+    rel = (pts - center) / MM_PER_INCH
     X, Y = rel @ u, rel @ v
     used = np.unique(tri)
     starts, ends, normals, curved = profile.segments
@@ -1762,12 +1762,12 @@ def _solve_bulb_tee(x, y, W, H):
     got = _solve_tee(x, y, W, H)
     if got is None:
         return None
-    dims, centre = got
+    dims, center = got
     r = dims["t"]
     if dims["t2"] + 2.0 * r >= H:
         r = (H - dims["t2"]) / 2.0 * 0.95
     dims["r"] = r
-    return dims, centre
+    return dims, center
 
 
 _SOLVERS = {
@@ -1800,8 +1800,8 @@ def minimum_profile(shape: str, rect_box, cylinder=None, points_mm=None,
     if pts is None:
         return None, None
     axes = [_unit(row) for row in rect_box.axes]
-    centre = np.asarray(rect_box.center_mm, dtype=float)
-    rel = (pts - centre) / MM_PER_INCH
+    center = np.asarray(rect_box.center_mm, dtype=float)
+    rel = (pts - center) / MM_PER_INCH
     ways = [(axes[k], [a for m, a in enumerate(axes) if m != k]) for k in range(3)]
     if cylinder is not None and shape in ROUND_SHAPES:
         d = _unit(cylinder.axis_direction)
@@ -1837,7 +1837,7 @@ def minimum_profile(shape: str, rect_box, cylinder=None, points_mm=None,
                         continue
                     vol = prof.area_in2 * length
                     if best is None or vol < best[0] - 1e-9:
-                        c3 = centre + ((lx + cx) * u + (ly + cy) * v + mid * d) * MM_PER_INCH
+                        c3 = center + ((lx + cx) * u + (ly + cy) * v + mid * d) * MM_PER_INCH
                         best = (vol, prof, (tuple(c3), tuple(d), tuple(u), tuple(v)))
     if best is None:
         return None, None

@@ -299,7 +299,7 @@ class TestChoosingInTheWindow(unittest.TestCase):
             w.open_path(self.f["plain"])
         self.assertIsNone(w.path)
         self.assertTrue(w.body_combo.isHidden())
-        self.assertIn("cancelled", w.banner.text())
+        self.assertIn("canceled", w.banner.text())
         w._body_picked(1)                                        # nothing open: nothing
         with mock.patch.object(self.mod.BodyDialog, "exec") as ex:
             w.open_path(self.f["single"])
@@ -340,7 +340,7 @@ class TestChoosingInTheWindow(unittest.TestCase):
         self.assertEqual(dlg.preview.selected, 1)
         dlg.show()
         self.app.processEvents()
-        self.assertEqual(dlg.preview.body_at_centre(), 0)         # the plate fills the middle
+        self.assertEqual(dlg.preview.body_at_center(), 0)         # the plate fills the middle
         dlg.reject()
 
     def test_without_meshes_the_list_alone(self):

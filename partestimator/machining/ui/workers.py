@@ -14,7 +14,7 @@ can run in either context.
 
 This file is intentionally left as a stub rather than deleted so that any
 stale import fails loudly with an explanation instead of silently
-resurrecting the old behaviour.
+resurrecting the old behavior.
 """
 from __future__ import annotations
 

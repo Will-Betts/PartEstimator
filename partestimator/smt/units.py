@@ -1,9 +1,9 @@
 """Units.
 
-THE RULE: geometry is ALWAYS millimetres internally.
+THE RULE: geometry is ALWAYS millimeters internally.
 
-The CAD kernel works in millimetres, the STEP reader is told to convert to
-millimetres on import, and every number stored on a `Part` is in millimetres.
+The CAD kernel works in millimeters, the STEP reader is told to convert to
+millimeters on import, and every number stored on a `Part` is in millimeters.
 Inches exist only at the two edges of the program -- what gets displayed, and
 what gets written into a DXF. Nothing in the middle knows or cares.
 
@@ -14,8 +14,8 @@ to look plausible on screen.
 
 Detecting what the file used
 ----------------------------
-STEP declares its own units, and OpenCASCADE honours that on import, so an inch
-model arrives correctly converted to millimetres either way. But knowing what
+STEP declares its own units, and OpenCASCADE honors that on import, so an inch
+model arrives correctly converted to millimeters either way. But knowing what
 the author intended is still useful: it sets a sensible default display unit and
 it explains a thickness like 1.905 mm, which is 0.075 inch and nothing standard
 in metric. `sniff_step_units` reads the declaration straight out of the file
@@ -36,12 +36,12 @@ class Unit:
     name: str            # "mm" | "in"
     label: str
     area_label: str
-    per_mm: float        # multiply a millimetre value by this to display it
+    per_mm: float        # multiply a millimeter value by this to display it
     decimals: int        # sensible precision for a length
     area_decimals: int
-    # DXF $INSUNITS code: 1 = inches, 4 = millimetres
+    # DXF $INSUNITS code: 1 = inches, 4 = millimeters
     dxf_code: int
-    # Force unit used for tonnage. US shops quote short tons, metric quote tonnes.
+    # Force unit used for tonnage. US shops quote short tons, metric quote metric tons.
     force_label: str
     newtons_per_force_unit: float
 
@@ -74,7 +74,7 @@ DRAWING_DECIMALS = 3
 MM = Unit(
     name="mm", label="mm", area_label="mm²", per_mm=1.0,
     decimals=2, area_decimals=0, dxf_code=4,
-    force_label="t", newtons_per_force_unit=9806.65,          # metric tonne
+    force_label="t", newtons_per_force_unit=9806.65,          # metric ton
 )
 
 INCH = Unit(
@@ -161,7 +161,7 @@ STANDARD_V_DIES_IN: tuple[float, ...] = (
 
 
 def standard_gauges_mm_for(unit: Unit) -> tuple[float, ...]:
-    """Stock thicknesses in MILLIMETRES, drawn from the right tradition.
+    """Stock thicknesses in MILLIMETERS, drawn from the right tradition.
 
     Snapping a 0.075 inch sheet against a metric stock list produces 2.0 mm,
     which is not what it is. Matching against imperial stock gives 0.075 inch

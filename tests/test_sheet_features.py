@@ -1,6 +1,6 @@
 """Every sheet metal feature on one bracket (occparts.sheet_feature_bracket):
 countersink, counterbore, slot, a corner radius, a chamfered edge and a hole
-inside the bend's deformation zone -- recognised, reported, and exported.
+inside the bend's deformation zone -- recognized, reported, and exported.
 Plus the report's other modes (inches, grain, cost, a flat blank) and the
 feature labels for every role.
 
@@ -48,7 +48,7 @@ class TestFeatureBracket(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def test_every_feature_is_recognised(self):
+    def test_every_feature_is_recognized(self):
         roles = Counter(f.role.value for f in self.part.features.values())
         for role in ("countersink", "counterbore", "slot_end", "corner_radius", "chamfer",
                      "hole", "bend_inner", "bend_outer"):

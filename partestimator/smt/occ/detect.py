@@ -11,10 +11,10 @@ A brake bend is a PAIR of cylindrical faces where:
   5. the axis is PERPENDICULAR to those planes' normals.
 
 Conditions 4 and 5 are the discriminator, and they are evaluated locally --
-against each cylinder's own neighbours rather than against a global "sheet
+against each cylinder's own neighbors rather than against a global "sheet
 normal", which is meaningless on a part whose flanges are not parallel.
 
-                     tangent to neighbours?   axis . adjoining normal   sweep
+                     tangent to neighbors?   axis . adjoining normal   sweep
     bend                     yes                      ~ 0            < 180 deg
     corner fillet            yes                      ~ +/-1         <= 90 deg
     hole                     no                       ~ +/-1         360 deg
@@ -259,9 +259,9 @@ def tangent_planes(
     tol: Tolerance,
 ) -> list[TangentPlane]:
     """Distinct planes this cylinder runs tangentially into, largest first."""
-    neighbours: set[int] = set()
+    neighbors: set[int] = set()
     for f in cyl.faces:
-        neighbours |= adj.get(f.index, set())
+        neighbors |= adj.get(f.index, set())
 
     # Tangency is a distance comparison against the radius, so the window has to
     # scale with the radius. A fixed 1e-4 mm is 0.1 micron -- fine for natively
@@ -269,7 +269,7 @@ def tangent_planes(
     lin_tol = max(tol.tangent, tol.tangent_rel * cyl.radius)
 
     found: list[TangentPlane] = []
-    for idx in sorted(neighbours):
+    for idx in sorted(neighbors):
         p = planes.get(idx)
         if p is None:
             continue
@@ -357,7 +357,7 @@ class Funnel:
         if self.cylinders == 0:
             return (
                 "No cylindrical faces at all. Either this is not a bent sheet "
-                "metal part, or the bends were modelled as something other than "
+                "metal part, or the bends were modeled as something other than "
                 "cylinders."
             )
         if self.pairs == 0:
@@ -554,7 +554,7 @@ def detect(
     shape, opts: UnfoldOptions, stage: Stage | None = None,
     file_units: str | None = None, loop_cache: dict | None = None,
 ) -> Part:
-    """Recognise the sheet metal features of a solid.
+    """Recognize the sheet metal features of a solid.
 
     `stage` reports progress. Every step that can take real time on a real part
     announces itself with a face count and a timing, so a stall names its own
@@ -576,7 +576,7 @@ def detect(
     )
     stage.done()
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Mapping face adjacency...")
     adj = adjacent_faces(shape, infos)
     stage.done()
@@ -611,7 +611,7 @@ def detect(
     # further down -- see the feature pass -- and only genuinely non-developable
     # surfaces get a warning.
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Merging split bend faces...")
     merged = merge_coaxial(cylinders, tol)
     funnel.merged = len(merged)
@@ -622,13 +622,13 @@ def detect(
             f"bands (holes or cutouts crossing a bend split its face)."
         )
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Pairing concentric faces...")
     candidates = coaxial_pairs(merged, tol)
     funnel.pairs = len(candidates)
     stage.done(f"{len(candidates)} coaxial pair(s)")
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Inferring thickness...")
     # MEASURED thickness. Classification must use this, never a snapped value.
     #
@@ -713,7 +713,7 @@ def detect(
             )
     stage.done(f"t = {thickness:.4f} mm (measured)")
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Classifying bends...")
     bends_info = classify_bends(
         candidates, thickness, planes, adj, tol, part, funnel
@@ -725,12 +725,12 @@ def detect(
     # This is the pass that lets a real production part through. Up to v5 the
     # detector answered one question -- "is this a bend?" -- and shrugged at
     # everything else, with a blanket warning for any surface it did not
-    # recognise. A countersunk hole is a cone, so a perfectly correct flat
+    # recognize. A countersunk hole is a cone, so a perfectly correct flat
     # pattern arrived with a paragraph attached saying it was probably wrong.
     #
     # Now every face gets a role, and only the ones that genuinely have no
     # development are worth warning about. See `smt.features`.
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Classifying features...")
 
     bend_roles: dict[int, Role] = {}
@@ -765,11 +765,11 @@ def detect(
             f"pattern. The blank will be wrong across that region."
         )
 
-    # An unrecognised cylinder lying in the sheet plane is the shape of a bend
+    # An unrecognized cylinder lying in the sheet plane is the shape of a bend
     # that failed a gate. That is worth surfacing loudly, because it is the one
     # misclassification that silently changes the blank length.
     for f in part.features.values():
-        if f.role is Role.UNKNOWN and "unrecognised bend" in f.reason:
+        if f.role is Role.UNKNOWN and "unrecognized bend" in f.reason:
             part.warn(
                 f"face {f.index}: {f.reason}. If that is a bend, the flat "
                 f"pattern is short by its allowance -- check the detection "
@@ -814,7 +814,7 @@ def detect(
             why = funnel.diagnosis()
             part.warn("No bends detected. " + (why or ""))
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Pairing flange faces...")
     uf = pair_flange_faces(bends_info, thickness, tol)
     pair_leftovers(uf, sheet_planes, thickness, tol)
@@ -843,12 +843,12 @@ def detect(
             raise DetectionError(
                 "no flange could be identified. The part has no bends and no "
                 "pair of planar faces one thickness apart facing each other, "
-                "so there is nothing recognisable as sheet."
+                "so there is nothing recognizable as sheet."
             )
 
     stage.done(f"{len(groups)} flange(s)")
 
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Extracting flange outlines...")
     for fid, (_root, members) in enumerate(sorted(groups.items())):
         members = sorted(members, key=lambda i: -planes[i].area)
@@ -920,7 +920,7 @@ def detect(
     stage.done()
 
     # --- build bends ----------------------------------------------------
-    stage.check_cancelled()
+    stage.check_canceled()
     stage("Building bend records...")
     for bid, (c, inner_tp, _outer_tp) in enumerate(bends_info):
         fa = flange_of_face.get(inner_tp[0].primary.index)
@@ -992,7 +992,7 @@ def detect(
         part.holes.append(
             Hole(
                 id=hid,
-                centre=m.centroid,
+                center=m.centroid,
                 diameter=2.0 * m.radius if role is Role.HOLE else None,
                 perimeter=m.radius * m.sweep,
             )
@@ -1008,7 +1008,7 @@ def classify_shape(shape, thickness: float, tol, infos=None):
     Used on the UNFOLDED solid. Once a part is flat its bends are gone, so
     running the full detector over it would find nothing and say so loudly; but
     the countersinks, chamfers and slots are all still there and still want
-    colouring in the 3D view. This is the classifier on its own.
+    coloring in the 3D view. This is the classifier on its own.
 
     Returns (roles, infos).
     """

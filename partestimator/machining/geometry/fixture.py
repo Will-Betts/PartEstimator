@@ -8,7 +8,7 @@ A shop standard rather than a fixture per part. Two procedures:
       the part, the channel is cut round the outline to just past the middle
       and the side-1 features are machined; the blank turns 180 degrees and
       side 2 gets the same. The two channel cuts meet, leaving the tabs --
-      centred in the thickness -- holding the part. The clamped edge carries
+      centered in the thickness -- holding the part. The clamped edge carries
       the vise's grip plus clearance for the holder.
 
   FLAT, two operations (thin or tall plate, which would chatter on edge)
@@ -17,7 +17,7 @@ A shop standard rather than a fixture per part. Two procedures:
       the part is left as a floor. Op 2: flipped, the floor is faced off down
       to the part; the tabs, standing on the part's bottom, hold it.
 
-Either way the part is centred in its stock and the stock is grown, where it
+Either way the part is centered in its stock and the stock is grown, where it
 has to be, so a frame of at least `min_frame_in` stands outside the channel.
 
 Everything here is numpy and scipy on the part's mesh: the outline is found
@@ -120,7 +120,7 @@ def set_standard(s: FixtureSettings | dict | None) -> FixtureSettings:
 
 @dataclass
 class Tab:
-    x: float            # centre on the part's outline, plan X (in)
+    x: float            # center on the part's outline, plan X (in)
     y: float
     nx: float           # outward normal of the outline there
     ny: float
@@ -230,7 +230,7 @@ def _surface_points(pts_xy: np.ndarray, tris: np.ndarray, step: float) -> np.nda
 
 
 def _ramp(n: np.ndarray) -> np.ndarray:
-    """concatenate(linspace(0, 1, k + 1) for k in n), vectorised."""
+    """concatenate(linspace(0, 1, k + 1) for k in n), vectorized."""
     counts = n + 1
     starts = np.repeat(np.cumsum(counts) - counts, counts)
     pos = np.arange(counts.sum()) - starts
@@ -893,11 +893,11 @@ def plan(points_mm, triangles, rect_axes, rect_extents_mm, stock, part_volume_in
             why = why2
         break
 
-    # Centre the part: in Z in the thickness, in X across the stock, in Y in
+    # Center the part: in Z in the thickness, in X across the stock, in Y in
     # the stock above the vise's grip and clearance.
-    centre = (lo + hi) / 2.0
+    center = (lo + hi) / 2.0
     target = np.array([sx / 2.0, grip + (sy - grip) / 2.0, sz / 2.0])
-    shift = target - centre                              # plan = local + shift
+    shift = target - center                              # plan = local + shift
     origin_local = -shift                                # the plan origin, in local inches
     origin_mm = (origin_local * MM) @ frame              # ... in the file's coordinates
     plo, phi = lo + shift, hi + shift

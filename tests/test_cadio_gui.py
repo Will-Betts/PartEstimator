@@ -187,7 +187,7 @@ class TestMeshInTheWindow(unittest.TestCase):
         m._remeasure_turning(object())                     # nonsense: reported, not raised
         self.assertIn("not re-measured", m.statusBar().currentMessage())
 
-    def test_2_cancelling_the_units_question_opens_nothing(self):
+    def test_2_canceling_the_units_question_opens_nothing(self):
         w = self.w
         before = w.path
         with mock.patch.object(QDialog, "exec", answer("mm", accept=False)):
@@ -210,7 +210,7 @@ class TestMeshInTheWindow(unittest.TestCase):
         self.assertTrue(cadio.load(out).is_mesh)
         self.assertIn("Wrote plate_out.step", w.statusBar().currentMessage())
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=("", "")):
-            w.export_step()                                # cancelled: nothing happens
+            w.export_step()                                # canceled: nothing happens
         self.assertTrue(w.act_export_step.isEnabled())
 
     def test_4_export_failures_and_no_part(self):
@@ -244,7 +244,7 @@ class TestMeshInTheWindow(unittest.TestCase):
         with mock.patch.object(QFileDialog, "getOpenFileName",
                                return_value=(str(self.stl), "")), \
                 mock.patch.object(QDialog, "exec", answer("mm", accept=False)):
-            w.mach._on_open_clicked()                       # cancelled at the units
+            w.mach._on_open_clicked()                       # canceled at the units
         with mock.patch.object(QFileDialog, "getOpenFileName",
                                return_value=(str(self.step), "")):
             w.mach._on_open_clicked()

@@ -2,7 +2,7 @@
 a drill point, counterbored, countersunk, an internal groove, blind from
 the bottom with a flat floor -- and a boss whose base fillet is a concave
 torus. Then the face scan's slower modes (robust concavity, the undercut
-check), its progress and cancelling, and the bounding-box reductions a big
+check), its progress and canceling, and the bounding-box reductions a big
 mesh triggers.
 
 Needs the CAD kernel.
@@ -148,7 +148,7 @@ class TestScanProgressAndCancel(unittest.TestCase):
         scan = face_scan.analyze_faces(shape, progress=lambda d, t: seen.append(d))
         self.assertGreater(scan.face_count, 256)
         self.assertEqual(seen[-1], scan.face_count)
-        with self.assertRaises(face_scan.ScanCancelled):
+        with self.assertRaises(face_scan.ScanCanceled):
             face_scan.analyze_faces(shape, should_cancel=lambda: True)
 
 
@@ -183,8 +183,8 @@ class TestBigMeshBox(unittest.TestCase):
         self.assertTrue(hull.hull_is_approximate)
         box = bb.minimum_oriented_box(pts, hull)
         proj = pts @ box.axes.T
-        centre = box.center_mm @ box.axes.T
-        self.assertTrue(np.all(np.abs(proj - centre) <= box.extents_mm / 2 + 1e-6))
+        center = box.center_mm @ box.axes.T
+        self.assertTrue(np.all(np.abs(proj - center) <= box.extents_mm / 2 + 1e-6))
         self.assertEqual(len(box.dims_sorted_desc), 3)
         self.assertEqual(box.longest_axis_direction.shape, (3,))
         few = bb._reduce_for_hull(pts, n_directions=16, scan_limit=500, chunk=8)

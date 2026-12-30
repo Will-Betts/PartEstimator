@@ -43,7 +43,7 @@ class TestCylinders(unittest.TestCase):
                          F.Role.FILLET)
         lost = cyl(face(axis_dir=X, radius=5.0))
         self.assertEqual(lost.role, F.Role.UNKNOWN)
-        self.assertIn("unrecognised bend", lost.reason)
+        self.assertIn("unrecognized bend", lost.reason)
         # Neither through the sheet nor in its plane: a blend.
         tilted = np.array([0.6, 0, 0.8])
         self.assertEqual(cyl(face(axis_dir=tilted)).role, F.Role.FILLET)

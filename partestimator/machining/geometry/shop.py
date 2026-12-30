@@ -52,7 +52,7 @@ TAP_DRILLS_IN = {
 }
 
 # Threads per inch for the inch sizes, pitch in mm for the metric ones,
-# used to derive tapping feed (tapping is pitch-synchronised).
+# used to derive tapping feed (tapping is pitch-synchronized).
 TAP_PITCH_IN = {
     "#5-40": 1 / 40, "#6-32": 1 / 32, "#8-32": 1 / 32, "#10-24": 1 / 24,
     "#10-32": 1 / 32, "#6-40": 1 / 40, "#12-24": 1 / 24,

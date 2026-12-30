@@ -39,7 +39,7 @@ PUNCH AND DIE LENGTH
 --------------------
 When something stands near the ends of the bend -- the walls of a box,
 already bent up over the punch or hanging down beside the die -- that tool is
-made shorter: the longest that clears them, centred on the bend, as long as
+made shorter: the longest that clears them, centered on the bend, as long as
 it still covers the bend to within one thickness at each end. The step then
 gives the length (`Step.punch_len`, `Step.die_len`), for the sections to set
 up. A wall closer in than that is a hit. The die holder and bed under the die
@@ -55,7 +55,7 @@ part round, less than turning it over (`GAUGE_COST`).
 THE ORDER
 ---------
 Best-first search over the bends made so far, with the press orientation of
-each step, minimising, in this order:
+each step, minimizing, in this order:
 
     setups   a change of punch / die pair between steps (and the first one)
     handling turning the part over (flip), end for end or round 90°
@@ -69,7 +69,7 @@ press the way round that hits least and handles least.
 
 BACK GAUGE
 ----------
-At the start of each step: from the die's centre line to the rearmost edge of
+At the start of each step: from the die's center line to the rearmost edge of
 the part within the gauge fingers' height above the die (mm).
 """
 
@@ -140,7 +140,7 @@ def _arc(c, r, a0, a1, n=13) -> np.ndarray:
 def punch_profile(punch, r_formed: float, t: float, v: float) -> np.ndarray:
     """Punch side profile with its tip touching the origin, Z up.
 
-    +Y is the front (operator side). A gooseneck's neck is set back towards
+    +Y is the front (operator side). A gooseneck's neck is set back toward
     -Y by its relief, so a return flange at the front clears it.
     """
     from .tooling import DEFAULT_ANGLE, STANDARD
@@ -449,7 +449,7 @@ class Sequencer:
         b = self.part.bends[bid]
         P = _poses(self.model, formed | {bid})
         a, d, lo, hi = self._extent(bid, P)
-        # 'up' bisects the bend: from the middle of its arc towards the axis.
+        # 'up' bisects the bend: from the middle of its arc toward the axis.
         u = b.u_mid
         dd = geom_unit(np.asarray(b.axis_dir, float))
         x = np.asarray(b.axis_x_dir, float) if b.axis_x_dir is not None else None
@@ -479,7 +479,7 @@ class Sequencer:
         n_p, o_p, _f, _side = model.sides[p]
         n0 = Pp[:3, :3] @ np.asarray(n_p, float)
         o0 = _apply(Pp, np.asarray(o_p, float)[None])[0]
-        up = n0 if (a - o0) @ n0 >= 0 else -n0     # towards the axis: the inside
+        up = n0 if (a - o0) @ n0 >= 0 else -n0     # toward the axis: the inside
         foot = a - up * b.r_inner                  # parent's tangent line, inside
         cp = _apply(Pp, model.flange_pts[p]).mean(axis=0) \
             if len(model.flange_pts[p]) else foot - up
@@ -604,7 +604,7 @@ class Sequencer:
         return found
 
     def _gauge(self, pts, t) -> float | None:
-        """Die centre line to the rearmost part edge at finger height."""
+        """Die center line to the rearmost part edge at finger height."""
         if not len(pts):
             return None
         band = (pts[:, 2] >= -t - 0.5) & (pts[:, 2] <= self.press.finger_height) \
@@ -677,7 +677,7 @@ class Step:
     setup: str                  # punch / die pair name, or the CAD key
     flip: bool = False          # turn the part over before this step
     turn: bool = False          # turn it round (end for end / 90°)
-    gauge: float | None = None  # back gauge, die centre to flange edge, mm
+    gauge: float | None = None  # back gauge, die center to flange edge, mm
     hits: list = field(default_factory=list)
     punch_len: float | None = None   # longest punch that clears, when cut short
     die_len: float | None = None     # longest die that clears, when cut short
@@ -916,7 +916,7 @@ def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
                  the ends of the bend), to draw faint
         start    [(N,2)] the part as it lies on the die before the bend
         punch, die   (N,2) profiles
-        gauge    die centre to the gauged edge at the start, mm, or None
+        gauge    die center to the gauged edge at the start, mm, or None
         punch_len    the longest punch that clears, when cut short, or None
     """
     st = sequence.steps[index]
@@ -957,7 +957,7 @@ def _newell(q: np.ndarray) -> np.ndarray:
 
 def top_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
     """The plan view of one step as the part is loaded, seen from above the
-    press (mm): X along the bend line, Y across it, +Y towards the operator,
+    press (mm): X along the bend line, Y across it, +Y toward the operator,
     the middle of the bend at the origin.
 
         faces    [((N,2) outline, lying)] every flange face, `lying` for one
@@ -965,7 +965,7 @@ def top_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
         bend     (x0, x1) the bend being made, along Y = 0
         punch    half the punch's length (cut short or the full working length)
         die      (half its length, half its width)
-        gauge    die centre to the gauged edge (Y = -gauge), or None
+        gauge    die center to the gauged edge (Y = -gauge), or None
     """
     st = sequence.steps[index]
     formed = frozenset(sequence.order()[:index])
@@ -996,7 +996,7 @@ def top_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
 
 def step_force(part, opts, bend, unit) -> float:
     """Estimated air bending force for the whole bend, in `unit`'s force
-    unit (tons for inch, metric tonnes for mm). See materials.air_bend_tonnage."""
+    unit (tons for inch, metric tons for mm). See materials.air_bend_tonnage."""
     from .materials import air_bend_tonnage
     from .report import resolve_material
 

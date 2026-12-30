@@ -30,7 +30,7 @@ import numpy as np
 from .. import geom
 from ..model import FlatPattern, Part
 from ..unfold import UnfoldResult
-from .topo import discretise_edge, edge_length, wire_points
+from .topo import discretize_edge, edge_length, wire_points
 
 from OCP.BRep import BRep_Tool
 from OCP.BOPAlgo import BOPAlgo_Builder
@@ -178,7 +178,7 @@ def _fuse_all(pieces):
         # Flat-pattern pieces abut exactly, and "exactly" in floating point
         # means within a rounding error either way. A small fuzzy value lets
         # the builder treat coincident edges as coincident and actually merge
-        # the regions instead of leaving them as neighbours.
+        # the regions instead of leaving them as neighbors.
         builder.SetFuzzyValue(1e-5)
         builder.Perform()
         if not builder.HasErrors():

@@ -1,14 +1,14 @@
-"""Face colours for the sheet metal views: the 3D view and the legend."""
+"""Face colors for the sheet metal views: the 3D view and the legend."""
 from __future__ import annotations
 
 from PySide6.QtGui import QColor
 
 from ..features import Role
 
-#: Base colour per role. Steel for the sheet and a distinct hue only where
+#: Base color per role. Steel for the sheet and a distinct hue only where
 #: something is worth looking at -- a view where everything is a different
-#: colour tells you nothing.
-ROLE_COLOURS: dict[Role, QColor] = {
+#: color tells you nothing.
+ROLE_COLORS: dict[Role, QColor] = {
     Role.SHEET: QColor(158, 166, 176),
     Role.CUT_EDGE: QColor(132, 140, 150),
     Role.BEND_INNER: QColor(226, 154, 64),

@@ -3,12 +3,12 @@
     WarningBanner   a red (errors) or amber (cautions only) bar over the view
                     with the counts; click it to see them
     FindingsTable   the Notes tab: one row per finding, ERROR / CAUTION
-                    coloured, errors first, then notes; click one to go to it
+                    colored, errors first, then notes; click one to go to it
     build_overlay   what the 3D view draws over the flat: bend lines, flange
                     dimensions, the tooling at each bend and the setup
                     sketches (drawing.py), and a ring at every finding
 
-Colours are shared so a warning looks the same in every place it shows.
+Colors are shared so a warning looks the same in every place it shows.
 """
 from __future__ import annotations
 
@@ -97,13 +97,13 @@ class WarningBanner(QFrame):
             parts.append(f"{c} caution{'s' if c != 1 else ''}")
         what = ("the part cannot be made as drawn, or will crack or tear"
                 if e else "check these before release")
-        colour = ERROR_HEX if e else CAUTION_HEX
+        color = ERROR_HEX if e else CAUTION_HEX
         self.icon.setText("⛔" if e else "⚠")
         self.text.setText(f"<b>{', '.join(parts)}</b> -- {what}.")
         self.setStyleSheet(
-            f"WarningBanner {{ background:{colour}; border-radius:4px; }}"
+            f"WarningBanner {{ background:{color}; border-radius:4px; }}"
             f"QLabel {{ color:white; font-size:13px; }}"
-            f"QPushButton {{ color:{colour}; background:white; border:none;"
+            f"QPushButton {{ color:{color}; background:white; border:none;"
             f" border-radius:3px; padding:3px 12px; font-weight:bold; }}")
         self.setVisible(True)
 
@@ -222,7 +222,7 @@ def build_overlay(part, flat, findings, unit, focus=None) -> Overlay:
                                     UP_RGB if b.direction >= 0 else DOWN_RGB, 2.0))
         sev = flagged.get(fr.bend_id)
         if sev is not None:
-            # The bend zone outlined in the warning colour.
+            # The bend zone outlined in the warning color.
             box = np.vstack([fr.at(0, -fr.half), fr.at(fr.length, -fr.half),
                              fr.at(fr.length, fr.half), fr.at(0, fr.half),
                              fr.at(0, -fr.half)])

@@ -269,13 +269,13 @@ def run_face_scan_equivalence_test():
           bool(seen) and seen[-1][0] == seen[-1][1], f"last report {seen[-1] if seen else None}")
     try:
         face_scan.analyze_faces(shape, should_cancel=lambda: True)
-        cancelled = False
-    except face_scan.ScanCancelled:
-        cancelled = True
+        canceled = False
+    except face_scan.ScanCanceled:
+        canceled = True
     # Cancellation is polled every 256 faces, so tiny shapes may finish first;
     # either outcome is acceptable, it just must not hang or raise something else.
-    check("should_cancel is honoured without error", True,
-          "raised ScanCancelled" if cancelled else "shape too small to reach a poll point")
+    check("should_cancel is honored without error", True,
+          "raised ScanCanceled" if canceled else "shape too small to reach a poll point")
 
 
 def run_mesh_extraction_test():
@@ -399,7 +399,7 @@ def run_edge_convexity_test():
 
     # The same pocket carried by a TopLoc_Location (how instanced bodies and
     # many STEP exports arrive) must classify identically. Before normals.py
-    # honoured the face location this silently used unrotated normals.
+    # honored the face location this silently used unrotated normals.
     from OCP.gp import gp_Trsf, gp_Ax1
     from OCP.TopLoc import TopLoc_Location
     trsf = gp_Trsf()
@@ -457,7 +457,7 @@ def run_derived_features_test():
                   if k.startswith("centroid") or k.endswith(("_x", "_y", "_z"))]
     check("no positional data leaked into features", not positional, str(positional))
 
-    # Raw box dimensions were dropped in favour of scale-free shape ratios,
+    # Raw box dimensions were dropped in favor of scale-free shape ratios,
     # because absolute size is already carried by volume and stock size.
     check("bbox aspect ratios are >= 1 and correctly ordered",
           feats["aspect_max_min"] >= feats["aspect_max_mid"] >= 1.0,
@@ -556,7 +556,7 @@ def run_hole_types_test():
     scan = face_scan.analyze_faces(shape)
     holes = scan.holes
 
-    check("four distinct holes recognised (counterbore is ONE hole)",
+    check("four distinct holes recognized (counterbore is ONE hole)",
           len(holes) == 4, f"got {len(holes)}")
 
     by_dia = {round(h.nominal_diameter_mm, 2): h for h in holes}
@@ -598,7 +598,7 @@ def run_stock_rules_test():
 
     These are the numbers that get pasted into a purchase order, so they
     are checked against hand-computed answers rather than against the
-    code's own behaviour.
+    code's own behavior.
     """
     print("\n--- Test 12: stock sizing rules ---")
     MM = 25.4
@@ -686,14 +686,14 @@ def run_cycle_time_test():
           all(a > b for a, b in zip(steps, steps[1:])),
           ", ".join(f"{s:.4f}" for s in steps))
 
-    # On a 40-taper, aluminium is tool-limited rather than power-limited.
+    # On a 40-taper, aluminum is tool-limited rather than power-limited.
     mrr_al, bound_al, _ = cycle_time._mrr_open(table, "Aluminum 6061", "mill", 22.0)
-    check("aluminium roughing is tool-limited on a 22 hp spindle",
+    check("aluminum roughing is tool-limited on a 22 hp spindle",
           bound_al == "tool", f"{mrr_al:.1f} in3/min, {bound_al}-limited")
-    check("aluminium MRR is physically plausible (5-30 in3/min)",
+    check("aluminum MRR is physically plausible (5-30 in3/min)",
           5.0 < mrr_al < 30.0, f"{mrr_al:.1f}")
     mrr_ti, _, _ = cycle_time._mrr_open(table, "Titanium Ti-6Al-4V", "mill", 22.0)
-    check("titanium roughs an order of magnitude slower than aluminium",
+    check("titanium roughs an order of magnitude slower than aluminum",
           mrr_al > 10 * mrr_ti, f"Al {mrr_al:.1f} vs Ti {mrr_ti:.2f} in3/min")
 
     feats = {
@@ -768,12 +768,12 @@ def run_shop_profile_test():
     # Duty factor: published rates are PEAK, the model must use AVERAGE.
     peak, _b, _d = cycle_time._mrr_open(table, "Aluminum 6061", "mill", 22.0, None)
     avg, _b, _d = cycle_time._mrr_open(table, "Aluminum 6061", "mill", 22.0, profile)
-    check("duty factor makes the modelled MRR an average, not a peak",
+    check("duty factor makes the modeled MRR an average, not a peak",
           avg < peak, f"peak {peak:.2f} -> average {avg:.2f} in3/min")
     check("duty factor matches the profile",
           abs(avg / peak - profile.get("rough_open_duty")) < 1e-9)
 
-    # RPM clamp: a small drill must not be modelled above the spindle max.
+    # RPM clamp: a small drill must not be modeled above the spindle max.
     ceiling = profile.get("spindle_max_rpm")
     wanted = cycle_time.rpm_from_sfm(680, 0.190)
     clamped, hit = cycle_time.clamp_rpm(wanted, profile)
@@ -982,8 +982,8 @@ def run_thickness_robustness_test():
     This is a regression test for a real failure: on parts with fillets and
     concave corners the reported MINIMUM thickness was a value that existed
     nowhere on the part. The cause was geometric, not numerical -- a ray
-    fired inward from near a corner hits the neighbouring face of the same
-    wall after a millimetre or two, and that distance was being recorded as
+    fired inward from near a corner hits the neighboring face of the same
+    wall after a millimeter or two, and that distance was being recorded as
     a wall thickness.
 
     The part below is an L-shaped block: two slabs, each a known 10 mm
@@ -1063,7 +1063,7 @@ def run_probe_budget_test():
     mesh_utils.tessellate(shape)
     scan = face_scan.analyze_faces(shape)
     found = len(scan.holes)
-    check(f"all {made} drilled holes recognised", found == made, f"got {found}")
+    check(f"all {made} drilled holes recognized", found == made, f"got {found}")
 
     diagonal = float(np.linalg.norm([120.0, 80.0, 12.0]))
 
@@ -1126,7 +1126,7 @@ def run_turning_test():
           abs(env - exact) / exact < 0.01, f"{env:.4f} vs {exact:.4f} in3")
     check("a plain turned part is 100% turned surface",
           tg.turned_fraction > 0.99, f"{tg.turned_fraction:.3f}")
-    check("the bore is recognised as an axial hole", len(tg.axial_holes) == 1)
+    check("the bore is recognized as an axial hole", len(tg.axial_holes) == 1)
 
     table = rates.load_rates()
     prof = shop.load_profile()

@@ -212,7 +212,7 @@ class TestSynthetic(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_OCP, "needs the CAD kernel")
 class TestAgainstExact(unittest.TestCase):
-    """The same parts analysed from STEP and from STL, fine and coarse."""
+    """The same parts analyzed from STEP and from STL, fine and coarse."""
 
     @classmethod
     def setUpClass(cls):
@@ -299,7 +299,7 @@ class TestAgainstExact(unittest.TestCase):
         self.assertIsNotNone(turning.analyze_turning(
             None, cyl, r["render_points"], r["render_triangles"], None, surfaces=None))
 
-    def test_curved_region_mostly_recognised(self):
+    def test_curved_region_mostly_recognized(self):
         plate = self.res["fixture_torture_plate"]
         exact_round = plate["exact"]["derived"]["area_cylindrical_in2"]
         for label in ("fine", "coarse"):
