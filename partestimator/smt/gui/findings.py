@@ -205,8 +205,34 @@ def _ring(xy, r, n=40) -> np.ndarray:
     return np.column_stack([xy[0] + r * np.cos(t), xy[1] + r * np.sin(t)])
 
 
-def build_overlay(part, flat, findings, unit, focus=None) -> Overlay:
-    """Everything drawn over the flat. `focus` is a finding to ring larger."""
+GRAIN_RGB = (0.15, 0.15, 0.15)
+
+
+def grain_arrow(flat, grain_deg) -> tuple[list[OverlayLine], list[OverlayLabel]]:
+    """The rolling direction, as an arrow off the flat's lower-left corner,
+    drawn whether the drawing is on or not. Nothing when the grain is
+    unconstrained."""
+    if grain_deg is None:
+        return [], []
+    span = float(max(flat.width, flat.height, 1.0))
+    a = math.radians(grain_deg)
+    d = np.array([math.cos(a), math.sin(a)])
+    n = np.array([-d[1], d[0]])
+    base = np.asarray(flat.bbox_min, float)[:2] + np.array([-0.25, -0.10]) * span
+    tip = base + d * 0.18 * span
+    head = 0.035 * span
+    lines = [OverlayLine(np.vstack([base, tip]), GRAIN_RGB, 2.5, always=True),
+             OverlayLine(np.vstack([tip - d * head + n * head * 0.5, tip,
+                                    tip - d * head - n * head * 0.5]),
+                         GRAIN_RGB, 2.5, always=True)]
+    label = OverlayLabel((float(base[0]), float(base[1] - 0.04 * span)),
+                         f"GRAIN {grain_deg:g}°", GRAIN_RGB, 12, True, always=True)
+    return lines, [label]
+
+
+def build_overlay(part, flat, findings, unit, focus=None, grain_deg=None) -> Overlay:
+    """Everything drawn over the flat. `focus` is a finding to ring larger;
+    `grain_deg` the rolling direction, or None when unconstrained."""
     from ..drawing import bend_frames, flange_dimensions, place_sections, sections, tool_labels
 
     ov = Overlay(lift=max(0.02 * part.thickness, 0.02))
@@ -263,6 +289,10 @@ def build_overlay(part, flat, findings, unit, focus=None) -> Overlay:
         lo = s.lo + s.origin
         ov.labels.append(OverlayLabel((float(lo[0]), float(lo[1]) - 0.08 * span),
                                       "\n".join(s.caption), SECTION_RGB, 10))
+
+    lines, labels = grain_arrow(flat, grain_deg)
+    ov.lines += lines
+    ov.labels += labels
 
     ring = max(3.0 * part.thickness, 0.02 * span)
     for f in findings:

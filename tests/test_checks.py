@@ -273,6 +273,30 @@ class TestSeverityAndGrain(unittest.TestCase):
             return
         self.assertEqual(self._grain_case(90), [])
 
+    def test_grain_at_45_crosses_every_bend(self):
+        if self._skip_if_equal():
+            return
+        self.assertEqual(self._grain_case(45), [])
+
+    def test_a_gentle_bend_warns_that_its_radius_opens(self):
+        part, bid = one_bend_part()
+        line = (np.array([0.0, 50.0]), np.array([100.0, 50.0]), bid, 1)
+        fl = flat([rect(0, 0, 100, 48), rect(0, 52, 100, 80)], [rect(0, 48, 100, 52)],
+                  [line])
+        b = part.bends[bid]
+        b.r_actual = 12.0 * b.thickness
+        opts = UnfoldOptions(material="Aluminum 6061-T6")
+        found = [f for f in find_problems(part, opts, fl) if f.code == "springback"]
+        self.assertEqual([f.severity for f in found], [CAUTION])
+        self.assertIn("Overbend to", found[0].text)
+        b.r_actual = 1.0 * b.thickness
+        self.assertFalse([f for f in find_problems(part, opts, fl)
+                          if f.code == "springback"])
+        opts.springback_auto = False
+        b.r_actual = 12.0 * b.thickness
+        self.assertFalse([f for f in find_problems(part, opts, fl)
+                          if f.code == "springback"])
+
     def _skip_if_equal(self):
         from partestimator.smt.materials import get_material
 

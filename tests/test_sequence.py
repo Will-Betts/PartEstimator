@@ -21,6 +21,8 @@ from partestimator.smt import sequence, tooling
 from partestimator.smt.config import UnfoldOptions
 from partestimator.smt.tooling import Die, Library, Punch, ToolPair
 
+RACK = "25x2 30 35 40 45 50 100 100L 100R 200 300 500"
+
 try:
     import OCP  # noqa: F401
 
@@ -355,6 +357,104 @@ class TestSequenceOnParts(unittest.TestCase):
         finally:
             for bid, t in saved.items():
                 part.bends[bid].tool = t
+
+    def _with_tools(self, part, pairs):
+        """Put bend i on pairs[i % len(pairs)]; returns the saved tools."""
+        ids = sorted(part.bends)
+        saved = {i: part.bends[i].tool for i in ids}
+        for i, bid in enumerate(ids):
+            part.bends[bid].tool = pairs[i % len(pairs)]
+        return saved
+
+    @staticmethod
+    def _restore(part, saved):
+        for bid, t in saved.items():
+            part.bends[bid].tool = t
+
+    def test_box_is_set_up_from_the_rack(self):
+        rack = tooling.parse_sections(RACK, "mm")
+        pair = ToolPair(Punch("P", 0.8, 88, units="mm", style="gooseneck", sections=rack),
+                        Die("D", 10.0, 88, units="mm", sections=rack))
+        saved = self._with_tools(self.box, [pair])
+        try:
+            s = sequence.find(self.box, UnfoldOptions())
+            self.assertTrue(s.complete, [st.hits for st in s.steps])
+            self.assertEqual(s.setups, 1)
+            (su,) = s.plan.setups
+            (st,) = su.stations
+            self.assertEqual(st.steps, [1, 2, 3, 4])
+            have = {(p.length, p.side): p.count for p in rack}
+            for L, side in st.punch_combo.pieces:
+                self.assertIn((L, side), have)
+            for step in s.steps:
+                self.assertEqual((step.setup_no, step.station), (1, 1))
+                self.assertIsNotNone(step.win_punch.offsets(st.punch_combo, 40.0))
+            # The last wall is boxed in at both ends: the punch has a longest.
+            last = s.steps[-1].win_punch
+            self.assertTrue(math.isfinite(last.lim_p) and math.isfinite(last.lim_n))
+        finally:
+            self._restore(self.box, saved)
+
+    def test_a_length_the_rack_cannot_make_is_an_error(self):
+        from partestimator.smt.checks import sequence_findings
+
+        solid = tooling.parse_sections("500", "mm")
+        pair = ToolPair(Punch("P", 0.8, 88, units="mm", style="gooseneck", sections=solid),
+                        Die("D", 10.0, 88, units="mm"))
+        saved = self._with_tools(self.box, [pair])
+        try:
+            s = sequence.find(self.box, UnfoldOptions())
+            found = [f for f in sequence_findings(self.box, s) if f.code == "setup"]
+            self.assertTrue(found)
+            self.assertIn("rack", found[0].text)
+        finally:
+            self._restore(self.box, saved)
+
+    def test_two_pairs_of_one_height_stage_on_one_bed(self):
+        a = ToolPair(Punch("PA", 1.5, height=100.0), Die("DA", 12.0, height=60.0))
+        b = ToolPair(Punch("PB", 3.0, height=120.0), Die("DB", 16.0, height=40.0))
+        saved = self._with_tools(self.hat, [a, b])
+        try:
+            s = sequence.find(self.hat, UnfoldOptions())
+            self.assertTrue(s.complete, [st.hits for st in s.steps])
+            self.assertEqual(s.setups, 1)
+            (su,) = s.plan.setups
+            self.assertEqual(len(su.stations), 2)
+            self.assertGreaterEqual(su.gaps[0], 10.0)
+            self.assertEqual(su.span, sum(x.extent for x in su.stations) + su.gaps[0])
+        finally:
+            self._restore(self.hat, saved)
+
+    def test_pairs_of_different_heights_are_separate_setups(self):
+        a = ToolPair(Punch("PA", 1.5, height=100.0), Die("DA", 12.0, height=60.0))
+        b = ToolPair(Punch("PB", 3.0, height=127.0), Die("DB", 16.0, height=60.0))
+        saved = self._with_tools(self.hat, [a, b])
+        try:
+            s = sequence.find(self.hat, UnfoldOptions())
+            # The hat's order alternates the two, so at least two setups,
+            # and never two heights in one.
+            self.assertGreaterEqual(s.setups, 2)
+            for su in s.plan.setups:
+                heights = {x.punch.height + x.die.height for x in su.stations}
+                self.assertEqual(len(heights), 1)
+        finally:
+            self._restore(self.hat, saved)
+
+    def test_a_short_bed_splits_the_stations(self):
+        a = ToolPair(Punch("PA", 1.5, height=100.0), Die("DA", 12.0, height=60.0))
+        b = ToolPair(Punch("PB", 3.0, height=120.0), Die("DB", 16.0, height=40.0))
+        saved = self._with_tools(self.hat, [a, b])
+        try:
+            width = 3.0 * 25.4
+            s = sequence.find(self.hat, UnfoldOptions(),
+                              press=sequence.Press(bed_length=width * 1.5))
+            # No room for two stations: one per setup, and the order that
+            # keeps the pairs together (3 setups) beats alternating them (4).
+            self.assertEqual(s.setups, 3)
+            for su in s.plan.setups:
+                self.assertEqual(len(su.stations), 1)
+        finally:
+            self._restore(self.hat, saved)
 
     def test_press_too_low_to_load(self):
         # Punch 101.6 + die 63.5 mm in a 160 mm opening: no room for the sheet.

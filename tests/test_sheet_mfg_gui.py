@@ -100,14 +100,34 @@ class TestManufacturingWindow(unittest.TestCase):
         self.assertIsNotNone(ov)
         self.assertTrue(any(lb.text.startswith("1  A:") for lb in ov.labels))
         self.assertTrue(any(lb.text.startswith("SETUP A") for lb in ov.labels))
-        shown = len(w.view3d._overlay_actors)
-        w.chk_drawing.setChecked(False)
-        self.assertLess(len(w.view3d._overlay_actors), shown)
+        # Off by default, for a clean view.
+        self.assertFalse(w.chk_drawing.isChecked())
+        hidden = len(w.view3d._overlay_actors)
         w.chk_drawing.setChecked(True)
+        self.assertGreater(len(w.view3d._overlay_actors), hidden)
+        w.chk_drawing.setChecked(False)
         w.show_view("folded")
         self.assertIsNone(w.view3d._overlay)
         self.assertTrue(w.view3d._marks)
         w.show_view("flat")
+
+    def test_grain_arrow_on_the_flat_with_the_drawing_off(self):
+        w = self.w
+        w.show_view("flat")
+        saved = w.opts.grain_deg
+        try:
+            w.opts.grain_deg = 45
+            w._apply_marks()
+            labels = [lb for lb in w.view3d._overlay.labels if lb.text.startswith("GRAIN")]
+            self.assertEqual([lb.text for lb in labels], ["GRAIN 45°"])
+            self.assertTrue(all(lb.always for lb in labels))
+            w.opts.grain_deg = None
+            w._apply_marks()
+            self.assertFalse(any(lb.text.startswith("GRAIN")
+                                 for lb in w.view3d._overlay.labels))
+        finally:
+            w.opts.grain_deg = saved
+            w._apply_marks()
 
     def test_check_settings_apply_straight_away(self):
         w = self.w
@@ -221,7 +241,8 @@ class TestBendSequenceWindow(unittest.TestCase):
                                                        render_setup_sheet_image)
 
         w = self.w
-        self.assertEqual(page_count(w.sequence), 2)
+        # Page 1, the steps, and the setups on the bed.
+        self.assertEqual(page_count(w.sequence), 3)
         pages = page_count(w.sequence, w.findings)
         img = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
                                        findings=w.findings, dpi=50, sequence=w.sequence,
@@ -230,6 +251,13 @@ class TestBendSequenceWindow(unittest.TestCase):
         dark = sum(1 for x in range(0, 550, 5) for y in range(0, 425, 5)
                    if img.pixelColor(x, y).lightness() < 128)
         self.assertGreater(dark, 50)
+        self.assertIsNotNone(w.sequence.plan)
+        bed = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
+                                       findings=w.findings, dpi=50, sequence=w.sequence,
+                                       page=3)
+        dark = sum(1 for x in range(0, 550, 5) for y in range(0, 425, 5)
+                   if bed.pixelColor(x, y).lightness() < 128)
+        self.assertGreater(dark, 20)
         with self.assertRaises(ValueError):
             render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
                                      findings=w.findings, sequence=w.sequence,

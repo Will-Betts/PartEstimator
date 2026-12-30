@@ -71,6 +71,8 @@ class SheetInfo:
 
 #: Steps per BEND SEQUENCE page.
 STEP_ROWS = 3
+#: Setups per SETUPS ON THE BED page.
+BED_ROWS = 3
 #: The page 1 warnings box: its text height (in) and characters per line.
 WARN_BOX_IN, WARN_CHARS = 1.18, 120
 #: A WARNINGS page: its text height (in) and characters per line.
@@ -97,12 +99,17 @@ def _fit(findings, start, height_in, chars) -> int:
 
 def _pages(sequence, findings) -> list[tuple]:
     """The sheet's pages: ("main",), ("steps", first, end) per STEP_ROWS
-    steps, then ("warnings", first, end) when page 1 cannot hold them all."""
+    steps, ("bed", first, end) per BED_ROWS setups on the bed, then
+    ("warnings", first, end) when page 1 cannot hold them all."""
     out = [("main",)]
     if sequence is not None and sequence.steps:
         n = len(sequence.steps)
         for i in range(0, n, STEP_ROWS):
             out.append(("steps", i, min(n, i + STEP_ROWS)))
+        plan = getattr(sequence, "plan", None)
+        k = len(plan.setups) if plan is not None else 0
+        for i in range(0, k, BED_ROWS):
+            out.append(("bed", i, min(k, i + BED_ROWS)))
     findings = list(findings or [])
     if _fit(findings, 0, WARN_BOX_IN, WARN_CHARS) < len(findings):
         i = 0
@@ -111,6 +118,26 @@ def _pages(sequence, findings) -> list[tuple]:
             out.append(("warnings", i, i + k))
             i += k
     return out
+
+
+def _overbend_text(part, opts, b, flat=None) -> str:
+    """The angle to bend to so the bend springs back to its own, with the
+    springback: "91.7° (+1.7°)"."""
+    from ..report import resolve_material
+    from ..springback import for_bend
+
+    try:
+        sb = for_bend(b, resolve_material(part, opts), getattr(opts, "method", "air"),
+                      opts=opts, flat=flat)
+    except Exception:  # noqa: BLE001 -- a value on the sheet, not a reason to fail
+        sb = None
+    if sb is None:
+        return "--"
+    if sb.takes_no_set:
+        return "will not set"
+    if not getattr(opts, "springback_auto", True) and not sb.measured:
+        return f"to {b.angle_deg + opts.springback_deg:.1f}° (+{opts.springback_deg:.1f}°)"
+    return f"to {b.angle_deg + sb.angle_deg:.1f}° (+{sb.angle_deg:.1f}°)"
 
 
 def _grain_text(opts) -> str:
@@ -181,6 +208,11 @@ def _paint_page(p, part, opts, flat, info, findings, unit, sequence, plan, i) ->
     elif kind[0] == "steps":
         _paint_sequence(p, part, opts, flat, info, unit, sequence, pages, i + 1,
                         kind[1], kind[2])
+    elif kind[0] == "bed":
+        pg = _Page(p, unit)
+        box, title_box = _frame(pg)
+        pg.bed(box, part, opts, sequence, kind[1], kind[2])
+        pg.title(title_box, part, opts, flat, info, i + 1, pages, sequence)
     else:
         _paint_warnings(p, part, opts, flat, info, findings, unit, sequence, pages,
                         i + 1, kind[1], kind[2])
@@ -264,6 +296,7 @@ def _frame(pg):
 def _paint_sequence(p, part, opts, flat, info, unit, sequence, pages, page=2,
                     first=0, end=None) -> None:
     pg = _Page(p, unit)
+    pg._flat = flat
     box, title_box = _frame(pg)
     pg.steps(box, part, opts, sequence, first,
              len(sequence.steps) if end is None else end)
@@ -285,6 +318,7 @@ class _Page:
     def __init__(self, painter, unit):
         self.p = painter
         self.unit = unit
+        self._flat = None          # the flat as drawn, for the grain per bend
 
     # -- basics ---------------------------------------------------------------
 
@@ -578,7 +612,7 @@ class _Page:
         nums = bend_numbers(part)
         letters = setup_letters(part)
         u = self.unit
-        fr = (0.17, 0.47, 0.36)
+        fr = (0.2, 0.44, 0.36)
         head_h = 0.22 * DPI
         rh = (inner.height() - head_h) / STEP_ROWS
         plan_w, plan_h = fr[1] * inner.width() - 0.1 * DPI, rh - 0.34 * DPI
@@ -620,7 +654,8 @@ class _Page:
             x0 = inner.left()
             self._step_block(QRectF(x0 + 0.06 * DPI, y + 0.07 * DPI,
                                     fr[0] * inner.width() - 0.1 * DPI, rh - 0.1 * DPI),
-                             part, opts, st, b, nums, letters, step_force, tool_label, sv)
+                             part, opts, st, b, nums, letters, step_force, tool_label, sv,
+                             getattr(sequence, "plan", None))
             g = geo.get(i)
             if g is not None and plan_s and after_s:
                 x1 = x0 + fr[0] * inner.width()
@@ -635,35 +670,145 @@ class _Page:
             self.text(QRectF(inner.left(), inner.bottom() - 0.18 * DPI, inner.width(),
                              0.18 * DPI), sequence.note, size=6.5, color="#c81a1a")
 
-    def _step_block(self, r, part, opts, st, b, nums, letters, step_force, tool_label, sv):
+    def bed(self, box, part, opts, sequence, first, end):
+        """SETUPS ON THE BED: each setup's stations along the press, as the
+        operator sees them, with the pieces that make up each tool."""
+        from ..drawing import bend_numbers
+        from ..sequence import Press
+
+        u = self.unit
+        press = Press.from_opts(opts)
+        nums = bend_numbers(part)
+        inner = self.heading(
+            box, "SETUPS ON THE BED  (as seen from the operator's side; stations "
+                 "left to right, bed to scale; punch and die concentric at each station)")
+        setups = sequence.plan.setups[first:end]
+        rh = inner.height() / BED_ROWS
+        cols = (("STATION", 0.07), ("STEPS (BENDS)", 0.13), ("PUNCH", 0.14),
+                ("PUNCH PIECES", 0.2), ("DIE", 0.12), ("DIE PIECES", 0.2),
+                ("MIDDLE FROM BED CENTER", 0.14))
+        for k, su in enumerate(setups):
+            y = inner.top() + k * rh
+            if k:
+                self.pen("#999999", 0.4)
+                self.p.drawLine(QPointF(inner.left(), y), QPointF(inner.right(), y))
+            x0 = inner.left() + 0.1 * DPI
+            w = inner.width() - 0.2 * DPI
+            col = "#c81a1a" if su.note else "#000000"
+            self.text(QRectF(x0, y + 0.05 * DPI, w, 0.25 * DPI),
+                      f"SETUP {su.number}   steps {', '.join(map(str, su.steps))}   "
+                      f"{len(su.stations)} station{'s' if len(su.stations) != 1 else ''}, "
+                      f"{su.pieces} pieces   bed used {u.drawing_length(su.span, True)} "
+                      f"of {u.drawing_length(press.bed_length, True)}"
+                      + (f"   {su.note.upper()}" if su.note else ""),
+                      Qt.AlignLeft | Qt.AlignVCenter, size=9, bold=True, color=col)
+            # The bed, to scale, the operator's left end on the left.
+            by = y + 0.38 * DPI
+            bh = 0.32 * DPI
+            s = w / max(press.bed_length, su.span, 1.0)
+            cx = x0 + w / 2.0
+            self.pen("#000000", 0.5)
+            self.brush("#eef1f4")
+            self.p.drawRect(QRectF(cx - press.bed_length * s / 2.0, by + bh * 0.55,
+                                   press.bed_length * s, bh * 0.45))
+            for st in su.stations:
+                left = cx - (st.x + st.extent / 2.0) * s
+                self.pen("#000000", 0.6)
+                self.brush("#9fb3c8")
+                self.p.drawRect(QRectF(left, by, st.extent * s, bh * 0.55))
+                self.text(QRectF(left, by, st.extent * s, bh * 0.55), str(st.number),
+                          Qt.AlignCenter, size=7, bold=True)
+            for i, g in enumerate(su.gaps):
+                a, b = su.stations[i], su.stations[i + 1]
+                xa = cx - (a.x - a.extent / 2.0) * s
+                xb = cx - (b.x + b.extent / 2.0) * s
+                self.text(QRectF(xa - 0.4 * DPI, by - 0.17 * DPI, xb - xa + 0.8 * DPI,
+                                 0.15 * DPI), f"gap {u.drawing_length(g, True)}",
+                          Qt.AlignCenter, size=6, color="#444444")
+            self.brush(None)
+            # The table.
+            ty = by + bh + 0.08 * DPI
+            lh = 0.19 * DPI
+            x = x0
+            for name, f in cols:
+                self.text(QRectF(x, ty, f * w, lh), name, Qt.AlignLeft | Qt.AlignVCenter,
+                          size=6, color="#666666")
+                x += f * w
+            for j, st in enumerate(su.stations):
+                yy = ty + (j + 1) * lh
+                if yy + lh > y + rh:
+                    self.text(QRectF(x0, yy, w, lh), f"... {len(su.stations) - j} more",
+                              size=6.5)
+                    break
+                pu = st.punch.units if st.punch is not None else u.name
+                du = st.die.units if st.die is not None else u.name
+                where = ("center" if abs(st.x) < 0.5 else
+                         f"{u.drawing_length(abs(st.x), True)} "
+                         f"{'left' if st.x > 0 else 'right'}")
+                vals = (str(st.number),
+                        ", ".join(f"{n} ({nums.get(sequence.steps[n - 1].bend_id, '?')})"
+                                  for n in st.steps),
+                        st.punch.name if st.punch is not None else "--",
+                        f"{st.punch_combo.label(pu)}  = "
+                        f"{u.drawing_length(st.punch_combo.length, True)}",
+                        st.die.name if st.die is not None else "--",
+                        f"{st.die_combo.label(du)}  = "
+                        f"{u.drawing_length(st.die_combo.length, True)}",
+                        where)
+                x = x0
+                for v, (_name, f) in zip(vals, cols):
+                    self.text(QRectF(x, yy, f * w - 0.05 * DPI, lh), v,
+                              Qt.AlignLeft | Qt.AlignVCenter, size=7)
+                    x += f * w
+
+    def _step_block(self, r, part, opts, st, b, nums, letters, step_force, tool_label, sv,
+                    sequence_plan=None):
         """One step's data, stacked: label on the left, value with its unit."""
         u = self.unit
-        self.text(QRectF(r.left(), r.top(), r.width(), 0.3 * DPI), f"STEP {st.number}",
+        self.text(QRectF(r.left(), r.top(), r.width(), 0.3 * DPI),
+                  f"STEP {st.number}   BEND {nums[b.id]}",
                   Qt.AlignLeft | Qt.AlignTop, size=13, bold=True,
                   color="#c81a1a" if st.hits else "#000000")
         force = step_force(part, opts, b, u)
         lie, handle = sv.load_text(part, st)
-        rows = [("SETUP", letters.get(b.id, "") or "--", True),
-                ("BEND", str(nums[b.id]), True),
+        su, station = (sequence_plan.station_of(st.number) if sequence_plan is not None
+                       else (None, None))
+        setup = (f"{su.number}  station {station.number}" if station is not None
+                 else letters.get(b.id, "") or "--")
+        rows = [("SETUP", setup, True),
                 ("ANGLE", f"{b.angle_deg:.1f}°", True),
+                ("OVERBEND", _overbend_text(part, opts, b, self._flat), False),
                 ("GAUGE", u.drawing_length(st.gauge, True) if st.gauge is not None else "--",
                  True),
                 ("FORCE", f"{force:.1f} {u.force_label}" if force > 0 else "--", True),
                 ("LOAD", lie, False), ("HANDLE", handle, False),
                 ("TOOLING", tool_label(b), False)]
-        for kind, L in (("punch", st.punch_len), ("die", st.die_len)):
-            if L is not None:
-                rows.append(("", f"{kind} sections <= {u.drawing_length(L, True)}", False))
+        if station is not None:
+            for label, tool, combo in (("PUNCH", station.punch, station.punch_combo),
+                                       ("DIE", station.die, station.die_combo)):
+                rows.append((label, combo.label(tool.units if tool is not None
+                                                else u.name), False))
+            off = station.offsets.get(st.number, 0.0)
+            if abs(off) > 0.5:
+                rows.append(("PLACE", f"{u.drawing_length(abs(off), True)} "
+                                      f"{'left' if off > 0 else 'right'} of middle",
+                             False))
+        else:
+            for kind, L in (("punch", st.punch_len), ("die", st.die_len)):
+                if L is not None:
+                    rows.append(("", f"{kind} sections <= {u.drawing_length(L, True)}",
+                                 False))
         if st.hits:
             rows.append(("HITS", ", ".join(sorted({w for _when, w in st.hits})), False))
         lw = 0.6 * DPI
         y = r.top() + 0.34 * DPI
         for label, value, big in rows:
-            lh = (0.18 if big else 0.15) * DPI
+            lh = (0.17 if big else 0.14) * DPI
             hit = label == "HITS"
             self.text(QRectF(r.left(), y, lw, lh), label, Qt.AlignLeft | Qt.AlignVCenter,
                       size=6, color="#c81a1a" if hit else "#666666")
-            n = 1 if big else max(1, math.ceil(len(value) / 24))
+            per_line = max(8, int((r.width() - lw) / DPI * 22))     # 7 pt Arial
+            n = 1 if big else max(1, math.ceil(len(value) / per_line))
             self.text(QRectF(r.left() + lw, y, r.width() - lw, lh * n), value,
                       Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap,
                       size=9.5 if big else 7, bold=big or hit,

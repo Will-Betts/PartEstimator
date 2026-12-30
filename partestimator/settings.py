@@ -3,8 +3,9 @@
 - the sheet metal thickness cutoff;
 - the press brake pairing rules (smt/tooling.py): how close a punch/die
   pair's radius must be to a bend's CAD radius to be picked automatically,
-  the die V-opening range and preferred V as multiples of thickness, and the
-  springback margin on the die angle;
+  the die V-opening range and preferred V as multiples of thickness, and
+  springback: estimated per bend (smt/springback.py), the shop's measured
+  springback by material, or one fixed margin on the die angle;
 - the stock allowances: how much the recommended stock adds to the part
   on length, width, plate thickness and bar diameter before rounding up to
   the next 1/4 in (machining/geometry/stock.py);
@@ -23,7 +24,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .classify import DEFAULT_CUTOFF_IN
@@ -111,8 +112,13 @@ class Settings:
     die_vt_min: float = 6.0
     die_vt_max: float = 12.0
     die_vt_pref: float = 8.0
-    # The die must be this much tighter (degrees) than the bend's included
-    # angle, for springback.
+    # Springback: estimated for each bend from its material, radius, angle,
+    # method and grain (smt/springback.py) when on; the shop's measured
+    # springback for a 90° bend, by material name, wins over the estimate;
+    # with the estimate off, the die must be `springback_deg` tighter than
+    # the bend's included angle.
+    springback_auto: bool = True
+    springback_measured: dict = field(default_factory=dict)
     springback_deg: float = 2.0
     # Air bending: a punch tip sharper than this many thicknesses creases the
     # bend -- never auto-picked, a caution if chosen.
@@ -179,6 +185,19 @@ class Settings:
             if f.name not in data:
                 continue
             raw = data[f.name]
+            if f.name == "springback_measured":
+                if isinstance(raw, dict):
+                    good = {}
+                    for k, v in raw.items():
+                        try:
+                            v = float(v)
+                        except (TypeError, ValueError):
+                            continue
+                        if isinstance(k, str) and k and math.isfinite(v) \
+                                and 0.0 <= v <= 30.0:
+                            good[k] = v
+                    s.springback_measured = good
+                continue
             if f.type in (bool, "bool"):
                 if isinstance(raw, bool):
                     setattr(s, f.name, raw)
@@ -211,6 +230,8 @@ class Settings:
             "tol_mm": self.bend_radius_tol_in * 25.4,
             "vt_min": self.die_vt_min, "vt_max": self.die_vt_max,
             "vt_pref": self.die_vt_pref, "springback_deg": self.springback_deg,
+            "springback_auto": bool(self.springback_auto),
+            "springback_measured": dict(self.springback_measured),
             "sharp_tip_t": self.sharp_tip_t,
             "radius_from": self.radius_from,
         }

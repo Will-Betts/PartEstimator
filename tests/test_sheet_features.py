@@ -77,6 +77,11 @@ class TestFeatureBracket(unittest.TestCase):
                 self.assertIn("Flat blank", text)
                 if kw.get("display_units") == "in":
                     self.assertIn("t = 0.1250 in", text)
+        # A 45° grain nests the blank turned on the sheet: never tighter
+        # than square to it.
+        square = material_summary(self.part, UnfoldOptions(thickness=T_MM, grain_deg=0))
+        diag = material_summary(self.part, UnfoldOptions(thickness=T_MM, grain_deg=45))
+        self.assertGreater(diag.nest_area, square.nest_area)
         flat, self.part.flat = self.part.flat, None
         try:
             with self.assertRaises(ValueError):

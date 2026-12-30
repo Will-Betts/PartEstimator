@@ -36,6 +36,8 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QTabBar,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -165,7 +167,31 @@ class SettingsDialog(QDialog):
         self.springback.setRange(0.0, 30.0)
         self.springback.setSuffix(" deg")
         self.springback.setValue(settings.springback_deg)
-        form.addRow("Springback margin on die angle:", self.springback)
+        self.springback_auto = QCheckBox("Estimate for each bend")
+        self.springback_auto.setChecked(settings.springback_auto)
+        self.springback_auto.setToolTip(
+            "Work out each bend's springback from its material (yield strength\n"
+            "and stiffness), inside radius over thickness, bend angle, method\n"
+            "and grain. Off: every bend uses the fixed margin.")
+        self.springback.setEnabled(not settings.springback_auto)
+        self.springback_auto.toggled.connect(
+            lambda on: self.springback.setEnabled(not on))
+        self._measured = dict(settings.springback_measured)
+        measured = QPushButton("Measured by material...")
+        measured.setToolTip("Your own measured springback for a 90° bend, by\n"
+                            "material. It wins over the estimate.")
+        measured.clicked.connect(self._edit_measured)
+        sbrow = QHBoxLayout()
+        sbrow.addWidget(self.springback_auto)
+        sbrow.addWidget(QLabel("otherwise"))
+        sbrow.addWidget(self.springback)
+        sbrow.addWidget(measured)
+        sbrow.addStretch(1)
+        form.addRow("Springback:", sbrow)
+        form.addRow(_note(
+            "The die must be tighter than a bend's angle by its springback, and "
+            "the setup sheet gives the angle to overbend to. The estimate is a "
+            "starting value: enter measured springback where you have it."))
         self.sharp_tip = QDoubleSpinBox()
         self.sharp_tip.setDecimals(2)
         self.sharp_tip.setRange(0.0, 5.0)
@@ -349,6 +375,11 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
 
+    def _edit_measured(self) -> None:
+        dlg = MeasuredSpringbackDialog(self._measured, self)
+        if dlg.exec() == QDialog.Accepted:
+            self._measured = dlg.values()
+
     def apply_to(self, settings: Settings) -> None:
         """Copy what was entered into `settings`."""
         settings.sheet_cutoff_in = float(self.cutoff.value())
@@ -357,6 +388,8 @@ class SettingsDialog(QDialog):
         settings.die_vt_min, settings.die_vt_max = lo, hi
         settings.die_vt_pref = min(max(float(self.vt_pref.value()), lo), hi)
         settings.springback_deg = float(self.springback.value())
+        settings.springback_auto = self.springback_auto.isChecked()
+        settings.springback_measured = dict(self._measured)
         settings.sharp_tip_t = float(self.sharp_tip.value())
         settings.radius_from = str(self.radius_from.currentData())
         settings.cut_clearance_t = float(self.cut_clear.value())
@@ -372,6 +405,58 @@ class SettingsDialog(QDialog):
         settings.default_units = str(self.default_units.currentData())
         if settings.channel_depth_2_in <= settings.channel_depth_1_in:
             settings.channel_depth_2_in = settings.channel_depth_1_in + 0.125
+
+
+class MeasuredSpringbackDialog(QDialog):
+    """The shop's measured springback for a 90° bend, by sheet material.
+    Blank is the estimate, shown beside it at R = 1.5t for reference."""
+
+    def __init__(self, measured: dict, parent=None):
+        super().__init__(parent)
+        from .smt.materials import MATERIALS
+        from .smt.springback import estimate
+
+        self.setWindowTitle("Measured springback")
+        lay = QVBoxLayout(self)
+        lay.addWidget(_note(
+            "Degrees a 90° air bend opens when the punch lifts, as measured on "
+            "your press. Leave blank to use the estimate; a value here wins "
+            "over it, scaled by the bend angle for other angles."))
+        self.table = QTableWidget(len(MATERIALS), 3)
+        self.table.setHorizontalHeaderLabels(
+            ["Material", "Estimate at R 1.5t (deg)", "Measured (deg)"])
+        self.table.verticalHeader().setVisible(False)
+        self._names = sorted(MATERIALS)
+        for row, name in enumerate(self._names):
+            item = QTableWidgetItem(name)
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.table.setItem(row, 0, item)
+            sb = estimate(MATERIALS[name], 1.0, 1.5, 90.0)
+            est = QTableWidgetItem("" if sb is None else f"{sb.angle_deg:.1f}")
+            est.setFlags(est.flags() & ~Qt.ItemIsEditable)
+            self.table.setItem(row, 1, est)
+            v = measured.get(name)
+            self.table.setItem(row, 2, QTableWidgetItem("" if v is None else f"{v:g}"))
+        self.table.resizeColumnsToContents()
+        self.table.setMinimumSize(520, 420)
+        lay.addWidget(self.table)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        lay.addWidget(buttons)
+
+    def values(self) -> dict:
+        out = {}
+        for row, name in enumerate(self._names):
+            item = self.table.item(row, 2)
+            raw = (item.text() if item is not None else "").strip()
+            try:
+                v = float(raw)
+            except ValueError:
+                continue
+            if 0.0 <= v <= 30.0:
+                out[name] = v
+        return out
 
 
 class BodyDialog(QDialog):

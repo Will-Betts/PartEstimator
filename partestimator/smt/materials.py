@@ -42,6 +42,10 @@ class Material:
     air_radius_coeff: float
     # K-factor curve: list of (r/t, K) knots, linearly interpolated.
     k_curve: tuple[tuple[float, float], ...]
+    # For the springback estimate (springback.py): yield strength and
+    # Young's modulus, both MPa. None when the library has no value.
+    yield_mpa: float | None = None
+    modulus_mpa: float | None = None
 
 
 # The "20 percent rule" coefficients for natural air-bend radius. Mild steel is
@@ -98,6 +102,7 @@ def _build() -> dict[str, Material]:
             (m.min_bend_t_across or 0.0, m.min_bend_t_with or 0.0),
             m.air_radius_coeff or 0.156,
             _K_CURVES.get(m.k_curve, _K_CURVE_STEEL),
+            m.yield_mpa, m.modulus_gpa * 1000.0 if m.modulus_gpa else None,
         )
     return out
 

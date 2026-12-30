@@ -60,7 +60,7 @@ def build_parser(prog: str = "smt-unfold") -> argparse.ArgumentParser:
                         "where a row matches")
 
     g = p.add_argument_group("nesting and cost")
-    g.add_argument("--grain", type=int, choices=[0, 90], default=None,
+    g.add_argument("--grain", type=int, choices=[0, 45, 90], default=None,
                    help="constrain the blank's grain direction")
     g.add_argument("--scrap", type=float, default=0.0,
                    help="scrap allowance as a fraction, e.g. 0.1")

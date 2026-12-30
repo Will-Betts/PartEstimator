@@ -341,8 +341,11 @@ class MainWindow(QMainWindow):
         self.chk_stock.toggled.connect(self.view3d.set_show_stock)
         row.addWidget(self.chk_stock)
 
+        # Off by default, for a clean view; the grain arrow and warnings
+        # are drawn either way.
         self.chk_drawing = QCheckBox("Drawing")
-        self.chk_drawing.setChecked(True)
+        self.chk_drawing.setChecked(False)
+        self.view3d.show_overlay = False
         self.chk_drawing.setToolTip(
             "On the flat: bend lines, flange dimensions, the punch and die at\n"
             "each bend and a sketch of each setup -- what the DXF's drawing\n"
@@ -867,7 +870,9 @@ class MainWindow(QMainWindow):
 
     def set_tooling_rules(self, tol_mm: float, vt_min: float, vt_max: float,
                           vt_pref: float, springback_deg: float,
-                          sharp_tip_t: float = 0.63, radius_from: str = "either") -> None:
+                          sharp_tip_t: float = 0.63, radius_from: str = "either",
+                          springback_auto: bool = True,
+                          springback_measured: dict | None = None) -> None:
         """The pairing rules (Settings). Apply from the next file opened, or
         now with Re-match; the tooling already chosen is left alone."""
         self.opts.sharp_tip_t = float(sharp_tip_t)
@@ -876,6 +881,8 @@ class MainWindow(QMainWindow):
         self.opts.vt_min, self.opts.vt_max = float(vt_min), float(vt_max)
         self.opts.vt_pref = float(vt_pref)
         self.opts.springback_deg = float(springback_deg)
+        self.opts.springback_auto = bool(springback_auto)
+        self.opts.springback_measured = dict(springback_measured or {})
         if self.part is not None:
             try:
                 self._refresh()
@@ -1036,7 +1043,8 @@ class MainWindow(QMainWindow):
                 self.view3d.set_marks(None)
                 self.view3d.set_overlay(build_overlay(
                     self.part, self.flat2d, self.findings,
-                    resolve_unit(self.part, self.opts), focus=self._focus))
+                    resolve_unit(self.part, self.opts), focus=self._focus,
+                    grain_deg=getattr(self.opts, "grain_deg", None)))
             else:
                 self.view3d.set_overlay(None)
                 self.view3d.set_marks(face_marks(self.part, self.findings))

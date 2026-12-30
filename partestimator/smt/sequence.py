@@ -41,9 +41,16 @@ When something stands near the ends of the bend -- the walls of a box,
 already bent up over the punch or hanging down beside the die -- that tool is
 made shorter: the longest that clears them, centered on the bend, as long as
 it still covers the bend to within one thickness at each end. The step then
-gives the length (`Step.punch_len`, `Step.die_len`), for the sections to set
-up. A wall closer in than that is a hit. The die holder and bed under the die
-run the press's length whatever the die's.
+gives the length (`Step.punch_len`, `Step.die_len`). A wall closer in than
+that is a hit. The die holder and bed under the die run the press's length
+whatever the die's.
+
+Each step also records how far each tool may reach each way before it meets
+the part (`Step.win_punch`, `Step.win_die`: stations.Window), the punch's
+horn ends separately: a horn's nose (HORN_DEPTH of the punch's height) passes
+under what stands higher. A punch with horn pieces on the rack does not hit
+where horns at its ends would clear. From these windows and the sections on
+the rack the setups are laid out on the bed (stations.py, `Sequence.plan`).
 
 GAUGE SIDE
 ----------
@@ -57,7 +64,10 @@ THE ORDER
 Best-first search over the bends made so far, with the press orientation of
 each step, minimizing, in this order:
 
-    setups   a change of punch / die pair between steps (and the first one)
+    setups   a change of tooling height between steps (and the first one):
+             tooling of one total height can be staged on one bed. When the
+             bed cannot hold that, the order keeping each pair together is
+             tried too, and the one with fewer setups kept
     handling turning the part over (flip), end for end or round 90°
 
 Every candidate step's check is cached, and the search has a budget; if no
@@ -86,6 +96,9 @@ from .diag import LOGGER
 
 #: A point must be this far inside a tool to count as a hit (mm), plus 0.1 t.
 TOL_MM = 0.3
+#: A horn piece's nose, as a share of the punch's height above its tip: part
+#: higher than this passes over the nose (an assumption; horns vary).
+HORN_DEPTH = 0.5
 
 SETUP_COST = 1000.0
 FLIP_COST = 10.0
@@ -393,6 +406,8 @@ class Check:
     punch_len: float | None = None                 # longest punch, when cut short
     die_len: float | None = None                   # longest die, when cut short
     behind: float = 0.0                            # share of the part behind the die
+    win_punch: object = None                       # stations.Window of the punch
+    win_die: object = None                         # stations.Window of the die
 
     @property
     def ok(self) -> bool:
@@ -559,13 +574,43 @@ class Sequencer:
         if cut:
             out.die_len = 2.0 * die_half
 
+        # How far each tool may reach each way, for the stations
+        # (stations.Window); a horn end only meets what is low enough to
+        # be beside its nose.
+        from .stations import Window
+
+        def lims(frames, zcut=None):
+            got = []
+            for sign in (1, -1):
+                got.append(min(_side_block(p, poly, sign, tol,
+                                           None if zcut is None else zc)
+                               for p, poly, zc in frames))
+            return got
+
+        horn_z = HORN_DEPTH * H_p
+        pf = [(pts_e, prof, float(prof[:, 1].min()) + horn_z),
+              (pts_s, prof_s, float(prof_s[:, 1].min()) + horn_z)]
+        bp, bn = lims(pf)
+        hp, hn = lims(pf, zcut=True)
+        need = half_len - t
+        out.win_punch = Window(half_len, need, bp, bn, hp, hn)
+        dp, dn = lims([(pts_e, die_e, None), (pts_s, die_s, None)])
+        out.win_die = Window(half_len, need, dp, dn)
+        horns_clear = False
+        if punch is not None and punch.has_horns:
+            hl = punch.horn_or_standard
+            horns_clear = all(lb >= need or min(lh, lb + hl) >= need
+                              for lb, lh in ((bp, hp), (bn, hn)))
+
         for f in self._hits(pts_e, half_len, t, tol, prof, die_e, top, die,
                             punch_half=punch_half, die_half=die_half):
-            out.hits.append(("end", f))
+            if not (horns_clear and f == "punch"):
+                out.hits.append(("end", f))
         for f in self._hits(pts_s, half_s, t, tol, prof_s, die_s, -t,
                             die, open_height=True, punch_half=punch_half,
                             die_half=die_half):
-            out.hits.append(("start", f))
+            if not (horns_clear and f.startswith("punch")):
+                out.hits.append(("start", f))
         out.gauge = self._gauge(pts_s, t)
         if len(pts_s):
             off = np.abs(pts_s[:, 1]) > v / 2.0
@@ -653,6 +698,23 @@ def _punch_block(pts, full_half, punch_yz, tol) -> float:
     return float(ax[sel][inside].min()) if inside.any() else full_half + 1.0
 
 
+def _side_block(pts, poly, sign: int, tol: float, zmax=None) -> float:
+    """How far from the middle (along +X for `sign` 1, -X for -1) a tool
+    of side profile `poly` can reach before it meets a part point, less
+    `tol`; infinite when nothing is in its way. With `zmax`, only points no
+    higher than that count (a horn's nose)."""
+    if not len(pts):
+        return math.inf
+    sx = pts[:, 0] * sign
+    sel = sx > 0
+    if zmax is not None:
+        sel &= pts[:, 2] <= zmax
+    if not sel.any():
+        return math.inf
+    inside = _inside_by(poly, pts[sel][:, 1:3], tol)
+    return float(sx[sel][inside].min()) - tol if inside.any() else math.inf
+
+
 def geom_unit(v):
     n = np.linalg.norm(v)
     return v / n if n > 0 else v
@@ -681,6 +743,10 @@ class Step:
     hits: list = field(default_factory=list)
     punch_len: float | None = None   # longest punch that clears, when cut short
     die_len: float | None = None     # longest die that clears, when cut short
+    win_punch: object = None         # stations.Window
+    win_die: object = None
+    setup_no: int | None = None      # the setup it is made in (stations.Plan)
+    station: int | None = None       # its station there, from the operator's left
 
     @property
     def ok(self) -> bool:
@@ -703,6 +769,7 @@ class Sequence:
     checks: int = 0
     note: str = ""
     sequencer: object = field(default=None, repr=False, compare=False)
+    plan: object = None          # stations.Plan: the setups on the bed
 
     def order(self) -> list[int]:
         return [s.bend_id for s in self.steps]
@@ -712,6 +779,8 @@ class Sequence:
 
     @property
     def setups(self) -> int:
+        if self.plan is not None and self.plan.setups:
+            return len(self.plan.setups)
         n, last = 0, None
         for s in self.steps:
             if s.setup != last:
@@ -729,18 +798,55 @@ def _key(bend) -> str:
         f"R{bend.r_actual_or_cad:.3f} V{bend.v_die:.2f}"
 
 
+def _heights(bend) -> tuple[float, float]:
+    """(punch, die) heights of a bend's tooling, standard where not given."""
+    p = bend.tool.punch if bend.tool is not None else None
+    d = bend.tool.die if bend.tool is not None else None
+    return (p.height_or_standard if p is not None else _standard("punch_height"),
+            d.height_or_standard if d is not None else _standard("die_height"))
+
+
+def _stage_key(bend) -> str:
+    """Bends whose tooling stands the same total height can be staged side
+    by side in one setup, so the search counts a setup per height."""
+    from .stations import HEIGHT_TOL
+
+    return f"H{round(sum(_heights(bend)) / max(HEIGHT_TOL, 1e-3))}"
+
+
 def _check(seq: Sequencer, formed, bid, s) -> Check:
     return seq.check(frozenset(formed), bid, s)
 
 
 def find(part, opts, press: Press | None = None, budget_s: float = 8.0,
          max_checks: int = 6000) -> Sequence:
-    """The best collision-free order found within the budget."""
+    """The best collision-free order found within the budget.
+
+    Setups are counted first by tooling height, since tooling of one total
+    height can be staged side by side on the bed. When the bed cannot hold
+    what that order asks of it, the order that keeps each punch / die pair
+    together is tried as well, and the one with fewer setups kept."""
     if not part.bends:
         return Sequence()
     seq = Sequencer(part, opts, press)
     ids = sorted(part.bends)
-    keys = {b: _key(part.bends[b]) for b in ids}
+    t0 = time.time()
+    staged = {b: _stage_key(part.bends[b]) for b in ids}
+    out = _search(seq, ids, staged, budget_s, max_checks)
+    if out.plan is not None and len(out.plan.setups) > len(set(staged.values())):
+        pairs = {b: _key(part.bends[b]) for b in ids}
+        left = max(budget_s - (time.time() - t0), 0.25 * budget_s)
+        other = _search(seq, ids, pairs, left, seq.checks + max_checks)
+        if (not other.complete, other.setups, other.handling) < \
+                (not out.complete, out.setups, out.handling):
+            out = other
+    return out
+
+
+def _search(seq: Sequencer, ids, keys, budget_s, max_checks) -> Sequence:
+    """Best-first search for the order, a setup counted at each change of
+    `keys` (bend -> key)."""
+    part, opts, press = seq.part, seq.opts, seq.press
     t0 = time.time()
 
     def h(remaining, last_key):
@@ -812,11 +918,103 @@ def _build(seq: Sequencer, path, manual: bool) -> Sequence:
         c = _check(seq, formed, b, s)
         flip, turn = seq.handling(prev, (b, s))
         steps.append(Step(i, b, s, _key(seq.part.bends[b]), flip, turn, c.gauge,
-                          list(c.hits), c.punch_len, c.die_len))
+                          list(c.hits), c.punch_len, c.die_len, c.win_punch, c.win_die))
         prev = (b, s)
         formed.add(b)
-    return Sequence(steps, all(st.ok for st in steps), manual, seq.checks,
-                    sequencer=seq)
+    out = Sequence(steps, all(st.ok for st in steps), manual, seq.checks,
+                   sequencer=seq)
+    try:
+        out.plan = plan_stations(seq, out)
+    except Exception:  # noqa: BLE001 -- the order stands without the bed plan
+        LOGGER.exception("the setups could not be planned on the bed")
+        out.plan = None
+    if out.plan is not None:
+        for st in steps:
+            st.setup_no, st.station = out.plan.by_step.get(st.number, (None, None))
+    return out
+
+
+def _step_frames(seq: Sequencer, formed, bid: int, s: int) -> list:
+    """The part in the press at the end and the start of a step, with where
+    its own punch tip and die top are: [(points, tip_z, die_top), ...]."""
+    b = seq.part.bends[bid]
+    t, r, v = b.thickness, b.r_actual_or_cad, seq._v(b)
+    H_p, H_d = _heights(b)
+    M, P, _h = seq.end_frame(formed, bid, s)
+    pts_e = seq._points(M, P, formed | {bid}, skip_bend=bid)
+    top = formed_die_top(b.angle, r, t, v)
+    Ms, Ps, _h = seq.start_frame(formed, bid, s)
+    pts_s = seq._points(Ms, Ps, formed)
+    gap = seq.press.open_height - H_p - H_d
+    return [(pts_e, 0.0, top), (pts_s, gap - t, -t)]
+
+
+def plan_stations(seq: Sequencer, sequence: Sequence):
+    """The setups on the bed for this order (stations.plan), with the gap
+    between two stations the part needs: while it is formed at one, nothing
+    of it inside the tools of the next."""
+    from .stations import GAP_CLEAR, StepNeed, plan
+
+    part = seq.part
+    order = sequence.order()
+    needs, frames, bends = [], {}, {}
+    for i, st in enumerate(sequence.steps):
+        b = part.bends[st.bend_id]
+        if st.win_punch is None or st.win_die is None:
+            return None
+        hp, hd = _heights(b)
+        pair = b.tool
+        needs.append(StepNeed(st.number, _key(b), pair.punch if pair else None,
+                              pair.die if pair else None, hp + hd,
+                              st.win_punch, st.win_die))
+        bends[st.number] = b
+        frames[st.number] = (frozenset(order[:i]), st.bend_id, st.side)
+    geo: dict = {}
+
+    def frames_of(n):
+        if n not in geo:
+            geo[n] = _step_frames(seq, *frames[n])
+        return geo[n]
+
+    def profiles(station, at_bend, frame_tip, frame_top):
+        """The station's punch and die in another step's frame."""
+        b0 = bends[station.steps[0]]
+        hp0, hd0 = _heights(at_bend)
+        hp, hd = _heights(b0)
+        v = seq._v(b0)
+        prof = punch_profile(station.punch, b0.r_actual_or_cad, b0.thickness, v)
+        prof = prof + np.array([0.0, frame_tip + hp0 - hp])
+        die = die_profile(station.die, v, frame_top + hd - hd0)
+        return prof, die
+
+    def overhang(station, other, sign):
+        """How far the part, at `station`, reaches past its end on side
+        `sign` into `other`'s tools."""
+        worst = 0.0
+        end = station.extent / 2.0
+        for n in station.steps:
+            b = bends[n]
+            o = station.offsets.get(n, 0.0)
+            tol = TOL_MM + 0.1 * b.thickness
+            for pts, tip, top in frames_of(n):
+                if not len(pts):
+                    continue
+                x = (pts[:, 0] + o) * sign - end
+                sel = x > 0
+                if not sel.any():
+                    continue
+                prof, die = profiles(other, b, tip, top)
+                yz = pts[sel][:, 1:3]
+                hit = _inside_by(prof, yz, tol) | _inside_by(die, yz, tol)
+                if hit.any():
+                    worst = max(worst, float(x[sel][hit].max()))
+        return worst
+
+    def gap_fn(left, right):
+        # `left` stands at larger X: the part at `left` reaches toward -X.
+        return GAP_CLEAR + max(overhang(left, right, -1), overhang(right, left, 1))
+
+    return plan(needs, seq.press.bed_length, gap_fn)
 
 
 def evaluate(part, opts, order: list[int], press: Press | None = None,
