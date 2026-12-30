@@ -304,3 +304,56 @@ class TestReport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestReliefAtTheFormedRadius(unittest.TestCase):
+    """A relief is judged against the zone the bend really forms: formed at a
+    bigger radius than the CAD's, its tangent lines are further out by the
+    change in setback, (R formed - R CAD) * tan(angle / 2)."""
+
+    def setUp(self):
+        self.part, self.bid = one_bend_part()
+        b = self.part.bends[self.bid]
+        b.thickness = self.part.thickness = 1.5
+        b.r_inner = 1.5
+        b.angle = math.pi / 2
+        line = (np.array([0.0, 50.0]), np.array([100.0, 50.0]), self.bid, 1)
+        # The base carries on 20 mm past the bend's end, with a relief slot
+        # 2 mm wide running 3 mm (2t) past the strip.
+        base = poly((-20, 0), (120, 0), (120, 45), (102, 45), (102, 48), (100, 48),
+                    (0, 48), (-2, 48), (-2, 45), (-20, 45))
+        self.fl = flat([base, rect(0, 52, 100, 80)], [rect(0, 48, 100, 52)], [line])
+
+    def test_deep_enough_at_the_cad_radius(self):
+        self.assertEqual(codes(self.part, self.fl), [])
+
+    def test_too_shallow_formed_at_a_bigger_radius(self):
+        from partestimator.smt.checks import find_problems, zone_growth
+
+        b = self.part.bends[self.bid]
+        b.r_actual, b.radius_source = 5.5, "tool"        # 4 mm more: 4 mm per side
+        self.assertAlmostEqual(zone_growth(b), 4.0, places=6)
+        found = [f for f in find_problems(self.part, UnfoldOptions(material="CRS"), self.fl)
+                 if f.code == "no_relief"]
+        self.assertEqual(len(found), 2)
+        self.assertIn("wider than modelled", found[0].text)
+        self.assertIn("further than now", found[0].text)
+
+    def test_a_smaller_radius_needs_no_more(self):
+        from partestimator.smt.checks import zone_growth
+
+        b = self.part.bends[self.bid]
+        b.r_actual = 1.0
+        self.assertEqual(zone_growth(b), 0.0)
+        self.assertEqual(codes(self.part, self.fl), [])
+
+    def test_relief_stopping_at_the_zone_says_so(self):
+        from partestimator.smt.checks import find_problems
+
+        line = (np.array([0.0, 50.0]), np.array([100.0, 50.0]), self.bid, 1)
+        base = rect(-20, 0, 120, 48)                    # cut only to the tangent line
+        fl = flat([base, rect(0, 52, 100, 80)], [rect(0, 48, 100, 52)], [line])
+        found = [f for f in find_problems(self.part, UnfoldOptions(material="CRS"), fl)
+                 if f.code == "no_relief"]
+        self.assertTrue(found)
+        self.assertIn("stops right at the edge of the bend zone", found[0].text)

@@ -173,7 +173,7 @@ class OpenWorker(_BaseWorker):
         from ..tooling import Library, Rules, auto_assign
 
         auto_assign(part, opts.tooling or Library(), opts.material, opts.method,
-                    Rules.from_opts(opts))
+                    Rules.from_opts(opts, part))
         assign_allowances(part, opts, self.table)
         result = solve(part, opts)
         part.base_flange = result.base

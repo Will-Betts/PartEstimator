@@ -234,7 +234,7 @@ def build_overlay(part, flat, findings, unit, focus=None) -> Overlay:
     # The labels are a fixed size on screen; this keeps them clear of each
     # other at the zoom that fits the flat.
     for d in flange_dimensions(part, flat, text_h=0.03 * span,
-                               label=lambda v: unit.length(v, False)):
+                               label=lambda v: unit.drawing_length(v), upright=True):
         along = np.array([-d.direction[1], d.direction[0]])
         row = float(d.base @ along)
         q1 = d.p1 + along * (row - float(d.p1 @ along))
@@ -248,7 +248,7 @@ def build_overlay(part, flat, findings, unit, focus=None) -> Overlay:
             ov.lines.append(OverlayLine(np.vstack([q - slash, q + slash]), DIM_RGB, 1.6))
         mid = (q1 + q2) / 2 + over
         ov.labels.append(OverlayLabel((float(mid[0]), float(mid[1])),
-                                      unit.length(d.value, False), DIM_RGB,
+                                      unit.drawing_length(d.value), DIM_RGB,
                                       12 if d.overall else 11, d.overall))
 
     for lb in tool_labels(part, flat, unit):

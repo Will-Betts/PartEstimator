@@ -203,3 +203,82 @@ def recommend(bend, lib: Library | None, part, material, method: str, rules: Rul
                               abs(tip - bend.r_inner), Recommendation("pair", pair, *g)))
     pairs.sort(key=lambda x: x[:3])
     return [x[3] for x in pairs[:limit]]
+
+
+# ---------------------------------------------------------------------------
+# the best choice: the ideal punch and die for each bend
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BestChoice:
+    """The ideal tooling for one bend, from the standard sizes, judged by the
+    auto-pick's own order (`tooling` module docstring) with the library set
+    aside. `library` is a pair you already have that matches it, if any."""
+
+    bend_id: int
+    pair: ToolPair          # the ideal pair (its tools recommended=True)
+    radius: float           # mm, what it forms
+    diff: float             # |radius - CAD radius|
+    force_n: float          # air bending force for the whole bend, newtons
+    library: ToolPair | None = None
+
+    @property
+    def use(self) -> ToolPair:
+        """What to form the bend with: the library's match, else the ideal."""
+        return self.library or self.pair
+
+
+def _matches(have: ToolPair, ideal: ToolPair) -> bool:
+    """A library pair that is, for this bend, the same as the ideal: V within
+    2%, tip within 10% (or 0.1 mm), angles no further than 3°."""
+    pi, di = ideal.punch, ideal.die
+    ph, dh = have.punch, have.die
+    return (abs(dh.v_opening - di.v_opening) <= 0.02 * di.v_opening
+            and abs(ph.tip_radius - pi.tip_radius) <= max(0.1 * pi.tip_radius, 0.1)
+            and abs(dh.angle - di.angle) <= 3.0 and abs(ph.angle - pi.angle) <= 3.0)
+
+
+def best_choice(bend, lib: Library | None, part, material, method: str, rules: Rules,
+                units: str = "in") -> BestChoice | None:
+    """The ideal standard punch and die for `bend`, or None when no standard
+    pair forms it within the match tolerance. See `BestChoice`."""
+    from .materials import air_bend_tonnage
+    from .tooling import angle_fit, pair_risk, radius_from_ok, tip_fit
+
+    die_ang = _die_angle(bend, rules, 0.0)
+    if die_ang is None:
+        return None
+    p_ang = _punch_angle(die_ang)
+    t = bend.thickness or 1.0
+    best = None
+    for tip in _series(TIP_SERIES, units):
+        punch = _new_punch(tip, p_ang, units)
+        for v in _series(V_SERIES, units):
+            pair = ToolPair(punch, _new_die(v, die_ang, units))
+            r = pair.radius(material, method)
+            diff = abs(r - bend.r_inner)
+            if diff > rules.tol_mm + 1e-9:
+                continue
+            if pair_problems(bend, pair, part, material, rules) or \
+                    pair_cautions(bend, pair, rules, method):
+                continue
+            if not radius_from_ok(pair, material, method, rules.radius_from):
+                continue
+            key = (round(diff, 3), pair_risk(bend, pair, part, material, rules),
+                   round(tip_fit(pair, r, material, method), 2),
+                   round(angle_fit(bend, pair, rules), 1), abs(v / t - rules.vt_pref))
+            if best is None or key < best[0]:
+                best = (key, pair, r, diff)
+    if best is None:
+        return None
+    _key, pair, r, diff = best
+    force = air_bend_tonnage(bend.length_material, bend.thickness, pair.die.v_opening,
+                             material, newtons_per_unit=1.0) \
+        if bend.length_material > 0 else 0.0
+    have = None
+    for cand in (lib or Library()).pairs():
+        if _matches(cand, pair) and not pair_problems(bend, cand, part, material, rules):
+            have = cand
+            break
+    return BestChoice(bend.id, pair, r, diff, force, have)

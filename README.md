@@ -1261,8 +1261,11 @@ column for every bend.
 - **A pair suits a bend** when the punch angle is no more than the die angle;
   the V-opening is 6t to 12t for the sheet thickness; the die is at least 2°
   tighter than the bend's included angle (springback); the force per foot is
-  within the punch's and the die's ratings, where given; and each flange is at
-  least 0.65 x V, so it sits on the die. The V range, the preferred V (8t)
+  within the punch's and the die's ratings, where given; and each flange is
+  long enough to still sit on the die shoulders at the bottom of the stroke:
+  0.65 x V for a square bend, more for a sharper one, since each flange leans
+  further into the V (0.65 V x sin 45° / sin(included / 2): 0.92 V at 60°
+  included, 1.78 V at 30°). The V range, the preferred V (8t)
   and the springback margin are in **Settings**.
 - **Pairs that form a bend but should not be chosen** are never picked
   automatically, and are a caution on the Notes tab if you pick one:
@@ -1276,15 +1279,27 @@ column for every bend.
   They stay in the Tooling list, marked "(sharp tip)" or "(acute)".
 - **When a part opens,** each bend is put on the best pair within the match
   tolerance of its CAD radius (**Settings > Bend radius match tolerance**,
-  0.030 in by default), judged in this order:
+  0.030 in by default), that forms the radius the way **Settings > Radius
+  from** asks (below), judged in this order:
   1. the closest radius;
-  2. **the tip closest to the formed radius**, never above it. In air
+  2. **the fewest risks:** a bend needing over 80% of the press capacity in
+     that V (**Settings > Press capacity**) takes a wider V; a flange within
+     25% of the shortest the V takes, a narrower one;
+  3. **the tip closest to the die's natural radius**, either way. In air
      bending a much sharper tip forms the same radius on paper (the die sets
-     it), so without this a 0.030 in tip and a 0.062 in tip tied for a
-     0.078 in bend;
-  3. **the punch angle that fits the bend** -- 88° for a 90° bend, not 30°;
-  4. the pair another bend already uses (one setup fewer);
-  5. the V nearest 8t.
+     it) but less consistently; a much bigger tip makes the sheet wrap it, in
+     a narrower V that needs more force;
+  4. **the punch angle that fits the bend** -- 88° for a 90° bend, not 30°;
+  5. the pair another bend already uses (one setup fewer);
+  6. the V nearest 8t.
+
+  **Radius from** (air bending): *Die or punch* (the default) lets either
+  set it, preferring a tip close to the die's natural radius; *Die* takes
+  only pairs whose tip is no bigger than the V's natural radius (about
+  0.16 V in mild steel) -- a wider V, less force and longer flanges, with a
+  radius that moves a little with the material; *Punch* takes only pairs
+  where the sheet wraps the tip -- a narrower V, more force and shorter
+  flanges, with a steadier radius.
 
   For example, 0.060 in mild steel, 90° bends: R0.078 takes a 0.062 tip in a
   0.500 V 88° die; R0.062 takes the 0.062 tip in a 0.375 V. A bend with
@@ -1313,6 +1328,13 @@ column for every bend.
   specification, not a vendor part number. Choosing one shows the flat with
   it, and the bend is flagged as formed with tooling not in the library
   until you add it with **Tooling...**.
+- **Best choice...** on the Bends tab lists the ideal punch and die for
+  every bend, from the standard sizes, by the same rules and order as the
+  auto-pick with the library set aside: punch, die, the radius it forms,
+  V/t, the bending force, and the library pair that matches it (V within 2%,
+  tip within 10%, angles within 3°) -- or "buy or make". **Use those in the
+  library** puts the matching bends on their library pair; **Use all** also
+  puts the rest on the ideal tooling, flagged as not in the library.
 - **The flat follows straight away.** The formed part's outside dimensions
   are held: K, the bend allowance and the bend deduction are worked out at
   the actual radius, and each flange's flat length moves by the change in
@@ -1355,6 +1377,18 @@ of each press brake setup under the blank. The same content is in the DXF
 Page 2 is the **bend sequence**: a side view of every step at the bottom of
 the stroke, the part in the punch and die at one scale, with its bend, setup,
 direction, handling and back gauge; a step that collides is drawn in red.
+Each view is the part **cut at the middle of the bend**; faces the cut misses
+(a box's end walls, beyond the punch) are drawn faint, not through the tools.
+The part's **start** -- lying on the die before the bend -- is dashed, with
+the **back gauge** dimensioned on it from the die centre to the finger, so
+the gauge is always on the drawing even when it is set off a flange already
+formed (it then matches no flat dimension). A step whose punch had to be
+shortened gives the longest punch sections that clear.
+
+**Drawings show at most 3 decimal places** -- the flat on screen, the setup
+sheet and the DXF. The flat's dimension values read along their lines on the
+setup sheet; on screen they stay level, and dimension rows running up the
+screen are spaced for the values' width.
 
 ### Bend sequence
 
@@ -1389,8 +1423,12 @@ by default).
 
 Not checked: the part's path during the stroke (only the start and the end),
 the back gauge fingers themselves, and the floor. Punches and dies are taken
-as long as the bend (sectioned tooling), so a flange past the end of the bend
-passes them. Where the library has no shape for a tool, standard shapes are
+as long as the bend (sectioned tooling) with a little to spare, so a flange
+past the end of the bend passes them. **When something stands near the ends
+of the bend** -- the walls of a box already bent up -- the punch is made
+shorter: the longest that clears them, as long as it still covers the bend
+to within one thickness at each end. The step then says "punch sections no
+longer than ..." for the setup. Where the library has no shape for a tool, standard shapes are
 used -- fill in the shape columns for real answers, gooseneck punches above
 all.
 
@@ -1425,8 +1463,9 @@ What is checked:
 | **Flange too short for the V-die** to sit on its shoulders | ERROR |
 | Hole inside a bend's deformation zone | CAUTION |
 | **Hole or cut running into the bend zone** | ERROR |
-| **Bend ending in solid material with no relief** | ERROR |
+| **Bend ending in solid material with no relief**, or a relief that stops right at the bend zone | ERROR |
 | Bend relief shallower than 1 x t past the bend zone | CAUTION |
+| *(Reliefs are judged against the zone the bend really forms. Formed at a bigger radius than the CAD's -- tooling to hand -- its tangent lines are further out by (R formed - R CAD) x tan(angle / 2), so a relief cut for the CAD radius may no longer clear it; the warning says by how much)* | -- |
 | *(Not flagged: a chamfered, filleted or skewed bend end, or a flange that only flares a little past the bend -- material beside the bend end counts only if it runs on along the bend line for R + 2t)* | -- |
 | **Two bends meeting at a corner with no corner relief** | ERROR |
 | **Interrupted bend**: a cut-out across the whole bend zone splits it into segments | CAUTION |

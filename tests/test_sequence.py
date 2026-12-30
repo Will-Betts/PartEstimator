@@ -156,10 +156,39 @@ class TestSequenceOnParts(unittest.TestCase):
         cls.tight_z = mk("tz", [(0, 0), (2.0, 0), (2.0, 0.35), (4.0, 0.35)])
         cls.deep_u = mk("du", [(0, 4.0), (0, 0), (0.8, 0), (0.8, 4.0)])
         cls.hat = mk("hat", [(-1, 0), (0, 0), (0, 1.0), (1.5, 1.0), (1.5, 0), (2.5, 0)])
+        with contextlib.redirect_stdout(io.StringIO()):
+            cls.box = _unfold(occparts.open_box(cls.tmp))
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_box_walls_clear_a_shorter_punch(self):
+        # The last two walls stand ~3.3 mm past the ends of their bends: the
+        # punch is cut short to clear the end walls already up.
+        self.assertEqual(len(self.box.bends), 4)
+        s = sequence.find(self.box, UnfoldOptions())
+        self.assertTrue(s.complete, [(st.bend_id, st.hits) for st in s.steps])
+        cut = [st for st in s.steps if st.punch_len is not None]
+        self.assertEqual(len(cut), 2)
+        for st in cut:
+            L = self.box.bends[st.bend_id].length_material
+            self.assertGreaterEqual(st.punch_len, L - 2 * self.box.thickness - 1e-6)
+            self.assertLess(st.punch_len, L + 2 * 5.0)
+
+    def test_box_step_view_cuts_at_the_middle(self):
+        s = sequence.find(self.box, UnfoldOptions())
+        last = len(s.steps) - 1
+        view = sequence.step_view(s.sequencer, s, last)
+        # The end walls are beyond the cut: drawn as outlines, not cut lines
+        # through the punch.
+        self.assertTrue(view["beyond"])
+        self.assertTrue(view["start"])
+        self.assertIsNotNone(view["gauge"])
+        top = view["die_top"]
+        for line in view["start"]:
+            # The start lies on the drawn die (inside face at the die top + t).
+            self.assertGreaterEqual(float(np.min(line[:, 1])), top - 2 * self.box.thickness)
 
     def test_one_bend_and_its_back_gauge(self):
         s = sequence.find(self.l_part, UnfoldOptions())

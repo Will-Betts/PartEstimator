@@ -50,10 +50,10 @@ COL_STEP, COL_GAUGE = 11, 12
 COL_TOOL, COL_ACTUAL = 3, 4
 
 
-def _context(opts):
+def _context(opts, part=None):
     from ..materials import get_material
 
-    return get_material(opts.material), opts.method, Rules.from_opts(opts)
+    return get_material(opts.material), opts.method, Rules.from_opts(opts, part)
 
 
 class BendTable(QTableWidget):
@@ -384,6 +384,86 @@ class PairDialog(QDialog):
         self.result.setText("<br>".join(lines))
 
 
+class BestChoiceDialog(QDialog):
+    """The ideal punch and die for every bend (recommend.best_choice): the
+    standard sizes the auto-pick's own rules like best, whether you have them
+    or not, and the library pair that matches where there is one."""
+
+    HEAD = ("Bend", "Angle", "CAD R", "Ideal punch", "Ideal die", "Forms R", "V / t",
+            "Force", "In the library")
+
+    def __init__(self, part, opts, unit, parent=None):
+        super().__init__(parent)
+        from ..drawing import bend_numbers
+        from ..recommend import best_choice, describe
+
+        self.setWindowTitle("Best choice of punch and die")
+        self.resize(900, 420)
+        self.part = part
+        mat, method, rules = _context(opts, part)
+        lib = opts.tooling or Library()
+        units = "in" if unit.name == "in" else "mm"
+        nums = bend_numbers(part)
+        self.choices = []
+        lay = QVBoxLayout(self)
+        how = {"die": "the die sets the radius", "punch": "the punch sets the radius",
+               }.get(rules.radius_from, "die or punch, the tip close to the die's "
+                                        "natural radius")
+        lay.addWidget(QLabel(
+            "The ideal tooling for each bend from standard sizes -- closest radius, "
+            f"then load and flange margin, then tip and angle fit ({how}) -- "
+            "with the library pair that matches it."))
+        self.table = QTableWidget(0, len(self.HEAD))
+        self.table.setHorizontalHeaderLabels(self.HEAD)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        lay.addWidget(self.table, 1)
+        for b in sorted(part.bends.values(), key=lambda x: nums.get(x.id, x.id)):
+            bc = best_choice(b, lib, part, mat, method, rules, units)
+            r = self.table.rowCount()
+            self.table.insertRow(r)
+            cells = [str(nums.get(b.id, b.id)), f"{b.angle_deg:.1f}°",
+                     unit.drawing_length(b.r_inner)]
+            if bc is None:
+                cells += ["nothing standard forms it within the tolerance",
+                          "", "", "", "", ""]
+            else:
+                self.choices.append((b, bc))
+                cells += [describe(bc.pair.punch), describe(bc.pair.die),
+                          unit.drawing_length(bc.radius),
+                          f"{bc.pair.v_opening / b.thickness:.1f}",
+                          f"{bc.force_n / unit.newtons_per_force_unit:.1f} "
+                          f"{unit.force_label}",
+                          bc.library.name if bc.library is not None else "no -- buy or make"]
+            for c, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if c == 8 and bc is not None and bc.library is None:
+                    item.setForeground(QColor("#a05a00"))
+                self.table.setItem(r, c, item)
+        buttons = QDialogButtonBox()
+        self.btn_have = buttons.addButton("Use those in the library",
+                                          QDialogButtonBox.AcceptRole)
+        self.btn_all = buttons.addButton("Use all", QDialogButtonBox.AcceptRole)
+        self.btn_all.setToolTip("Bends whose ideal tooling is not in the library get it "
+                                "as recommended tooling, flagged to buy or make.")
+        buttons.addButton(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        self.btn_have.clicked.connect(lambda: self._apply(False))
+        self.btn_all.clicked.connect(lambda: self._apply(True))
+        lay.addWidget(buttons)
+        self.applied = 0
+
+    def _apply(self, all_of_them: bool) -> None:
+        n = 0
+        for b, bc in self.choices:
+            if bc.library is not None or all_of_them:
+                tooling.set_tool(b, bc.use)
+                n += 1
+        self.applied = n
+        self.accept()
+
+
 class BendsPage(QWidget):
     """The Bends tab: the table, and the buttons for the library."""
 
@@ -400,10 +480,15 @@ class BendsPage(QWidget):
         self.btn_rematch.setToolTip(
             "Put every bend back on its best punch and die within the match "
             "tolerance, discarding the choices made here.")
+        self.btn_best = QPushButton("Best choice...")
+        self.btn_best.setToolTip(
+            "The ideal punch and die for every bend, from standard sizes, and the "
+            "library pair that matches each.")
         self.summary = QLabel("")
         self.summary.setStyleSheet("color:#555;")
         row.addWidget(self.btn_tooling)
         row.addWidget(self.btn_rematch)
+        row.addWidget(self.btn_best)
         row.addWidget(self.summary, 1)
         lay.addLayout(row)
 

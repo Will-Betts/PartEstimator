@@ -177,6 +177,22 @@ class SettingsDialog(QDialog):
             "bend) instead of forming the radius. Such punches are never picked\n"
             "automatically, and a caution if chosen. 0 turns the rule off.")
         form.addRow("Sharpest punch tip:", self.sharp_tip)
+        self.radius_from = QComboBox()
+        for value, label in (("either", "Die or punch (tip close to the die's)"),
+                             ("die", "Die (wider V, less force)"),
+                             ("punch", "Punch (sheet wraps the tip)")):
+            self.radius_from.addItem(label, value)
+        self.radius_from.setCurrentIndex(
+            max(0, self.radius_from.findData(settings.radius_from)))
+        self.radius_from.setToolTip(
+            "Air bending: what sets the bend radius when tooling is picked.\n"
+            "Die: the tip is no bigger than the V's natural radius (about 0.16 V\n"
+            "in mild steel) -- wider V, less force, longer flanges; the radius\n"
+            "moves a little with the material.\n"
+            "Punch: the tip is at least the natural radius and the sheet wraps\n"
+            "it -- narrower V, more force, shorter flanges, a steadier radius.\n"
+            "Die or punch: either, preferring a tip close to the natural radius.")
+        form.addRow("Radius from:", self.radius_from)
         form.addRow(_note(
             "A die is paired with a bend only when its V-opening is in this range "
             "for the sheet thickness, and its angle is at least the margin "
@@ -342,6 +358,7 @@ class SettingsDialog(QDialog):
         settings.die_vt_pref = min(max(float(self.vt_pref.value()), lo), hi)
         settings.springback_deg = float(self.springback.value())
         settings.sharp_tip_t = float(self.sharp_tip.value())
+        settings.radius_from = str(self.radius_from.currentData())
         settings.cut_clearance_t = float(self.cut_clear.value())
         settings.min_segment_v = float(self.min_seg.value())
         settings.dxf_drawing_layers = self.dxf_layers.isChecked()

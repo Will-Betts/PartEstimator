@@ -133,6 +133,34 @@ class TestBendTooling(unittest.TestCase):
             self.pump(until=lambda: w._flat_job is None)
             self.assertEqual(bend.tool.name, "P0 / V8t")
 
+    def test_best_choice_lists_and_applies(self):
+        r, t = self.geometry()
+        w = self.w
+        w.opts.method = "air"
+        lib = self.lib([r + 6.0], [("V8t", 8 * t)])      # nothing near the CAD radius
+        with mock.patch.object(w.advanced, "apply_to", side_effect=lambda o: o):
+            bend = self.open_with(lib)
+            seen = {}
+
+            def run(dlg):
+                seen["rows"] = dlg.table.rowCount()
+                seen["texts"] = [dlg.table.item(0, c).text() for c in range(dlg.table.columnCount())]
+                dlg.btn_all.click()
+                return dlg.result()
+
+            from partestimator.smt.gui.bends import BestChoiceDialog
+
+            with mock.patch.object(BestChoiceDialog, "exec", lambda self: run(self)):
+                dlg = w.best_choice()
+            self.assertEqual(seen["rows"], len(w.part.bends))
+            self.assertTrue(seen["texts"][3].startswith("punch R"), seen["texts"])
+            self.assertTrue(seen["texts"][4].startswith("die V"))
+            self.assertIn("buy or make", seen["texts"][8])
+            self.assertEqual(dlg.applied, 1)
+            self.pump(until=lambda: w._flat_job is None)
+            self.assertTrue(bend.tool.punch.recommended)
+            self.assertLessEqual(abs(bend.r_actual - r), w.opts.radius_match_tol + 1e-6)
+
     def test_other_punch_and_die(self):
         from partestimator.smt.gui import bends as bends_mod
         from partestimator.smt.gui.bends import COL_TOOL, OTHER, PairDialog

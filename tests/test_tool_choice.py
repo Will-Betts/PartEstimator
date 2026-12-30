@@ -118,5 +118,99 @@ class TestWorkedExample(unittest.TestCase):
             self.assertNotEqual(r.pair.punch.name, "P010-30")
 
 
+class TestRadiusFrom(unittest.TestCase):
+    """Die: the V sets the radius; punch: the sheet wraps the tip."""
+
+    # CAD R0.110. The 0.700 V's natural radius is 0.109, the 0.500 V's 0.078.
+    LIB = Library([Punch("P062", 0.062 * IN), Punch("P125", 0.125 * IN)],
+                  [Die("V500", 0.500 * IN), Die("V700", 0.700 * IN)])
+
+    def pick(self, mode, r=0.110):
+        from dataclasses import replace
+
+        rules = replace(RULES, radius_from=mode)
+        return next(c for c in candidates(bend(r), self.LIB, None, CRS, "air", rules)
+                    if c.pickable and c.in_range)
+
+    def test_die_mode_takes_the_wide_v(self):
+        # The 0.062 tip under the 0.700 V's natural radius sets it from the die.
+        self.assertEqual(self.pick("die").pair.name, "P062 / V700")
+        self.assertEqual(self.pick("either").pair.name, "P062 / V700")
+
+    def test_punch_mode_wraps_the_tip(self):
+        # Only the 0.125 tip sets the radius; of its two dies, the one whose
+        # natural radius is closer to it.
+        self.assertEqual(self.pick("punch").pair.name, "P125 / V700")
+
+    def test_either_prefers_the_tip_close_to_the_natural_radius(self):
+        from partestimator.smt.tooling import tip_fit
+
+        close = next(p for p in self.LIB.pairs() if p.name == "P125 / V700")
+        self.assertLess(tip_fit(close, 0.125 * IN, CRS), 0.15)
+        big = next(p for p in self.LIB.pairs() if p.name == "P125 / V500")
+        self.assertGreater(tip_fit(big, 0.125 * IN, CRS), 0.3)
+
+
+class TestSteering(unittest.TestCase):
+    def test_near_capacity_takes_the_wider_v(self):
+        from dataclasses import replace
+
+        from partestimator.smt.materials import air_bend_tonnage
+        from partestimator.smt.tooling import pair_risk
+
+        # Bottoming forms the tip's radius in either die, so only the load
+        # and the preferred V/t (set to favour the narrow one) tell them apart.
+        b = bend(0.062)
+        b.length_material = 1000.0
+        lib2 = Library([Punch("P062", 0.062 * IN)],
+                       [Die("V375", 0.375 * IN), Die("V500", 0.500 * IN)])
+        narrow, wide = lib2.pairs()
+        f_n = air_bend_tonnage(1000.0, T, narrow.v_opening, CRS, newtons_per_unit=1.0)
+        f_w = air_bend_tonnage(1000.0, T, wide.v_opening, CRS, newtons_per_unit=1.0)
+
+        def first(rules):
+            return next(c for c in candidates(b, lib2, None, CRS, "bottoming", rules)
+                        if c.pickable and c.in_range).pair.name
+
+        loose = replace(RULES, vt_pref=6.0)
+        self.assertEqual(first(loose), "P062 / V375")
+        tight = replace(loose, capacity_n=(f_n + f_w) / 2 / 0.8)   # only the narrow is >80%
+        self.assertEqual(pair_risk(b, narrow, None, CRS, tight), 1)
+        self.assertEqual(pair_risk(b, wide, None, CRS, tight), 0)
+        self.assertEqual(first(tight), "P062 / V500")
+
+    def test_flange_rule_grows_for_sharp_bends(self):
+        from partestimator.smt.materials import min_flange_length
+
+        self.assertAlmostEqual(min_flange_length(10.0), 6.5)
+        self.assertAlmostEqual(min_flange_length(10.0, 60.0), 6.5 * math.sin(math.radians(45))
+                               / math.sin(math.radians(30)))
+        self.assertGreater(min_flange_length(10.0, 30.0), 2 * min_flange_length(10.0))
+        self.assertGreaterEqual(min_flange_length(10.0, 170.0), 5.0)
+
+
+class TestBestChoice(unittest.TestCase):
+    def test_ideal_pairs_and_library_matches(self):
+        from partestimator.smt.recommend import best_choice
+
+        bc = best_choice(bend(0.078), lib(), None, CRS, "air", RULES, "in")
+        self.assertAlmostEqual(bc.pair.punch.tip_radius / IN, 0.062, places=3)
+        self.assertAlmostEqual(bc.pair.die.v_opening / IN, 0.500, places=3)
+        self.assertEqual(bc.library.name, "P062-88 / V500-88")
+        self.assertIs(bc.use, bc.library)
+        big = best_choice(bend(0.25), lib(), None, CRS, "air", RULES, "in")
+        self.assertIsNone(big.library)
+        self.assertTrue(big.use.punch.recommended)
+        self.assertGreaterEqual(big.pair.punch.tip_radius, 0.63 * T)
+        self.assertGreaterEqual(big.pair.die.angle, 75.0)
+
+    def test_acute_bend_gets_acute_tooling(self):
+        from partestimator.smt.recommend import best_choice
+
+        bc = best_choice(bend(0.078, 125.0), None, None, CRS, "air", RULES, "in")
+        self.assertLess(bc.pair.die.angle, 75.0)
+        self.assertLessEqual(bc.pair.punch.angle, bc.pair.die.angle)
+
+
 if __name__ == "__main__":
     unittest.main()
