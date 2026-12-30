@@ -222,12 +222,49 @@ class TestBendSequenceWindow(unittest.TestCase):
 
         w = self.w
         self.assertEqual(page_count(w.sequence), 2)
+        pages = page_count(w.sequence, w.findings)
         img = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
-                                       dpi=50, sequence=w.sequence, page=2)
+                                       findings=w.findings, dpi=50, sequence=w.sequence,
+                                       page=2)
         self.assertEqual((img.width(), img.height()), (550, 425))
         dark = sum(1 for x in range(0, 550, 5) for y in range(0, 425, 5)
                    if img.pixelColor(x, y).lightness() < 128)
         self.assertGreater(dark, 50)
         with self.assertRaises(ValueError):
             render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
-                                     sequence=w.sequence, page=3)
+                                     findings=w.findings, sequence=w.sequence,
+                                     page=pages + 1)
+
+    def test_pages_steps_and_the_whole_warnings_list(self):
+        from types import SimpleNamespace
+
+        from partestimator.smt.checks import CAUTION, Finding
+        from partestimator.smt.gui import setup_sheet as ss
+
+        seq = SimpleNamespace(steps=list(range(9)))
+        few = [Finding(CAUTION, "x", "short", (), None)]
+        plan = ss._pages(seq, few)
+        self.assertEqual(plan, [("main",), ("steps", 0, 4), ("steps", 4, 8),
+                                ("steps", 8, 9)])
+        many = [Finding(CAUTION, "x", f"warning {i} " + "word " * 40, (), None)
+                for i in range(80)]
+        plan = ss._pages(seq, many)
+        warn = [pg for pg in plan if pg[0] == "warnings"]
+        self.assertGreater(len(warn), 1)
+        covered = [i for _k, a, b in warn for i in range(a, b)]
+        self.assertEqual(covered, list(range(80)))      # every one, once, in order
+
+    def test_every_page_is_marked_for_reference_only(self):
+        from partestimator.smt.gui.setup_sheet import (REFERENCE, SheetInfo, page_count,
+                                                       render_setup_sheet_image)
+
+        w = self.w
+        self.assertIn("FOR REFERENCE ONLY", REFERENCE)
+        for page in range(1, page_count(w.sequence, w.findings) + 1):
+            img = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
+                                           findings=w.findings, dpi=50,
+                                           sequence=w.sequence, page=page)
+            # The faint red watermark across the middle of the page.
+            pink = sum(1 for x in range(100, 450, 3) for y in range(120, 300, 3)
+                       if (c := img.pixelColor(x, y)).red() - c.green() > 15)
+            self.assertGreater(pink, 40, page)

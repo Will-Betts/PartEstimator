@@ -1369,21 +1369,30 @@ of each press brake setup under the blank. The same content is in the DXF
   radius, setup letter, punch / die, V-opening and back gauge, flagged rows
   tinted;
 - a side view of each setup, to scale within its sketch;
-- the warnings, errors first;
+- the warnings, errors first -- as many as fit, then "... and N more: the
+  full list is on sheet N";
 - a title block: part number, revision, description and quantity (asked for
   when you click the button; the part number defaults to the file name),
   material, thickness, grain and blank size.
 
-Page 2 is the **bend sequence**: a side view of every step at the bottom of
-the stroke, the part in the punch and die at one scale, with its bend, setup,
-direction, handling and back gauge; a step that collides is drawn in red.
-Each view is the part **cut at the middle of the bend**; faces the cut misses
-(a box's end walls, beyond the punch) are drawn faint, not through the tools.
-The part's **start** -- lying on the die before the bend -- is dashed, with
-the **back gauge** dimensioned on it from the die centre to the finger, so
-the gauge is always on the drawing even when it is set off a flange already
-formed (it then matches no flat dimension). A step whose punch had to be
-shortened gives the longest punch sections that clear.
+Then the **bend sequence** pages, four steps a page, as a table with a row
+per step: step, setup letter, bend number, direction, angle, **back gauge**,
+the **estimated force** for that bend (air bending, in tons for inch parts
+or tonnes for metric, from the V it is formed in -- check it against your
+press's chart), handling (turn over / round), the punch / die and any
+shortened punch or die sections, and a **plan view**: the part as it is
+loaded, seen from above, with the bend line on the die (dashed), the punch
+over it as long as it is set up, the walls already formed as outlines, the
+back gauge finger line at the top with its distance, and the operator at the
+bottom. Every step's plan view is at the same scale. A step that collides is
+tinted red with what it hits.
+
+Last, when the warnings do not all fit on page 1, the **warnings** pages:
+the whole list, numbered, errors first.
+
+**Every page is marked FOR REFERENCE ONLY** -- a faint watermark across it
+and a line in the title block: the sheet is a recommended manufacturing
+plan, and the engineering drawing governs.
 
 **Drawings show at most 3 decimal places** -- the flat on screen, the setup
 sheet and the DXF. The flat's dimension values read along their lines on the

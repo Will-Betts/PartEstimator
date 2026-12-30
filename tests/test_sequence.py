@@ -202,6 +202,41 @@ class TestSequenceOnParts(unittest.TestCase):
                                       st.bend_id, st.side)
                 self.assertLess(c.behind, 0.5)
 
+    def test_plan_view_of_each_step(self):
+        s = sequence.find(self.box, UnfoldOptions())
+        first = sequence.top_view(s.sequencer, s, 0)
+        last = sequence.top_view(s.sequencer, s, len(s.steps) - 1)
+        # Flat to start with; by the last step three walls stand up.
+        self.assertTrue(all(lying for _q, lying in first["faces"]))
+        self.assertGreaterEqual(sum(not lying for _q, lying in last["faces"]), 3)
+        x0, x1 = last["bend"]
+        self.assertAlmostEqual(-x0, x1)
+        st = s.steps[-1]
+        if st.punch_len is not None:
+            self.assertAlmostEqual(last["punch"], st.punch_len / 2.0)
+        # The part lies between the gauge line and the operator.
+        pts = np.vstack([q for q, _l in first["faces"]])
+        self.assertAlmostEqual(float(pts[:, 1].min()), -first["gauge"], delta=1.0)
+
+    def test_force_per_bend(self):
+        from partestimator.smt.units import INCH, MM
+
+        b = next(iter(self.box.bends.values()))
+        opts = UnfoldOptions()
+        t_metric = sequence.step_force(self.box, opts, b, MM)
+        self.assertGreater(t_metric, 0.0)
+        # Short tons are 0.907 of a tonne: more of them.
+        self.assertAlmostEqual(sequence.step_force(self.box, opts, b, INCH),
+                               t_metric * 9806.65 / 8896.44, places=6)
+        saved = b.v_die
+        try:
+            b.v_die = 2 * (saved or 8 * b.thickness)
+            self.assertAlmostEqual(sequence.step_force(self.box, opts, b, MM),
+                                   t_metric * (saved or 8 * b.thickness) / b.v_die,
+                                   places=6)
+        finally:
+            b.v_die = saved
+
     def test_box_step_view_cuts_at_the_middle(self):
         s = sequence.find(self.box, UnfoldOptions())
         last = len(s.steps) - 1
