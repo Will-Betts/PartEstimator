@@ -58,8 +58,8 @@ MM_PER_INCH = 25.4
 @dataclass
 class Relief:
     corner: tuple          # the corner the cutter reaches (mm)
-    start: tuple           # cutter centre where it first touches both edges
-    end: tuple             # cutter centre where it touches the corner
+    start: tuple           # cutter center where it first touches both edges
+    end: tuple             # cutter center where it touches the corner
     wedge_deg: float       # the cut region's angle at the corner
 
 
@@ -100,7 +100,7 @@ class _Edge:
     t1: np.ndarray            # unit tangent at the end
     circle: bool = False
     radius: float = 0.0
-    centre: np.ndarray | None = None
+    center: np.ndarray | None = None
     sweep: float = 0.0        # radians, for a circle
     closed: bool = False
 
@@ -150,7 +150,7 @@ def _edges_of(wire, face) -> list[_Edge]:
             circ = c.Circle()
             e.circle = True
             e.radius = circ.Radius()
-            e.centre = _vec(circ.Location())
+            e.center = _vec(circ.Location())
             e.sweep = abs(b - a)
             e.closed = e.sweep > 2 * math.pi - 1e-6
         out.append(e)
@@ -201,8 +201,8 @@ def _wire_points(edges: list[_Edge]) -> list[np.ndarray]:
         pts.append(e.p0)
         if e.circle:
             # Enough of the arc that a round wire has an area.
-            mid = e.centre + e.radius * _unit((e.p0 + e.p1) / 2 - e.centre) \
-                if np.linalg.norm((e.p0 + e.p1) / 2 - e.centre) > 1e-9 else e.p0
+            mid = e.center + e.radius * _unit((e.p0 + e.p1) / 2 - e.center) \
+                if np.linalg.norm((e.p0 + e.p1) / 2 - e.center) > 1e-9 else e.p0
             pts.append(mid)
     return pts
 
@@ -229,17 +229,17 @@ def _corners(edges: list[_Edge], n: np.ndarray, side: float, radius: float,
     for i, e in enumerate(edges):
         # An inside arc the cutter cannot follow.
         if e.circle:
-            mid_dir = (e.p0 + e.p1) / 2 - e.centre
+            mid_dir = (e.p0 + e.p1) / 2 - e.center
             left = np.cross(n, e.t0)
-            # Material on the left; an inside (concave) arc has its centre
+            # Material on the left; an inside (concave) arc has its center
             # on the cut side, the right.
-            concave = side * float((e.centre - e.p0) @ left) < 0
+            concave = side * float((e.center - e.p0) @ left) < 0
             if concave and e.radius < radius - tol:
                 if e.closed:
                     result.small_holes += 1
                 elif e.sweep >= math.pi - wedge_min:
                     result.too_narrow.append(
-                        (tuple(e.centre), "a slot end or notch narrower than the cutter"))
+                        (tuple(e.center), "a slot end or notch narrower than the cutter"))
                 else:
                     a = np.column_stack([e.t0, e.t1])
                     sol, *_ = np.linalg.lstsq(a, e.p1 - e.p0, rcond=None)
@@ -278,7 +278,7 @@ def P(v):
 
 
 def _obround_face(a: np.ndarray, b: np.ndarray, r: float, n: np.ndarray):
-    """A planar face: the obround of radius r from centre a to centre b."""
+    """A planar face: the obround of radius r from center a to center b."""
     from OCP.BRepBuilderAPI import (BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,
                                     BRepBuilderAPI_MakeWire)
     from OCP.GC import GC_MakeArcOfCircle, GC_MakeSegment

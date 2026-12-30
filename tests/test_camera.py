@@ -83,34 +83,34 @@ class TestUnlimitedRotation(unittest.TestCase):
         R = camera.FRONT.copy()
         p_world = np.linalg.inv(R) @ FRONT_POINT
 
-        travelled = 0.0
+        traveled = 0.0
         previous = R @ p_world
         for _ in range(40):                       # 40 x 25 px x 0.36 = 360 deg
             R = camera.tumble(R, dx=0.0, dy=25.0)
             current = R @ p_world
             cos = float(np.clip(np.dot(previous, current), -1.0, 1.0))
-            travelled += math.degrees(math.acos(cos))
+            traveled += math.degrees(math.acos(cos))
             previous = current
 
-        self.assertAlmostEqual(travelled, 360.0, delta=1.0)
+        self.assertAlmostEqual(traveled, 360.0, delta=1.0)
 
     def test_a_turntable_clamp_would_fail_the_test_above(self):
-        """Documents what the old behaviour did, so the regression stays visible.
+        """Documents what the old behavior did, so the regression stays visible.
 
         v7 clamped elevation to +/-90 degrees. Under that rule the same drag
         travels a quarter turn and then stops dead, which is what a 180 degree
         limit feels like from the outside.
         """
         elevation = 0.0
-        travelled = 0.0
+        traveled = 0.0
         for _ in range(40):
             before = elevation
             elevation = float(np.clip(
                 elevation + math.radians(25.0 * camera.DEGREES_PER_PIXEL),
                 -math.pi / 2, math.pi / 2,
             ))
-            travelled += math.degrees(abs(elevation - before))
-        self.assertAlmostEqual(travelled, 90.0, delta=1.0)
+            traveled += math.degrees(abs(elevation - before))
+        self.assertAlmostEqual(traveled, 90.0, delta=1.0)
 
     def test_a_full_turn_returns_to_the_start(self):
         """360 degrees of dragging must land back where it began."""
@@ -142,7 +142,7 @@ class TestMatrixStaysARotation(unittest.TestCase):
     def test_drift_does_not_accumulate(self):
         """Thousands of increments must not shear the model.
 
-        Without re-orthonormalising, composing small rotations slowly loses
+        Without re-orthonormalizing, composing small rotations slowly loses
         orthogonality and the matrix stops being a rotation -- at which point
         it scales and skews the part instead of turning it.
         """
@@ -153,10 +153,10 @@ class TestMatrixStaysARotation(unittest.TestCase):
                               dy=float(rng.uniform(-9, 9)))
         self.assertTrue(camera.is_rotation(R, tol=1e-9))
 
-    def test_orthonormalise_never_produces_a_reflection(self):
+    def test_orthonormalize_never_produces_a_reflection(self):
         """A reflection would turn the part inside out and mirror the flat."""
         bad = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]])
-        out = camera.orthonormalise(bad)
+        out = camera.orthonormalize(bad)
         self.assertGreater(float(np.linalg.det(out)), 0.0)
 
 

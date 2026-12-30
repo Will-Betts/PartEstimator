@@ -28,7 +28,7 @@ from tests import qtstub
 from tests.test_gui_smoke import _StubbedQt
 
 
-def _analysed(part_factory):
+def _analyzed(part_factory):
     """A part carried all the way to a flat pattern, with no kernel involved."""
     from partestimator.smt.config import UnfoldOptions
     from partestimator.smt.model2d import recompute
@@ -45,7 +45,7 @@ class TestBendTableAcceptsRealRows(_StubbedQt):
         from partestimator.smt.report import bend_table, resolve_unit
         from tests import synthetic
 
-        part, _flat, opts = _analysed(synthetic.u_channel)
+        part, _flat, opts = _analyzed(synthetic.u_channel)
         rows = bend_table(part, opts)
         self.assertTrue(rows, "the fixture produced no bends to render")
 
@@ -56,7 +56,7 @@ class TestBendTableAcceptsRealRows(_StubbedQt):
         from partestimator.smt.report import bend_table
         from tests import synthetic
 
-        part, _flat, opts = _analysed(synthetic.u_channel)
+        part, _flat, opts = _analyzed(synthetic.u_channel)
         for row in bend_table(part, opts):
             with self.subTest(bend=row.n):
                 self.assertIsInstance(row.direction, str)
@@ -72,7 +72,7 @@ class TestBendTableAcceptsRealRows(_StubbedQt):
         # reaches a panel.
         for name in ("u_channel", "z_section"):
             with self.subTest(part=name):
-                part, _flat, opts = _analysed(getattr(synthetic, name))
+                part, _flat, opts = _analyzed(getattr(synthetic, name))
                 DetailTable().show_bends(
                     bend_table(part, opts), resolve_unit(part, opts)
                 )
@@ -89,7 +89,7 @@ class TestTheWholeRefreshRuns(_StubbedQt):
     def _window_with(self, factory):
         from partestimator.smt.gui.app import MainWindow
 
-        part, flat, opts = _analysed(factory)
+        part, flat, opts = _analyzed(factory)
         window = MainWindow(opts)
         window.part = part
         window.flat2d = flat
@@ -124,7 +124,7 @@ class TestUnflattenablePartsStillReportCleanly(_StubbedQt):
         from tests import synthetic
 
         with self.assertRaises(UnflattenableError):
-            _analysed(synthetic.closed_box)
+            _analyzed(synthetic.closed_box)
 
 
 class TestOpeningSurvivesABrokenPanel(_StubbedQt):
@@ -141,7 +141,7 @@ class TestOpeningSurvivesABrokenPanel(_StubbedQt):
         from partestimator.smt.gui.worker import OpenResult
         from tests import synthetic
 
-        part, flat, opts = _analysed(synthetic.u_channel)
+        part, flat, opts = _analyzed(synthetic.u_channel)
 
         window = MainWindow(opts)
         shown = []

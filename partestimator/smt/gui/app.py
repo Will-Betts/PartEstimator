@@ -5,7 +5,7 @@ WHAT THIS VERSION IS TRYING TO BE
 Open a STEP file and the blank is on the screen. That is the whole design.
 
 v6 through v9 grew the other way. Opening a file showed you the folded part and
-what had been recognised; you then pressed Flatten, waited again, and switched
+what had been recognized; you then pressed Flatten, waited again, and switched
 views to see the answer. The reasoning was sound -- check the tool understood
 the geometry before committing to an unfold -- and in daily use it put two
 clicks and a second wait between a file and a number you already knew you
@@ -13,7 +13,7 @@ wanted.
 
 So the order is inverted. Opening does the whole job and lands on the FLAT
 solid, because the blank is what the tool is for. The folded part is one button
-away, which is the right way round: the as-modelled shape is the reference, not
+away, which is the right way round: the as-modeled shape is the reference, not
 the goal.
 
 Alongside that, eleven always-visible controls became four. Nothing was removed
@@ -61,7 +61,7 @@ from .panels import (
     SimpleControls,
 )
 from .bends import BendsPage, ToolingDialog
-from .colours import ROLE_COLOURS
+from .colors import ROLE_COLORS
 from .findings import FindingsTable, WarningBanner, build_overlay, face_marks
 from .stock import StockPanel
 from .view3d_vtk import View3D
@@ -112,11 +112,11 @@ class MainWindow(QMainWindow):
         self._picking = False
         self._new_part = True             # the next refresh opens on recommended stock
         self.cut_radius_in = DEFAULT_CUT_RADIUS_IN
-        # Colouring is remembered PER VIEW. The formed part is a reference --
+        # Coloring is remembered PER VIEW. The formed part is a reference --
         # you want it to look like the model, plain and quick to read. The flat
-        # is where the feature colours earn their keep, because that is where
+        # is where the feature colors earn their keep, because that is where
         # you check a countersink came out on the side you meant.
-        self._colour_pref = {"folded": False, "flat": True}
+        self._color_pref = {"folded": False, "flat": True}
         self._current_view = "flat"
         # Bumped by every recompute; a flat redrawn in the background is only
         # adopted if nothing changed while it was being built.
@@ -260,7 +260,7 @@ class MainWindow(QMainWindow):
         group.setExclusive(True)
         for key, label, tip in (
             ("flat", "Flat", "The unfolded part, with its machined features."),
-            ("folded", "Form", "The part as modelled."),
+            ("folded", "Form", "The part as modeled."),
         ):
             b = QToolButton()
             b.setText(label)
@@ -315,21 +315,21 @@ class MainWindow(QMainWindow):
         row.addWidget(fit)
 
         row.addSpacing(12)
-        self.chk_colour = QCheckBox("Colour features")
-        self.chk_colour.setChecked(True)
-        self.chk_colour.setToolTip(
-            "Colour every face by what the tool decided it is.\n\n"
+        self.chk_color = QCheckBox("Color features")
+        self.chk_color.setChecked(True)
+        self.chk_color.setToolTip(
+            "Color every face by what the tool decided it is.\n\n"
             "Remembered separately for each view: off for the formed part, "
             "which reads better plain, and on for the flat, where it is how "
             "you check a countersink came out on the side you meant."
         )
-        self.chk_colour.toggled.connect(self._colour_toggled)
-        row.addWidget(self.chk_colour)
+        self.chk_color.toggled.connect(self._color_toggled)
+        row.addWidget(self.chk_color)
 
         # As on the machining tab: the stock on, the bounding box off.
         self.chk_box = QCheckBox("Bounding box")
         self.chk_box.setChecked(False)
-        self.chk_box.setToolTip("Grey dashed outline of the flat blank's bounding box.")
+        self.chk_box.setToolTip("Gray dashed outline of the flat blank's bounding box.")
         self.chk_box.toggled.connect(self.view3d.set_show_box)
         row.addWidget(self.chk_box)
 
@@ -515,9 +515,9 @@ class MainWindow(QMainWindow):
 
     # -- views ----------------------------------------------------------
 
-    def _colour_toggled(self, on: bool) -> None:
-        self._colour_pref[self._current_view] = bool(on)
-        self.view3d.set_colour_by_feature(on)
+    def _color_toggled(self, on: bool) -> None:
+        self._color_pref[self._current_view] = bool(on)
+        self.view3d.set_color_by_feature(on)
 
     def show_view(self, key: str) -> None:
         if key not in self.scenes:
@@ -528,18 +528,18 @@ class MainWindow(QMainWindow):
             self._views[key].setChecked(True)
 
         self._current_view = key
-        want_colour = self._colour_pref.get(key, True)
-        self.chk_colour.blockSignals(True)
-        self.chk_colour.setChecked(want_colour)
-        self.chk_colour.blockSignals(False)
-        self.view3d.set_colour_by_feature(want_colour)
+        want_color = self._color_pref.get(key, True)
+        self.chk_color.blockSignals(True)
+        self.chk_color.setChecked(want_color)
+        self.chk_color.blockSignals(False)
+        self.view3d.set_color_by_feature(want_color)
 
         scene, roles = self.scenes[key]
         # The camera is kept across the swap on purpose: watching the part fold
         # and unfold in place, from the angle you already chose, is most of the
         # value of having both.
         self.view3d.set_scene(scene, roles, keep_camera=True)
-        self.legend.show_roles(set(roles.values()) if want_colour else set())
+        self.legend.show_roles(set(roles.values()) if want_color else set())
         if key == "flat":
             self._apply_box(scene)
         else:
@@ -589,9 +589,9 @@ class MainWindow(QMainWindow):
         size = hi - lo
         ext = np.array([length, width, thick]) if size[0] >= size[1] \
             else np.array([width, length, thick])
-        centre = (lo + hi) / 2.0
+        center = (lo + hi) / 2.0
         labels = tuple(unit.length(float(v)) for v in ext)
-        self.view3d.set_stock_box(centre - ext / 2.0, centre + ext / 2.0, labels)
+        self.view3d.set_stock_box(center - ext / 2.0, center + ext / 2.0, labels)
 
     # -- results --------------------------------------------------------
 
@@ -834,11 +834,11 @@ class MainWindow(QMainWindow):
         if self.current_path is None:
             return
         self._picking = False
-        # Colouring is remembered PER VIEW. The formed part is a reference --
+        # Coloring is remembered PER VIEW. The formed part is a reference --
         # you want it to look like the model, plain and quick to read. The flat
-        # is where the feature colours earn their keep, because that is where
+        # is where the feature colors earn their keep, because that is where
         # you check a countersink came out on the side you meant.
-        self._colour_pref = {"folded": False, "flat": True}
+        self._color_pref = {"folded": False, "flat": True}
         self._current_view = "flat"
         self.view3d.set_highlight(index)
         self.opts.sheet_face = index
@@ -997,7 +997,7 @@ class MainWindow(QMainWindow):
 
     def _flat_rebuild_failed(self, message: str, _tb: str) -> None:
         self._flat_job = None
-        if message == "Cancelled.":
+        if message == "Canceled.":
             if self.part is not None and not self.btn_cancel.isEnabled():
                 self._start_flat_rebuild()
             return
@@ -1024,7 +1024,7 @@ class MainWindow(QMainWindow):
     def _apply_marks(self) -> None:
         """Mark the warnings on whichever view is showing: the flat gets the
         drawing and a ring at each finding, the formed part its flagged
-        bends coloured."""
+        bends colored."""
         try:
             if self.part is None or self.flat2d is None:
                 self.view3d.set_overlay(None)
@@ -1168,15 +1168,15 @@ class MainWindow(QMainWindow):
     def _cancel(self) -> None:
         if self._job is not None:
             self._job.cancel()
-            self.status("Cancelling at the next stage boundary...")
+            self.status("Canceling at the next stage boundary...")
 
     def _failed(self, message: str, tb: str) -> None:
         self._set_busy(False)
         self.log(f"FAILED: {message}")
         if tb:
             self.activity.append(tb)
-        if message == "Cancelled.":
-            self.status("Cancelled.")
+        if message == "Canceled.":
+            self.status("Canceled.")
             return
         QMessageBox.critical(
             self, "Something went wrong",
@@ -1207,7 +1207,7 @@ class MainWindow(QMainWindow):
 
 
 class _Legend(QWidget):
-    """What the colours mean. The purple swatch is the one that matters."""
+    """What the colors mean. The purple swatch is the one that matters."""
 
     LABELS = {
         Role.SHEET: "sheet", Role.BEND_INNER: "bend", Role.HOLE: "hole",
@@ -1215,7 +1215,7 @@ class _Legend(QWidget):
         Role.COUNTERBORE: "counterbore", Role.CHAMFER: "chamfer",
         Role.CORNER_RADIUS: "corner radius", Role.FILLET: "fillet",
         Role.CUT_EDGE: "cut edge", Role.FORMED: "FORMED -- no exact flat",
-        Role.UNKNOWN: "NOT RECOGNISED",
+        Role.UNKNOWN: "NOT RECOGNIZED",
     }
 
     def __init__(self, parent=None):
@@ -1236,11 +1236,11 @@ class _Legend(QWidget):
         # both would suggest they are different things.
         shown = {Role.BEND_INNER if r is Role.BEND_OUTER else r for r in roles}
         for role in [r for r in self.LABELS if r in shown]:
-            colour = ROLE_COLOURS.get(role)
+            color = ROLE_COLORS.get(role)
             swatch = QLabel("  ")
             swatch.setFixedSize(11, 11)
             swatch.setStyleSheet(
-                f"background: {colour.name()}; border: 1px solid #555;"
+                f"background: {color.name()}; border: 1px solid #555;"
             )
             self._lay.addWidget(swatch)
             text = QLabel(self.LABELS[role])

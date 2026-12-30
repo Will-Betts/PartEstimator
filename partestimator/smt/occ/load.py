@@ -30,10 +30,10 @@ class MeshOnlyError(LoadError):
 
 
 def load_step(path: str | Path) -> TopoDS_Shape:
-    """Read a STEP file and return a single solid, in millimetres.
+    """Read a STEP file and return a single solid, in millimeters.
 
-    STEP carries its own unit declaration and OpenCASCADE honours it, so an inch
-    model arrives correctly converted. Geometry is millimetres from here on --
+    STEP carries its own unit declaration and OpenCASCADE honors it, so an inch
+    model arrives correctly converted. Geometry is millimeters from here on --
     see `smt.units` for why that rule is worth defending.
     """
     path = Path(path)

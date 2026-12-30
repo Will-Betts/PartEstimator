@@ -62,7 +62,7 @@ def _start(out_dir: str) -> None:
     # A worker process is often terminated by its parent the moment its
     # result arrives, before atexit could run. So a worker also saves when
     # it hands a result back (at most every quarter second) and when its
-    # task returns. Only a worker cancelled mid-job loses its record, which
+    # task returns. Only a worker canceled mid-job loses its record, which
     # only ever under-counts.
     import time
     import multiprocessing.process as mpp

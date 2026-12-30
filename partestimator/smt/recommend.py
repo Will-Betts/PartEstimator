@@ -16,10 +16,10 @@ flange on the shoulders) and forms a radius within the match tolerance. Among
 those: the closest radius, then a tool other bends already use (no extra
 setup), then the V nearest the preferred multiple of t.
 
-Sizes are picked from common catalogue series (`V_SERIES`, `TIP_SERIES`,
+Sizes are picked from common catalog series (`V_SERIES`, `TIP_SERIES`,
 `ANGLES`) in the existing tool's units, or the part's for a new pair, so the
 recommendation is something that can be bought. It is a specification, not a
-catalogue part number. A recommended tool carries `recommended=True` and a
+catalog part number. A recommended tool carries `recommended=True` and a
 name starting "NEW"; chosen on the Bends tab it forms the bend like any other
 and is flagged as not in the library.
 """

@@ -17,15 +17,15 @@ So the split is:
     K / material change  a numpy transform of cached boundary points, instant
     export               the exact kernel path, once, on demand
 
-`Flange.loops_a/loops_b` hold the discretised face boundaries captured during
+`Flange.loops_a/loops_b` hold the discretized face boundaries captured during
 detection. Everything here just moves those points around.
 
 ACCURACY NOTE
 -------------
-These loops are discretised, so the preview's curved edges are polylines and its
+These loops are discretized, so the preview's curved edges are polylines and its
 area is a polygon approximation. Straight edges, the bounding box and every bend
 dimension are exact, because those come from the transforms rather than from the
-discretisation. The exported DXF and STEP always take the exact kernel path --
+discretization. The exported DXF and STEP always take the exact kernel path --
 this module never feeds an output file. The test suite pins the preview's
 bounding box against the same hand calculation the kernel path is checked
 against, so the two cannot silently drift apart.
@@ -138,7 +138,7 @@ class Flat2D:
         """Approximate profile area, net of holes.
 
         Flange footprints and strips abut without overlapping, so summing their
-        shoelace areas is valid. Discretised curves make this an approximation;
+        shoelace areas is valid. Discretized curves make this an approximation;
         the exact figure comes from the kernel at export time.
         """
         total = sum(_shoelace(p) for p in self.flange_loops)
@@ -249,7 +249,7 @@ def oriented_flat_frame(part: Part, result: UnfoldResult, opts=None):
     to_origin = getattr(opts, "orient_to_origin", True) if opts is not None else True
 
     pts = raw_flat_points(part, result, M_frame)
-    if len(pts) < 3 or mode == "as_modelled":
+    if len(pts) < 3 or mode in ("as_modeled", "as_modelled"):
         return M_frame, 0.0, 0.0
 
     angle = orient.choose_angle(pts, mode=mode, grain_deg=grain)

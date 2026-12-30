@@ -17,7 +17,7 @@ taught to look for.
 
 Actually CONSTRUCTING the window catches all of them and everything else of that
 kind, without having to anticipate the shape of the mistake. That needs a Qt,
-and a fake one is enough: none of these bugs is about Qt behaviour, they are
+and a fake one is enough: none of these bugs is about Qt behavior, they are
 about Python -- names that do not resolve, attributes that do not exist yet,
 signals connected to methods that were renamed.
 
@@ -109,7 +109,7 @@ class _Stub(metaclass=_StubMeta):
     def __contains__(self, item):
         return False
 
-    # numbers -- widget code does arithmetic on sizes and colour channels
+    # numbers -- widget code does arithmetic on sizes and color channels
     def __int__(self):
         return 0
 
@@ -138,7 +138,7 @@ class _Stub(metaclass=_StubMeta):
         return "<qtstub>"
 
 
-class _Colour(_Stub):
+class _Color(_Stub):
     """QColor needs real numbers back: shading multiplies its channels."""
 
     def __init__(self, *args, **kwargs):
@@ -181,7 +181,7 @@ class _Signal(_Stub):
 class _Module(types.ModuleType):
     """Any attribute is a usable class or constant."""
 
-    _OVERRIDES = {"QColor": _Colour, "Signal": _Signal, "pyqtSignal": _Signal}
+    _OVERRIDES = {"QColor": _Color, "Signal": _Signal, "pyqtSignal": _Signal}
 
     def __getattr__(self, name):
         if name in self._OVERRIDES:

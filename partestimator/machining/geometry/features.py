@@ -198,9 +198,9 @@ def detect_undercut_faces(shape: TopoDS_Shape, directions: np.ndarray = PRINCIPA
 # 1/16" (0.0625" = 1.5875 mm). Below roughly this, a wall starts to deflect
 # and chatter under normal milling loads, so it needs reduced stepover,
 # lighter depth of cut and often a spring pass -- i.e. it machines slower.
-# It's a recognisable stock fraction rather than an arbitrary metric value,
+# It's a recognizable stock fraction rather than an arbitrary metric value,
 # and it sits close to the usual "minimum practical wall" rules of thumb
-# for aluminium and mild steel. Thin-walled work in practice depends as
+# for aluminum and mild steel. Thin-walled work in practice depends as
 # much on the wall's height-to-thickness ratio as on thickness alone, so
 # treat this as a flag for "look here", not a machinability verdict.
 THIN_WALL_DEFAULT_THRESHOLD_MM = 1.5875
@@ -224,7 +224,7 @@ THIN_WALL_RAY_START_EPS_MM = 1e-3  # skip this much before testing for a hit, to
 #
 # The discriminator is the angle at which the ray lands. A genuine
 # opposing wall faces back along the ray, so its outward normal is close
-# to antiparallel to the ray direction. A neighbouring face at a corner is
+# to antiparallel to the ray direction. A neighboring face at a corner is
 # hit obliquely. Requiring the hit face to be within 60 degrees of
 # head-on removes the corner artifacts while keeping every real
 # through-wall measurement, including tapered and lightly curved walls.
@@ -373,7 +373,7 @@ def detect_thin_walls(shape: TopoDS_Shape, max_search_distance_mm: float,
                     result.samples_rejected += 1
                     continue
                 if not _is_opposing_hit(intersector, inward):
-                    # Hit a neighbouring face at a corner or fillet, not a
+                    # Hit a neighboring face at a corner or fillet, not a
                     # wall. Counting this would invent a thin wall that
                     # does not exist on the part.
                     result.samples_rejected += 1
@@ -407,8 +407,8 @@ def _is_opposing_hit(intersector, ray_direction) -> bool:
     """Did the ray land on a face that genuinely faces back along it?
 
     A true opposing wall has an outward normal close to PARALLEL to the
-    (inward-travelling) ray. A face hit obliquely -- the far side of a fillet, the flank of a
-    chamfer, the neighbouring wall of a concave corner -- does not, and the
+    (inward-traveling) ray. A face hit obliquely -- the far side of a fillet, the flank of a
+    chamfer, the neighboring wall of a concave corner -- does not, and the
     distance to it is not a wall thickness.
     """
     try:

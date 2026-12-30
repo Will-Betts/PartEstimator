@@ -22,7 +22,7 @@ try:
 except Exception:  # noqa: BLE001
     HAVE = False
 
-from .test_extrusion_sections import OFF_CENTRE_TEE, box_of, prism
+from .test_extrusion_sections import OFF_CENTER_TEE, box_of, prism
 
 
 @unittest.skipUnless(HAVE, "needs Qt")
@@ -36,7 +36,7 @@ class TestCustomSize(unittest.TestCase):
         self.w = sp.StockControls()
         self.got = []
         self.w.stockChanged.connect(self.got.append)
-        self.pts, self.tris = prism([OFF_CENTRE_TEE], 6.0)
+        self.pts, self.tris = prism([OFF_CENTER_TEE], 6.0)
         self.w.set_part(box_of(self.pts), None, "rectilinear", points_mm=self.pts,
                         triangles=self.tris)
         self.w.type_combo.setCurrentText(sp.EXTRUSION)

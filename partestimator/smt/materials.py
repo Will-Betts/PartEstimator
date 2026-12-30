@@ -45,7 +45,7 @@ class Material:
 
 
 # The "20 percent rule" coefficients for natural air-bend radius. Mild steel is
-# the classic 0.156; stainless springs back more, aluminium slightly less.
+# the classic 0.156; stainless springs back more, aluminum slightly less.
 _K_CURVE_STEEL = (
     (0.5, 0.33),
     (1.0, 0.38),
@@ -218,7 +218,7 @@ def air_bend_tonnage(
         F = C * UTS * L * t^2 / V
 
     C ~= 1.33 for air bending. Lengths in mm, UTS in MPa, result in whatever
-    force unit `newtons_per_unit` describes -- 9806.65 for metric tonnes,
+    force unit `newtons_per_unit` describes -- 9806.65 for metric tons,
     8896.44 for US short tons, which is what an imperial shop quotes.
 
     This is an ESTIMATE. Check it against your press manufacturer's chart before

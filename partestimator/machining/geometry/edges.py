@@ -22,7 +22,7 @@ Three details worth noting:
   * SEAM edges are skipped. Any closed surface -- every cylindrical bore,
     every cone -- carries a parametric seam where its u-parameter wraps
     around. That seam is a bookkeeping artifact of the surface's
-    parametrisation, not a feature of the part: nothing is machined there
+    parametrization, not a feature of the part: nothing is machined there
     and no CAD viewer draws it. Left in, it appears as a stray line running
     the length of every hole, which reads convincingly (and misleadingly)
     like the hole's axis. A seam is detected by its two adjacent faces

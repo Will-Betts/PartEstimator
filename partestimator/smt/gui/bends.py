@@ -147,7 +147,7 @@ class BendTable(QTableWidget):
                         "part over first; 'turn round': turn it end for end or "
                         "round 90°.")
                 elif c == COL_GAUGE:
-                    item.setToolTip("Back gauge: from the die's centre line to "
+                    item.setToolTip("Back gauge: from the die's center line to "
                                     "the edge of the part on the fingers.")
                 self.setItem(r, c, item)
             cands = tooling.candidates(b, lib, part, mat, method, rules)
@@ -624,7 +624,7 @@ class ToolingDialog(QDialog):
         note = QLabel(
             "Punches and dies are kept separately; the program pairs them for each "
             "bend. Angle blank = 88°. Max load blank = not checked. Max load is tons "
-            "per foot on an inch row, tonnes per metre on a millimetre row. Height, "
+            "per foot on an inch row, metric tons per meter on a millimeter row. Height, "
             "style, relief and width are the tools' shape for the bend sequence's "
             "collision check; blank = a standard shape.")
         note.setWordWrap(True)

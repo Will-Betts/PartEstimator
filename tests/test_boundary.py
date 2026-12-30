@@ -6,7 +6,7 @@ Two separate versions of this went wrong in a row, and each one looked plausible
 on screen.
 
 First: `TopExp_Explorer` over a wire yields edges in storage order, not
-connection order, and an edge sampled without honouring its orientation
+connection order, and an edge sampled without honoring its orientation
 contributes a run that runs backwards. Result -- an outline built from the right
 pieces joined in the wrong sequence, with stray sweeps across the part.
 
@@ -152,7 +152,7 @@ class TestJoining(unittest.TestCase):
 
 class TestRealisticFlangeOutline(unittest.TestCase):
     def test_a_flange_with_a_radiused_corner(self):
-        """Straight edges plus a discretised arc, delivered out of order.
+        """Straight edges plus a discretized arc, delivered out of order.
 
         This is the shape of a real flange boundary, and the case where a
         scrambled traversal produces the smooth stray sweep across the part

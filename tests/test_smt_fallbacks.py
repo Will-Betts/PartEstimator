@@ -2,7 +2,7 @@
 with no curve, a kernel binding that wants other arguments, a wire explorer
 that fails, a face that will not mesh, a fuse that will not build, an empty
 scene -- and the diagnostics: path redaction, logging set-up, the crash and
-exception hooks, and stage cancelling.
+exception hooks, and stage canceling.
 
 These paths exist because translated STEP and older kernels do produce
 them; each is forced here with a mock where real geometry would be fragile.
@@ -66,7 +66,7 @@ class TestTopoFallbacks(unittest.TestCase):
             self.assertFalse(t.edge_has_curve(edge))
         with mock.patch.object(t.BRep_Tool, "Degenerated_s", return_value=True):
             self.assertFalse(t.edge_has_curve(edge))
-            self.assertEqual(t.discretise_edge(edge), [])
+            self.assertEqual(t.discretize_edge(edge), [])
             self.assertEqual(t.edge_curve_kind(edge), "none")
         # One kernel build wants (edge, f, l), another just (edge).
         with mock.patch.object(t.BRep_Tool, "Curve_s",
@@ -78,9 +78,9 @@ class TestTopoFallbacks(unittest.TestCase):
             self.assertFalse(t.edge_has_curve(edge))
         with mock.patch.object(t, "GCPnts_QuasiUniformDeflection",
                                return_value=mock.Mock(IsDone=mock.Mock(return_value=False))):
-            self.assertEqual(len(t.discretise_edge(edge)), 2)
+            self.assertEqual(len(t.discretize_edge(edge)), 2)
         with mock.patch.object(t, "BRepAdaptor_Curve", side_effect=RuntimeError("bad")):
-            self.assertEqual(t.discretise_edge(edge), [])
+            self.assertEqual(t.discretize_edge(edge), [])
 
     def test_circle_and_other_curves(self):
         from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere
@@ -115,7 +115,7 @@ class TestTopoFallbacks(unittest.TestCase):
             pts = t.wire_points(wire, face, 0.1)
         self.assertGreaterEqual(len(pts), 4)
         with mock.patch.object(t, "BRepTools_WireExplorer", side_effect=RuntimeError), \
-                mock.patch.object(t, "discretise_edge", return_value=[]):
+                mock.patch.object(t, "discretize_edge", return_value=[]):
             self.assertEqual(len(t.wire_points(wire, face, 0.1)), 0)
         with mock.patch.object(t, "face_loops", side_effect=RuntimeError("kernel")):
             self.assertEqual(t.face_loops_safe(face, 3), [])
@@ -146,7 +146,7 @@ class TestTessFallbacks(unittest.TestCase):
         self.assertTrue(scene.is_empty)
         self.assertEqual(list(scene.bounds()[0]), [0.0, 0.0, 0.0])
         self.assertEqual(scene.diagonal(), 1.0)
-        self.assertEqual(list(scene.centre()), [0.0, 0.0, 0.0])
+        self.assertEqual(list(scene.center()), [0.0, 0.0, 0.0])
         self.assertEqual(scene.triangle_normals().shape, (0, 3))
         self.assertEqual(t.FaceRender(index=0).n_triangles, 0)
         empty = TopoDS_Compound()
@@ -305,8 +305,8 @@ class TestDiagnostics(unittest.TestCase):
     def test_stages_cancel_at_their_boundaries(self):
         d = self.d
         stage = d.Stage(cancel=lambda: True)
-        with self.assertRaises(d.Cancelled):
-            stage.check_cancelled()
+        with self.assertRaises(d.Canceled):
+            stage.check_canceled()
         quiet = d.Stage()
         with quiet.step("Working", "detail") as s:
             self.assertIs(s, quiet)

@@ -2,7 +2,7 @@
 
 Used by the DXF scale test and the part-type detection test. Each builder
 returns the path of a STEP file in `out_dir`. Everything is built in
-millimetres (the kernel's unit) from inch dimensions, so the expected answers
+millimeters (the kernel's unit) from inch dimensions, so the expected answers
 below are exact.
 """
 from __future__ import annotations
@@ -107,7 +107,7 @@ T, R = 0.060, 0.060
 def l_bracket(out_dir: Path) -> Path:
     """Legs 3.000 (base, along X) and 2.000 (up) OUTSIDE, 4.000 wide.
     One 0.250 hole in the base, 1.000 from the outside of the bend line's
-    far end... specifically centred at mid-surface x = 2.000, y = 2.000."""
+    far end... specifically centered at mid-surface x = 2.000, y = 2.000."""
     # Mid-surface polyline: outside dims less t/2.
     h = T / 2
     pts = [(3.0, h), (h, h), (h, 2.0)]

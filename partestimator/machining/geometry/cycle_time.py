@@ -45,7 +45,7 @@ MRR IS BOUNDED TWO WAYS and the estimator takes the lower:
     power bound = (spindle_hp x drive_efficiency) / unit_power
     tool bound  = ae x ap x feed_rate
 
-On a 25 hp 40-taper in aluminium the power bound lands near 70 in^3/min
+On a 25 hp 40-taper in aluminum the power bound lands near 70 in^3/min
 and the tool bound near 20, so the tool is the constraint and quoting
 horsepower would overstate the rate three-fold. In titanium the two
 converge and power starts to matter. Reporting which bound won, per
@@ -451,7 +451,7 @@ def clamp_rpm(rpm: float, profile=None) -> tuple[float, bool]:
     """Spindle speed the machine can actually deliver.
 
     Without this, a small tool at a high published surface speed is
-    modelled spinning faster than the spindle turns -- a 0.190 in drill
+    modeled spinning faster than the spindle turns -- a 0.190 in drill
     at 680 sfm asks for 13,672 rpm on a 12,000 rpm machine, and the
     resulting feed is one the machine will never command.
     """
@@ -1471,7 +1471,7 @@ def _hole_time(table, material: str, removal_type: str,
     holes = results.get("holes") or []
     tapped = shop.identify_tapped_holes(holes) if holes else []
     if tapped_override is not None:
-        # Honour the user's count: keep the largest-diameter candidates,
+        # Honor the user's count: keep the largest-diameter candidates,
         # or if they named more than we detected, scale the known ones.
         tapped = tapped[:max(int(tapped_override), 0)]
     tapped_ids = {id(h) for h, _l, _p in tapped}
@@ -1534,7 +1534,7 @@ def _hole_time(table, material: str, removal_type: str,
             depth_in = float(getattr(h, "depth_mm", 0.0)) / MM_PER_IN * depth_fraction
             if depth_in <= 0 or pitch_in <= 0:
                 continue
-            feed_ipm = tap_rpm * pitch_in          # pitch-synchronised
+            feed_ipm = tap_rpm * pitch_in          # pitch-synchronized
             if feed_ipm <= 0:
                 continue
             tap_min += depth_in / feed_ipm                    # in

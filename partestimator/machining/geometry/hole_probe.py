@@ -1,4 +1,4 @@
-"""Ray-cast checks on recognised holes: is it real, and can a tool reach it?
+"""Ray-cast checks on recognized holes: is it real, and can a tool reach it?
 
 Two questions that pure surface classification can't answer, both resolved
 by casting rays against the solid.
@@ -20,7 +20,7 @@ by casting rays against the solid.
 
 2. ACCESSIBILITY -- can a straight tool get to the mouth?
    From each open mouth, fire rays outward ALONG THE HOLE AXIS: one down
-   the centre and a ring at the bore radius, approximating the tool
+   the center and a ring at the bore radius, approximating the tool
    envelope. Anything they hit is material between the mouth and open
    space, so the hole is obstructed from that side -- "captured" if every
    mouth is blocked. Through holes are probed from both mouths, blind
@@ -55,7 +55,7 @@ VALIDATION_SKIP_SWEEP_DEG = 359.0
 PROBE_OFFSET_FRACTION = 0.04
 PROBE_OFFSET_MIN_MM = 0.01
 
-# Rays fired outward from each mouth: one centre ray plus this many on a
+# Rays fired outward from each mouth: one center ray plus this many on a
 # ring at the mouth radius.
 APPROACH_RING_COUNT = 4
 APPROACH_RING_FRACTION = 0.85   # ring radius as a fraction of the mouth radius
@@ -98,7 +98,7 @@ class ProbeStats:
     holes_unprobed: int = 0
     holes_rejected: int = 0
     timed_out: bool = False
-    cancelled: bool = False
+    canceled: bool = False
     elapsed_s: float = 0.0
 
 
@@ -176,7 +176,7 @@ def probe_holes(shape: TopoDS_Shape, holes, diagonal_mm: float,
     for index, h in enumerate(holes):
         if index % PROBE_POLL_INTERVAL == 0:
             if should_cancel is not None and should_cancel():
-                stats.cancelled = True
+                stats.canceled = True
                 stop_at = index
                 break
             if deadline is not None and time.perf_counter() > deadline:
@@ -239,7 +239,7 @@ def _check_material_around(intersector, axis_point, axis_dir, u, v,
     Also returns the thinnest wall found, which is a useful signal in its
     own right (a hole close to breaking out)."""
     offset = max(radius * PROBE_OFFSET_FRACTION, PROBE_OFFSET_MIN_MM)
-    centre = np.asarray(axis_point, dtype=float) + axis_dir * mid_axial
+    center = np.asarray(axis_point, dtype=float) + axis_dir * mid_axial
 
     inside = 0
     tested = 0
@@ -247,7 +247,7 @@ def _check_material_around(intersector, axis_point, axis_dir, u, v,
     for k in range(MATERIAL_SAMPLE_COUNT):
         angle = 2.0 * np.pi * k / MATERIAL_SAMPLE_COUNT
         radial = np.cos(angle) * u + np.sin(angle) * v
-        probe = centre + radial * (radius + offset)
+        probe = center + radial * (radius + offset)
 
         hits = _count_hits(intersector, probe, radial, far)
         if hits < 0:

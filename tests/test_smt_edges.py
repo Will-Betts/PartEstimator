@@ -195,10 +195,10 @@ class TestPanels(unittest.TestCase):
         from partestimator.smt.gui.panels import AdvancedPanel, DetailTable
 
         a = AdvancedPanel()
-        a.orient.setCurrentText("as modelled")
+        a.orient.setCurrentText("as modeled")
         opts = UnfoldOptions()
         a.apply_to(opts)
-        self.assertEqual(opts.orient, "as_modelled")
+        self.assertEqual(opts.orient, "as_modeled")
         t = DetailTable()
         t.show_features(SimpleNamespace(feature_groups=[]), None)
         self.assertEqual(t.item(0, 0).text(), "no secondary features found")

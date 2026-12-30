@@ -1,5 +1,5 @@
 """3D viewer wrapper: displays the loaded part CAD-style (smoothly shaded
-surface with crisp topological edges), a grey dotted wireframe of whichever
+surface with crisp topological edges), a gray dotted wireframe of whichever
 bounding box has the smaller volume, a center-of-mass marker, and
 highlighted thin-wall sample points.
 
@@ -33,7 +33,7 @@ from pyvistaqt import QtInteractor
 PART_COLOR = (0.72, 0.74, 0.78)
 EDGE_COLOR = (0.10, 0.10, 0.12)   # near-black, CAD-style feature lines
 MESH_EDGE_COLOR = (0.55, 0.55, 0.60)  # only used by the optional mesh overlay
-BOX_COLOR = (0.45, 0.45, 0.45)  # grey, for both bounding-box types
+BOX_COLOR = (0.45, 0.45, 0.45)  # gray, for both bounding-box types
 STOCK_LINE_COLOR = (0.12, 0.40, 0.90)   # blue dashed stock outline
 STOCK_FILL_COLOR = (0.55, 0.72, 0.96)   # translucent light-blue stock body
 STOCK_FILL_OPACITY = 0.18
@@ -116,7 +116,7 @@ def _style_line_actor(actor, depth_offset: bool = False):
 def stock_box_extents(stock, rect_box) -> np.ndarray:
     """Plate stock's three sizes in mm, one per row of `rect_box.axes`.
 
-    The stock sits on the box's own axes and centre, just larger. Its sizes
+    The stock sits on the box's own axes and center, just larger. Its sizes
     are sorted the way stock.rectilinear_stock sorted them, so each lands on
     the right part axis.
     """
@@ -152,11 +152,11 @@ def _cube_quad_faces() -> list[list[int]]:
 
 
 def _ring_points(outer, inner):
-    """Both loops of a tube resampled at the same angles round the centre
+    """Both loops of a tube resampled at the same angles round the center
     (every point's angle, from either loop), so the ring between them fills
     with quads that never overlap, whatever each loop's own point count:
     (outer (n, 2), inner (n, 2)). Both loops must be star-shaped about the
-    centre, as tube sections are."""
+    center, as tube sections are."""
     o, i = np.asarray(outer, dtype=float), np.asarray(inner, dtype=float)
     angles = np.unique(np.round(np.concatenate((np.arctan2(o[:, 1], o[:, 0]),
                                                 np.arctan2(i[:, 1], i[:, 0]))), 12))
@@ -376,7 +376,7 @@ class PartViewer:
     def show_primary_bounding_box(self, primary: str, rect_box, cylinder):
         """Displays only whichever bounding box (rectilinear or
         cylindrical) has the smaller volume, per the selection already
-        computed in geometry.bounding_box.select_primary -- drawn as a grey
+        computed in geometry.bounding_box.select_primary -- drawn as a gray
         dotted wireframe so it reads as a reference envelope and never
         obscures the part."""
         if primary == "rectilinear":
@@ -473,12 +473,12 @@ class PartViewer:
         along each corner (every few points round a tube).
         """
         mm = 25.4
-        centre, d, u, v = (np.asarray(a, dtype=float) for a in stock.placement)
+        center, d, u, v = (np.asarray(a, dtype=float) for a in stock.placement)
         half = stock.length_in * mm / 2.0
         loops = [np.asarray(lp, dtype=float) * mm for lp in stock.profile.outline_loops()]
 
         def ring(loop, z):
-            return centre + loop[:, :1] * u + loop[:, 1:2] * v + z * d
+            return center + loop[:, :1] * u + loop[:, 1:2] * v + z * d
 
         points, faces = [], []
         starts = []
@@ -758,7 +758,7 @@ class PartViewer:
             self.plotter.unsetCursor()
 
     def clear_highlights(self, tag: str | None = None) -> None:
-        """Remove the picked-face colouring: one kind ("part", "stock") or all."""
+        """Remove the picked-face coloring: one kind ("part", "stock") or all."""
         kept = []
         for t, actor in getattr(self, "_highlight_actors", []):
             if tag is None or t == tag:
@@ -769,7 +769,7 @@ class PartViewer:
         self.plotter.render()
 
     def highlight_triangles(self, triangle_indices, tag: str = "part") -> None:
-        """Colour a picked face of the part (replacing any earlier one)."""
+        """Color a picked face of the part (replacing any earlier one)."""
         self.clear_highlights(tag)
         if self._mesh is None:
             return
@@ -791,7 +791,7 @@ class PartViewer:
         self.plotter.render()
 
     def highlight_quad(self, corners_mm, tag: str = "stock") -> None:
-        """Colour one face of the stock box: four corners in drawing order."""
+        """Color one face of the stock box: four corners in drawing order."""
         self.clear_highlights(tag)
         quad = pv.PolyData(np.asarray(corners_mm, dtype=float), faces=[4, 0, 1, 2, 3])
         actor = self.plotter.add_mesh(quad, color=PICK_COLOR, opacity=0.45, lighting=False)

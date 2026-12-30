@@ -2,7 +2,7 @@
 and die at each bend, and a to-scale sketch of each press brake setup.
 
 Pure numpy, built from the 2D flat (`model2d.Flat2D`), so the screen, the DXF
-and the setup sheet all draw the same thing from the same numbers. Millimetres
+and the setup sheet all draw the same thing from the same numbers. Millimeters
 throughout, in the flat frame; each output scales on the way out.
 
 Also home to `Blank`, the "is there material here?" test the manufacturability
@@ -31,7 +31,7 @@ import numpy as np
 
 
 def _inside(poly: np.ndarray, pts: np.ndarray) -> np.ndarray:
-    """Even-odd point-in-polygon, vectorised over points and edges."""
+    """Even-odd point-in-polygon, vectorized over points and edges."""
     out = np.zeros(len(pts), dtype=bool)
     if len(poly) < 3 or not len(pts):
         return out
@@ -99,7 +99,7 @@ class Blank:
 class BendFrame:
     """One bend line in the flat, with its own (along, across) axes.
 
-    `a`..`b` is the bend centreline; `half` is half the developed bend zone,
+    `a`..`b` is the bend centerline; `half` is half the developed bend zone,
     so the tangent lines are at across = +/-half.
     """
 
@@ -129,7 +129,7 @@ class BendFrame:
         return (self.a + self.b) / 2.0
 
     def at(self, along, across) -> np.ndarray:
-        """Points at `along` from `a` and `across` the centreline (arrays broadcast)."""
+        """Points at `along` from `a` and `across` the centerline (arrays broadcast)."""
         along = np.asarray(along, float)[..., None]
         across = np.asarray(across, float)[..., None]
         return self.a + along * self.d + across * self.n
@@ -322,7 +322,7 @@ def _chain(group, pts, edges, th, gap, step, label, upright=False) -> list[Dim]:
     if len(stations) < 2:
         return []
 
-    # Each value's text sits centred on its segment; put it on the first row
+    # Each value's text sits centered on its segment; put it on the first row
     # where it clears every text already there.
     boxes = [_text_box(len(label(s2 - s1)) * CHAR_W * th + 0.6 * th, th, n, upright)
              for (s1, _), (s2, _) in zip(stations, stations[1:])]
@@ -484,7 +484,7 @@ def tool_labels(part, flat, unit) -> list[Label]:
         d = "UP" if b.direction >= 0 else "DOWN"
         text = (f"{f.number}  {letters[f.bend_id]}: {tool_label(b)}  "
                 f"{d} {b.angle_deg:.0f}° R{unit.drawing_length(b.r_actual_or_cad)}")
-        # Staggered along the lines, so labels of neighbouring parallel bends
+        # Staggered along the lines, so labels of neighboring parallel bends
         # do not sit side by side and collide.
         frac = (i % 3 + 1) / 4.0
         out.append(Label(f.at(frac * f.length, 0.0), ang, text, f.bend_id))
@@ -548,7 +548,7 @@ def section_shapes(sweep: float, r: float, t: float, v: float,
 
     # Sheet: formed to radius r, its outer face on the die shoulders.
     # Leg direction (right) u = (cos half, sin half); outer leg line through
-    # (v/2, 0) at distance r + t from the bend centre (0, yc).
+    # (v/2, 0) at distance r + t from the bend center (0, yc).
     yc = (r + t - (v / 2.0) * math.sin(half)) / math.cos(half)
     c = np.array([0.0, yc])
     a_r = -(math.pi / 2 - half)
@@ -600,17 +600,17 @@ def sections(part, unit, material=None, method: str = "air") -> list[Section]:
             v, d_ang = pair.die.v_opening, pair.die.angle
             p_r, p_ang = pair.punch.tip_radius, pair.punch.angle
             first = f"SETUP {letters[bids[0]]}: {pair.name}"
-            second = (f"Punch R{unit.drawing_length(p_r)} {p_ang:g}°   "
-                      f"Die V{unit.drawing_length(v)} {d_ang:g}°")
+            second = (f"Punch R{unit.drawing_length(p_r, True)} {p_ang:g}°   "
+                      f"Die V{unit.drawing_length(v, True)} {d_ang:g}°")
         else:
             v = b.v_die or 8.0 * t
             d_ang, p_r, p_ang = 88.0, r, 88.0
             first = f"SETUP {letters[bids[0]]}: no tooling from the library"
-            second = f"Die V{unit.drawing_length(v)} (Advanced V-die)"
+            second = f"Die V{unit.drawing_length(v, True)} (Advanced V-die)"
         angles = sorted({round(part.bends[i].angle_deg) for i in bids})
         third = ("Bend " if len(bids) == 1 else "Bends ") + ", ".join(
             str(nums[i]) for i in bids) + "   " + "/".join(f"{a}°" for a in angles) \
-            + f"   R{unit.drawing_length(r)}  T{unit.drawing_length(t)}"
+            + f"   R{unit.drawing_length(r, True)}  T{unit.drawing_length(t, True)}"
         punch, die, sheet = section_shapes(b.angle, r, t, v, d_ang, p_r, p_ang)
         out.append(Section(letters[bids[0]], key, bids, punch, die, sheet,
                            [first, second, third]))

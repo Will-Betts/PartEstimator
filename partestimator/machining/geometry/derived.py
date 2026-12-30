@@ -4,7 +4,7 @@ This module turns the raw geometry results into a flat feature row. The
 design rules behind what's here (and what deliberately isn't):
 
   * NOTHING POSITIONAL. Absolute centroid, bounding-box axes and any world
-    coordinate are artifacts of where the modeller put the origin and how
+    coordinate are artifacts of where the modeler put the origin and how
     the part happened to be oriented when saved. Two identical parts can
     differ in all of them, so they are pure noise to a similarity model.
 
@@ -27,16 +27,16 @@ design rules behind what's here (and what deliberately isn't):
     from other exported columns has been removed: weights (volume x
     density), hull volume (implied by solidity), area fractions (implied
     by absolute areas and the total), and every "x / bbox diagonal" or
-    "count / total" normalisation.
+    "count / total" normalization.
 
   * DIMENSIONS SORTED. Bounding-box extents are used largest-to-smallest
-    internally so aspect ratios don't depend on which axis the modeller
+    internally so aspect ratios don't depend on which axis the modeler
     called X. The raw extents are NOT exported -- stock dimensions carry
     the same envelope information in the form that is actually bought.
 
 UNITS: every dimensional feature is emitted in IMPERIAL -- inches, in^2,
 in^3 -- with the unit in the key name (`_in`, `_in2`, `_in3`). Internally
-the geometry pipeline works in millimetres; conversion happens here, at
+the geometry pipeline works in millimeters; conversion happens here, at
 the boundary. Dimensionless features (ratios, counts, angles in degrees)
 carry no length suffix.
 
@@ -170,7 +170,7 @@ def count_planar_levels(planes, normal_tol=PLANE_NORMAL_TOLERANCE_RAD,
 
 
 def classify_holes(holes, cones):
-    """Labels each hole using co-axial neighbours.
+    """Labels each hole using co-axial neighbors.
 
     * blind      -- a co-axial cone tapering to a point sits at one end
                     (the drill tip a twist drill leaves behind)
@@ -468,7 +468,7 @@ def compute_derived_features(results: dict, material: str = "") -> dict:
         # number this program can produce. It is an extreme-order statistic
         # over thousands of rays, so a single bad sample sets it, and the
         # bad samples have a systematic cause: a ray fired near a fillet or
-        # a concave corner hits the neighbouring face of the same wall
+        # a concave corner hits the neighboring face of the same wall
         # almost immediately. That distance is geometrically real and
         # physically meaningless, and it reports a thin wall that exists
         # nowhere on the part.

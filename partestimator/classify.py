@@ -38,7 +38,7 @@ Then, area-weighted:
 means the sheet metal tool's own bend detector found at least one brake bend
 -- the same code that will then develop it, so the two cannot disagree.
 
-All lengths internally are millimetres; the result reports inches.
+All lengths internally are millimeters; the result reports inches.
 """
 from __future__ import annotations
 

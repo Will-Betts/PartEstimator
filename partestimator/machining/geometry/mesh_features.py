@@ -13,7 +13,7 @@ rest of the estimate works the same way:
    the vertices, which lie on the true surface however coarse the mesh,
    so a 24-facet hole still measures its real diameter.
 3. A region that is neither is split into its big flat patches, and what
-   is left is tried again piece by piece; anything still unrecognised is
+   is left is tried again piece by piece; anything still unrecognized is
    counted as freeform.
 4. Concave cylinders, cones and planes go through the same hole builder as
    exact geometry (round_surfaces._merge_coaxial_bores and
@@ -255,7 +255,7 @@ def _fit_round(topo: Topology, tri: np.ndarray, axis: np.ndarray | None = None,
 def _trimmed_cylinder(topo: Topology, tri: np.ndarray, axis: np.ndarray,
                       smooth: np.ndarray) -> tuple[_Fit | None, np.ndarray]:
     """A cylinder about `axis` in triangles that also take in a strip of a
-    neighbouring round: fitted loosely, the triangles off it dropped, and
+    neighboring round: fitted loosely, the triangles off it dropped, and
     the biggest connected part fitted again. (fit or None, its triangles)."""
     loose = _fit_round(topo, tri, axis=axis, strict=False)
     if loose is None:
@@ -371,7 +371,7 @@ def _round_profile(topo: Topology, mask: np.ndarray, axis, point) -> tuple[float
     """(radius, concave?) of a revolved round: its vertices, seen in the
     plane through the axis (distance from it, height along it), lie on a
     circle of the round's radius. Concave (a fillet) when the normals point
-    at the circle's centre, as a bore's point at its axis."""
+    at the circle's center, as a bore's point at its axis."""
     tri = np.nonzero(mask)[0]
     verts = np.unique(topo.t[tri].ravel())
     d = topo.p[verts] - point
@@ -428,7 +428,7 @@ class _Classified:
 
 def _classify(topo: Topology, smooth: np.ndarray) -> _Classified:
     """Fits for every region, fillets, the revolved (torus) and freeform
-    (unrecognised) areas, and the number of regions."""
+    (unrecognized) areas, and the number of regions."""
     from .round_surfaces import FilletFace
 
     labels = topo.components(smooth)

@@ -7,7 +7,7 @@ never touches it.
 
 What proved that was the command line: `--diagnose` loads and analyses a file
 with no Qt, no window and no tessellation whatsoever, and it crashed exactly the
-same way. `topo.discretise_edge` -- called from `face_loops`, which detection
+same way. `topo.discretize_edge` -- called from `face_loops`, which detection
 runs on every flange and every bend face, and from the DXF writer -- had no
 guard at all.
 
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "partestimator" / "smt"
 
 #: Constructing either of these on an edge with no 3D curve is undefined
-#: behaviour in OCCT, which means an access violation rather than an exception.
+#: behavior in OCCT, which means an access violation rather than an exception.
 DANGEROUS = ("BRepAdaptor_Curve", "GCPnts_QuasiUniformDeflection")
 
 
@@ -51,7 +51,7 @@ def guards(node: ast.AST) -> bool:
     """Does this function call the shared curve check, or bail out first?"""
     for sub in ast.walk(node):
         if isinstance(sub, ast.Name) and sub.id in (
-            "edge_has_curve", "discretise_edge",
+            "edge_has_curve", "discretize_edge",
         ):
             return True
     return False
@@ -91,7 +91,7 @@ class TestEveryEdgeSamplerIsGuarded(unittest.TestCase):
             f"{definitions}",
         )
 
-    def test_discretise_edge_returns_a_list_it_can_be_empty(self):
+    def test_discretize_edge_returns_a_list_it_can_be_empty(self):
         """Callers must tolerate nothing coming back.
 
         Returning an empty run is always survivable: a missing segment is
@@ -102,14 +102,14 @@ class TestEveryEdgeSamplerIsGuarded(unittest.TestCase):
         tree = ast.parse(source)
         fn = next(
             n for n in ast.walk(tree)
-            if isinstance(n, ast.FunctionDef) and n.name == "discretise_edge"
+            if isinstance(n, ast.FunctionDef) and n.name == "discretize_edge"
         )
         returns_empty = any(
             isinstance(n, ast.Return) and isinstance(n.value, ast.List)
             and not n.value.elts
             for n in ast.walk(fn)
         )
-        self.assertTrue(returns_empty, "discretise_edge cannot return empty")
+        self.assertTrue(returns_empty, "discretize_edge cannot return empty")
 
 
 class TestBreadcrumbs(unittest.TestCase):

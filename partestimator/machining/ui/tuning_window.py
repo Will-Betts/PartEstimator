@@ -65,7 +65,7 @@ PART_TIPS = {
     C_ERR: "Estimate against measured. + = the estimate is high.",
 }
 
-RED, AMBER, GREEN, GREY = "#b91c1c", "#b45309", "#15803d", "#6b7280"
+RED, AMBER, GREEN, GRAY = "#b91c1c", "#b45309", "#15803d", "#6b7280"
 
 
 def _item(text="", editable=False, align_right=False, tip=""):
@@ -81,7 +81,7 @@ def _item(text="", editable=False, align_right=False, tip=""):
     return it
 
 
-def _err_colour(ratio: float) -> str:
+def _err_color(ratio: float) -> str:
     e = abs(ratio - 1.0)
     return GREEN if e <= 0.15 else AMBER if e <= 0.35 else RED
 
@@ -138,7 +138,7 @@ class TuningWindow(QDialog):
         self.lbl_folder.linkActivated.connect(lambda _l: self.open_folder())
         top.addWidget(self.lbl_folder, 1)
         self.lbl_state = QLabel()
-        self.lbl_state.setStyleSheet(f"color:{GREY};")
+        self.lbl_state.setStyleSheet(f"color:{GRAY};")
         top.addWidget(self.lbl_state)
         lay.addLayout(top)
 
@@ -152,7 +152,7 @@ class TuningWindow(QDialog):
         self.progress.setVisible(False)
         self.progress.setMaximumWidth(260)
         self.lbl_busy = QLabel()
-        self.lbl_busy.setStyleSheet(f"color:{GREY};")
+        self.lbl_busy.setStyleSheet(f"color:{GRAY};")
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.setVisible(False)
         self.btn_cancel.clicked.connect(self._cancel)
@@ -201,7 +201,7 @@ class TuningWindow(QDialog):
 
         row = QHBoxLayout()
         self.btn_add = QPushButton("Add CAD files…")
-        self.btn_add.setToolTip("Analyse CAD files (STEP, IGES or BREP; not\n"
+        self.btn_add.setToolTip("Analyze CAD files (STEP, IGES or BREP; not\n"
                                 "meshes) and keep what the estimate needs from\n"
                                 "them (the files themselves are not copied). They start with\n"
                                 "the material, finish and operations now set in the Machining\n"
@@ -219,7 +219,7 @@ class TuningWindow(QDialog):
             "Capture parts again with today's analysis, from their STEP files,\n"
             "keeping everything entered (inputs, stock, measured time). For\n"
             "parts captured by an older version, whose estimates miss what the\n"
-            "analysis has learnt since. Acts on the selected parts, or on every\n"
+            "analysis has learned since. Acts on the selected parts, or on every\n"
             "part an older version captured when none is selected.")
         self.btn_refresh.clicked.connect(self.refresh_selected)
         self.btn_import = QPushButton("Import library…")
@@ -440,14 +440,14 @@ class TuningWindow(QDialog):
         return prep
 
     def _status(self, e) -> tuple[str, str]:
-        """(text, colour)."""
+        """(text, color)."""
         if self._snapshot(e) is None:
             return f"captured geometry missing ({tuning.CAPTURED_DIR}\\{e.id}.json)", RED
         issues = tuning.problems(e, self.table)
         if issues:
             return ", ".join(issues), AMBER
         if not e.include:
-            return "left out", GREY
+            return "left out", GRAY
         if tuning.read_as_splines(self._snapshot(e)):
             return ("every face read as a spline: flat faces priced as surfacing, holes "
                     "not found (Refresh geometry)"), AMBER
@@ -512,8 +512,8 @@ class TuningWindow(QDialog):
 
     def _fill_row_estimate(self, r: int) -> None:
         e = self.library.entries[r]
-        text, colour = self._status(e)
-        est_text, err_text, err_colour = "", "", GREY
+        text, color = self._status(e)
+        est_text, err_text, err_color = "", "", GRAY
         if self._snapshot(e) is not None and e.material:
             try:
                 prep = self._prepare(e)
@@ -522,18 +522,18 @@ class TuningWindow(QDialog):
                     est_text = f"{est:,.1f}"
                     if e.measured_min:
                         ratio = est / e.measured_min
-                        err_text, err_colour = f"{ratio - 1:+.0%}", _err_colour(ratio)
+                        err_text, err_color = f"{ratio - 1:+.0%}", _err_color(ratio)
             except Exception as exc:  # noqa: BLE001 -- shown in the row
-                text, colour = f"{type(exc).__name__}: {exc}", RED
+                text, color = f"{type(exc).__name__}: {exc}", RED
         was = self._filling
         self._filling = True
         self.parts.item(r, C_EST).setText(est_text)
         err = self.parts.item(r, C_ERR)
         err.setText(err_text)
-        err.setForeground(QBrush(QColor(err_colour)))
+        err.setForeground(QBrush(QColor(err_color)))
         status = self.parts.item(r, C_STATUS)
         status.setText(text)
-        status.setForeground(QBrush(QColor(colour)))
+        status.setForeground(QBrush(QColor(color)))
         self._filling = was
 
     def _update_parts_summary(self) -> None:
@@ -660,8 +660,8 @@ class TuningWindow(QDialog):
                     and k.label in self._fit.deep.uninformed:
                 note = "too few parts touch it"
             self.knobs.item(r, 5).setText(note)
-            colour = AMBER if end else GREY if note and res is not None else "#111827"
-            fit_item.setForeground(QBrush(QColor(colour)))
+            color = AMBER if end else GRAY if note and res is not None else "#111827"
+            fit_item.setForeground(QBrush(QColor(color)))
         self._filling_knobs = False
         self.knobs.resizeColumnsToContents()
 
@@ -833,7 +833,7 @@ class TuningWindow(QDialog):
             self.add_paths([Path(p) for p in paths])
 
     def add_paths(self, paths) -> None:
-        """Analyse and capture these STEP files in the background."""
+        """Analyze and capture these STEP files in the background."""
         if self._thread is not None:
             return
         defaults = {k: v for k, v in self._defaults().items()
@@ -845,7 +845,7 @@ class TuningWindow(QDialog):
                 w.count.emit(done, total)
                 w.progress.emit(f"Capturing {done} / {total}: {message}")
             return tuning.add_files(lib, paths, profile=profile, progress=progress,
-                                    cancelled=lambda: w.cancel, **defaults)
+                                    canceled=lambda: w.cancel, **defaults)
 
         self._start(work, self._on_added,
                     f"Capturing {len(paths)} part{'s' if len(paths) != 1 else ''}…")
@@ -947,7 +947,7 @@ class TuningWindow(QDialog):
                 w.count.emit(done, total)
                 w.progress.emit(f"Capturing again {done} / {total}: {message}")
             return tuning.refresh_entries(lib, entries, progress=progress,
-                                          cancelled=lambda: w.cancel)
+                                          canceled=lambda: w.cancel)
 
         self._start(work, self._on_refreshed,
                     f"Capturing {len(entries)} part{'s' if len(entries) != 1 else ''} again…")
@@ -1035,7 +1035,7 @@ class TuningWindow(QDialog):
                 raise ValueError("no part is ready to fit: each needs a material, a "
                                  "measured time and a valid stock (Parts tab)")
             return tuning.fit(ready, table, base, keys, progress=w.progress.emit,
-                              cancelled=lambda: w.cancel, held=held, hold=hold), skipped
+                              canceled=lambda: w.cancel, held=held, hold=hold), skipped
 
         self._start(work, self._on_fitted, "Fitting…")
 
@@ -1055,7 +1055,7 @@ class TuningWindow(QDialog):
                                  "measured time and a valid stock (Parts tab)")
             return tuning.deep_fit(ready, table, base, seed_keys=standard, held=held,
                                    progress=w.progress.emit,
-                                   cancelled=lambda: w.cancel, hold=hold), skipped
+                                   canceled=lambda: w.cancel, hold=hold), skipped
 
         self._start(work, self._on_fitted, "Deep tune…")
 
@@ -1078,7 +1078,7 @@ class TuningWindow(QDialog):
             away = "your starting values" if self.state.start else "shipped"
             lines.append(f"Away from {away}: {result.moves_text()}.")
         if skipped:
-            lines.append(f"<span style='color:{GREY}'>{len(skipped)} part(s) not used: "
+            lines.append(f"<span style='color:{GRAY}'>{len(skipped)} part(s) not used: "
                          f"not ready (see the Parts tab).</span>")
         lines += [f"<span style='color:{AMBER}'>&#9888; {w}</span>" for w in result.warnings]
         self.lbl_summary.setText("<br>".join(lines))
@@ -1095,12 +1095,12 @@ class TuningWindow(QDialog):
             self.fit_parts.setItem(r, 2, _item(f"{p.before:,.1f}", align_right=True))
             self.fit_parts.setItem(r, 3, _item(f"{p.after:,.1f}", align_right=True))
             err = _item(f"{p.ratio_after - 1:+.0%}", align_right=True)
-            err.setForeground(QBrush(QColor(_err_colour(p.ratio_after))))
+            err.setForeground(QBrush(QColor(_err_color(p.ratio_after))))
             self.fit_parts.setItem(r, 4, err)
             held = p.held_out / p.measured if p.held_out else None
             unseen = _item("" if held is None else f"{held - 1:+.0%}", align_right=True)
             if held is not None:
-                unseen.setForeground(QBrush(QColor(_err_colour(held))))
+                unseen.setForeground(QBrush(QColor(_err_color(held))))
             self.fit_parts.setItem(r, 5, unseen)
         self.fit_parts.resizeColumnsToContents()
         self.lbl_busy.setText(("Deep tune done" if deep else "Fitted")
@@ -1217,14 +1217,14 @@ def _findings_html(result) -> str:
 
     deep = result.deep
     marks = {"suspect": ("Check this record", RED), "pattern": ("Pattern", AMBER),
-             "note": ("", GREY)}
+             "note": ("", GRAY)}
     out = []
     for f in deep.findings:
-        title, colour = marks.get(f.kind, ("", GREY))
-        head = f"<b style='color:{colour}'>{title}:</b> " if title else ""
+        title, color = marks.get(f.kind, ("", GRAY))
+        head = f"<b style='color:{color}'>{title}:</b> " if title else ""
         out.append(f"<p>{head}{escape(f.text).replace(chr(10), '<br>')}</p>")
     widths = f"x{deep.width:g}"
-    out.append(f"<p style='color:{GREY}'>Fitted {len(result.knobs)} settings, held to a "
+    out.append(f"<p style='color:{GRAY}'>Fitted {len(result.knobs)} settings, held to a "
                f"prior {widths} their usual width (chosen on unseen parts). Too few parts "
                f"touch: {escape(', '.join(deep.uninformed)) or 'none'}.</p>")
     return "".join(out)
@@ -1294,7 +1294,7 @@ class SaveToLibraryDialog(QDialog):
              "inputs set now:" if existing is not None else
              "What the estimate needs from this part is kept in the library (not the "
              "STEP file), with the inputs set now:")
-            + f"<br><span style='color:{GREY}'>{_inputs_text(fields)}</span>")
+            + f"<br><span style='color:{GRAY}'>{_inputs_text(fields)}</span>")
         intro.setTextFormat(Qt.RichText)
         intro.setWordWrap(True)
         form.addRow(intro)
@@ -1312,18 +1312,18 @@ class SaveToLibraryDialog(QDialog):
         form.addRow("Measured time per part:", self.measured)
         if estimate_min:
             est = QLabel(f"Today's estimate: {estimate_min:,.1f} min")
-            est.setStyleSheet(f"color:{GREY};")
+            est.setStyleSheet(f"color:{GRAY};")
             form.addRow("", est)
         hint = QLabel("Door to door, every operation, load/unload and deburr at the "
                       "machine. Not the batch setup.")
         hint.setWordWrap(True)
-        hint.setStyleSheet(f"color:{GREY};")
+        hint.setStyleSheet(f"color:{GRAY};")
         form.addRow("", hint)
         self.notes = QLineEdit(existing.notes if existing is not None else "")
         self.notes.setPlaceholderText("job number, machine, anything")
         form.addRow("Notes:", self.notes)
         where = QLabel(f"Library: {folder}")
-        where.setStyleSheet(f"color:{GREY};")
+        where.setStyleSheet(f"color:{GRAY};")
         where.setWordWrap(True)
         form.addRow(where)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)

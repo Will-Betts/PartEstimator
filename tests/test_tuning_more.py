@@ -144,7 +144,7 @@ class TestLibraryEdges(Base):
         self.assertTrue(any("odd" in r for r in reasons))
         self.assertEqual(len(ready), 0)
 
-    def test_fit_warnings_and_cancelling(self):
+    def test_fit_warnings_and_canceling(self):
         t = self.t
         lib = self.library(7)
         base = t.fit_baseline(self.folder)
@@ -152,7 +152,7 @@ class TestLibraryEdges(Base):
         keys = [k.key for k in t.KNOBS if k.default]
         result = t.fit(ready, self.table, base, keys)
         self.assertIsNotNone(result.cross_checked)
-        stopped = t.fit(ready, self.table, base, keys, cancelled=lambda: True)
+        stopped = t.fit(ready, self.table, base, keys, canceled=lambda: True)
         self.assertEqual(len(stopped.parts), len(ready))
         # A hand-set row is kept, not overwritten by the fit.
         (self.folder / t.TUNING_FILE).write_text(
@@ -177,7 +177,7 @@ class TestCaptureFiles(Base):
     def test_cancel_stops_the_pool(self):
         t = self.t
         with mock.patch.object(t.cf, "ProcessPoolExecutor", _SlowPool):
-            out = t.capture_files([self.part], MAT, workers=1, cancelled=lambda: True)
+            out = t.capture_files([self.part], MAT, workers=1, canceled=lambda: True)
         self.assertEqual(out, {})
 
     def test_kill_survives_a_dead_process(self):
@@ -416,7 +416,7 @@ class TestTuningWindow(Base):
         w._fit = None
         w._fill_knobs()
         self.assertIn("set by hand", w.knobs.item(row(self.t.KNOBS[1].key), 5).text())
-        self.assertTrue(tw._err_colour(1.0))
+        self.assertTrue(tw._err_color(1.0))
 
     def test_cancel_and_close(self):
         w = self.window()

@@ -2,12 +2,12 @@
 
 SMTv13 drew its own view in software (QPainter, painter's algorithm). In the
 combined tool both tabs now share one viewer: the machining tab's PyVista /
-VTK widget, with its white background, grey part colour, crisp near-black
+VTK widget, with its white background, gray part color, crisp near-black
 B-rep edges, parallel projection and VTK's standard mouse controls
 (left-drag rotate, middle-drag or shift-drag pan, wheel zoom).
 
 The public API is the one SMTv13's window already calls, so the window
-itself did not have to change: set_scene / clear / set_colour_by_feature /
+itself did not have to change: set_scene / clear / set_color_by_feature /
 set_show_edges / set_box / set_show_box / set_view / fit / set_highlight, and
 the `picked(face_index)` signal used by "Pick the sheet face...". A pick is a
 left click WITHOUT a drag, so rotating never picks a face by accident.
@@ -35,10 +35,10 @@ from partestimator.machining.ui.viewer import (
     _style_line_actor,
 )
 
-from .colours import ROLE_COLOURS
+from .colors import ROLE_COLORS
 
 HIGHLIGHT = (0.20, 0.72, 0.35)
-# As on the machining tab: the bounding box a grey dashed outline, the stock
+# As on the machining tab: the bounding box a gray dashed outline, the stock
 # a translucent light-blue body with a blue dashed outline.
 BOX_LABEL_COLOR = (0.30, 0.30, 0.30)
 LABEL_COLOR = (0.10, 0.25, 0.55)
@@ -67,7 +67,7 @@ class View3D(QWidget):
         self.plotter.enable_parallel_projection()
         lay.addWidget(self.plotter)
 
-        self.colour_by_feature = True
+        self.color_by_feature = True
         self.show_edges = True
         self.show_box = False                # the bounding box, off by default
         self.show_stock = True               # the stock, on by default
@@ -123,7 +123,7 @@ class View3D(QWidget):
             face_of_cell[f.tri_lo:f.tri_hi] = f.index
         self._face_of_cell = face_of_cell
         self._mesh.cell_data["face_id"] = face_of_cell
-        self._mesh.cell_data["rgb"] = self._cell_colours()
+        self._mesh.cell_data["rgb"] = self._cell_colors()
         try:
             self._surface = self.plotter.add_mesh(
                 self._mesh, scalars="rgb", rgb=True, show_edges=False,
@@ -150,9 +150,9 @@ class View3D(QWidget):
     def has_scene(self) -> bool:
         return self._scene is not None and not self._scene.is_empty
 
-    def set_colour_by_feature(self, on: bool) -> None:
-        self.colour_by_feature = bool(on)
-        self._recolour()
+    def set_color_by_feature(self, on: bool) -> None:
+        self.color_by_feature = bool(on)
+        self._recolor()
 
     def set_show_edges(self, on: bool) -> None:
         self.show_edges = bool(on)
@@ -186,12 +186,12 @@ class View3D(QWidget):
 
     def set_highlight(self, index) -> None:
         self._highlight = index
-        self._recolour()
+        self._recolor()
 
     def set_marks(self, marks: dict | None) -> None:
-        """Colour faces a warning is about: {face_index: (r, g, b)}."""
+        """Color faces a warning is about: {face_index: (r, g, b)}."""
         self._marks = dict(marks or {})
-        self._recolour()
+        self._recolor()
 
     def set_overlay(self, overlay) -> None:
         """Lines and labels drawn over the flat (gui.findings.Overlay), or None."""
@@ -225,21 +225,21 @@ class View3D(QWidget):
 
     def _restore_camera(self, cam) -> None:
         direction, up = cam
-        centre = np.array(self._mesh.center)
+        center = np.array(self._mesh.center)
         c = self.plotter.camera
-        c.focal_point = tuple(centre)
-        c.position = tuple(centre + direction * 100.0)
+        c.focal_point = tuple(center)
+        c.position = tuple(center + direction * 100.0)
         c.up = tuple(up)
         self.plotter.reset_camera()
 
     # -- drawing --------------------------------------------------------------
 
-    def _cell_colours(self) -> np.ndarray:
+    def _cell_colors(self) -> np.ndarray:
         n = len(self._face_of_cell)
         cols = np.tile(np.array(PART_COLOR), (n, 1))
-        if self.colour_by_feature and self._roles:
+        if self.color_by_feature and self._roles:
             for idx, role in self._roles.items():
-                q = ROLE_COLOURS.get(role)
+                q = ROLE_COLORS.get(role)
                 if q is not None:
                     cols[self._face_of_cell == idx] = _rgb(q)
         for idx, rgb in self._marks.items():
@@ -248,20 +248,20 @@ class View3D(QWidget):
             cols[self._face_of_cell == self._highlight] = HIGHLIGHT
         return (np.clip(cols, 0, 1) * 255).astype(np.uint8)
 
-    def _recolour(self) -> None:
+    def _recolor(self) -> None:
         if self._mesh is None:
             return
-        cols = self._cell_colours()
+        cols = self._cell_colors()
         self._mesh.cell_data["rgb"] = cols
         # Smooth shading with split edges renders a COPY of the mesh, so the
-        # copy the actor draws has to be recoloured too (same cells, same
+        # copy the actor draws has to be recolored too (same cells, same
         # order; only points are split).
         try:
             shown = self._surface.mapper.dataset if self._surface is not None else None
             if shown is not None and shown is not self._mesh \
                     and shown.n_cells == len(cols):
                 shown.cell_data["rgb"] = cols
-        except Exception:  # noqa: BLE001 -- colour is a convenience
+        except Exception:  # noqa: BLE001 -- color is a convenience
             pass
         self.plotter.render()
 

@@ -306,7 +306,7 @@ class TestFittingToTheMesh(unittest.TestCase):
     @staticmethod
     def bracket_points(corner_y, corner_z):
         """A 6 in long L-bracket, legs 2 x 2 x 1/4, its corner at the given
-        (y, z) corner of the 2 x 2 section box centred on the origin."""
+        (y, z) corner of the 2 x 2 section box centered on the origin."""
         sy, sz = (1 if corner_y < 0 else -1), (1 if corner_z < 0 else -1)
         y0, z0 = corner_y, corner_z
         section = [(y0, z0), (y0 + sy * 2, z0), (y0 + sy * 2, z0 + sz * 0.25),
@@ -318,9 +318,9 @@ class TestFittingToTheMesh(unittest.TestCase):
     @staticmethod
     def corner_of(stock):
         """Where the profile's own corner (its first outline point) lands."""
-        centre, _d, u, v = stock.placement
+        center, _d, u, v = stock.placement
         x, y = stock.profile.outline_loops()[0][0]
-        return [(c + (x * a + y * b) * MM) / MM for c, a, b in zip(centre, u, v)]
+        return [(c + (x * a + y * b) * MM) / MM for c, a, b in zip(center, u, v)]
 
     def test_the_angle_is_turned_to_match_the_bracket(self):
         b = SimpleNamespace(extents_mm=[6 * MM, 2 * MM, 2 * MM], axes=[X, Y, Z],
@@ -337,7 +337,7 @@ class TestFittingToTheMesh(unittest.TestCase):
 
     def test_a_solid_bar_is_not_cut_from_an_angle(self):
         b = box(6.0, 0.9, 0.9)
-        cx, cy, cz = b.center_mm                      # millimetres
+        cx, cy, cz = b.center_mm                      # millimeters
         pts = [((x - 3) * MM + cx, (y - 0.45) * MM + cy, (z - 0.45) * MM + cz)
                for x in (0, 3, 6) for y in (0, 0.45, 0.9) for z in (0, 0.45, 0.9)]
         angle = ex.extrusion_stock(ex.find("angle", "1 x 1 x 1/8"), b, points_mm=pts)

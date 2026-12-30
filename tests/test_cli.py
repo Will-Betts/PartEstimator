@@ -30,20 +30,20 @@ def run(argv):
     return rc, out.getvalue(), err.getvalue()
 
 
-class TestNormalise(unittest.TestCase):
+class TestNormalize(unittest.TestCase):
     def test_no_arguments_opens_the_window(self):
-        self.assertEqual(cli._normalise([]), ["gui"])
+        self.assertEqual(cli._normalize([]), ["gui"])
 
     def test_a_bare_file_opens_the_window_on_it(self):
-        self.assertEqual(cli._normalise(["part.step"]), ["gui", "part.step"])
+        self.assertEqual(cli._normalize(["part.step"]), ["gui", "part.step"])
 
     def test_legacy_flags_map_to_subcommands(self):
-        self.assertEqual(cli._normalise(["--classify", "a.step"]), ["classify", "a.step"])
-        self.assertEqual(cli._normalise(["--sheet-cli", "a.step", "-q"]), ["sheet", "a.step", "-q"])
+        self.assertEqual(cli._normalize(["--classify", "a.step"]), ["classify", "a.step"])
+        self.assertEqual(cli._normalize(["--sheet-cli", "a.step", "-q"]), ["sheet", "a.step", "-q"])
 
     def test_subcommands_and_options_are_left_alone(self):
-        self.assertEqual(cli._normalise(["classify", "a.step"]), ["classify", "a.step"])
-        self.assertEqual(cli._normalise(["--version"]), ["--version"])
+        self.assertEqual(cli._normalize(["classify", "a.step"]), ["classify", "a.step"])
+        self.assertEqual(cli._normalize(["--version"]), ["--version"])
 
 
 class TestTopLevel(unittest.TestCase):

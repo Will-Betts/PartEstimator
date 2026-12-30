@@ -171,8 +171,8 @@ class TestFaceAlignedBox(unittest.TestCase):
         for axis in box.axes:
             self.assertAlmostEqual(np.max(np.abs(legs.T @ axis)), 1.0, places=6)
         proj = pts @ box.axes.T
-        centre = box.center_mm @ box.axes.T
-        self.assertTrue(np.all(np.abs(proj - centre) <= box.extents_mm / 2 + 1e-9))
+        center = box.center_mm @ box.axes.T
+        self.assertTrue(np.all(np.abs(proj - center) <= box.extents_mm / 2 + 1e-9))
 
     def test_with_no_side_faces_the_outline_sets_the_turn(self):
         pts = block(6.0, 4.0, 0.5, turn_deg=20.0)

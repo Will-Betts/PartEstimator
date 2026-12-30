@@ -120,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
                     "window's Shop tuning.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     t.add_argument("--add", nargs="+", type=Path, metavar="STEP",
-                   help="analyse STEP files and add them to the library (the files "
+                   help="analyze STEP files and add them to the library (the files "
                         "are not copied); then fill in measured_min")
     t.add_argument("--material", default="", help="material for the parts added")
     t.add_argument("--finish", type=float, default=63.0, metavar="UIN",
@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="comma-separated shop-profile settings to fit "
                         "(default: the ones ticked by default in the window)")
     t.add_argument("--workers", type=int, default=None, metavar="N",
-                   help="files analysed at once with --add (default: about half the "
+                   help="files analyzed at once with --add (default: about half the "
                         "cores, max 3)")
     t.add_argument("--import", dest="import_from", type=Path, metavar="FOLDER",
                    help="merge the tuning library in FOLDER (another copy of the tool's "
@@ -176,7 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _normalise(argv: list[str]) -> list[str]:
+def _normalize(argv: list[str]) -> list[str]:
     """Map the pre-subcommand forms onto subcommands."""
     if not argv:
         return ["gui"]
@@ -370,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         # A real start (the launcher, or the console script), not a test
         # calling main([...]): bring the old loose files into the shop folder.
         _migrate_shop_folder()
-    argv = _normalise(list(sys.argv[1:] if argv is None else argv))
+    argv = _normalize(list(sys.argv[1:] if argv is None else argv))
 
     if argv[0] == "sheet":
         from .smt.cli import main as sheet_main

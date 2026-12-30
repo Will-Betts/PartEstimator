@@ -133,10 +133,10 @@ def tumble(R: np.ndarray, dx: float, dy: float,
     # round would rotate about the model's own axes, which drifts away from the
     # cursor as soon as the part is not square to the screen.
     delta = rot_y(ay) @ rot_x(ax)
-    return orthonormalise(delta @ R)
+    return orthonormalize(delta @ R)
 
 
-def orthonormalise(R: np.ndarray) -> np.ndarray:
+def orthonormalize(R: np.ndarray) -> np.ndarray:
     """Scrub accumulated floating-point drift out of a rotation matrix.
 
     Composing thousands of small rotations across a long session slowly loses

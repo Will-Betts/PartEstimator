@@ -10,7 +10,7 @@ this value by a material's density to get the true mass moment of
 inertia if that's needed later.
 
 BRepGProp's VolumeProperties gives the inertia matrix about the part's
-centre of mass directly (GProp_GProps.MatrixOfInertia), so no
+center of mass directly (GProp_GProps.MatrixOfInertia), so no
 parallel-axis shift is applied.
 """
 from __future__ import annotations
@@ -42,11 +42,11 @@ def compute_shape_properties(shape: TopoDS_Shape) -> ShapeProperties:
     mat = vol_props.MatrixOfInertia()
     i_origin = np.array([[mat.Value(i, j) for j in (1, 2, 3)] for i in (1, 2, 3)])
 
-    # GProp_GProps.MatrixOfInertia() is ALREADY about the centre of mass
+    # GProp_GProps.MatrixOfInertia() is ALREADY about the center of mass
     # (OCCT documents it so, and it is verified in selftest by moving a box
     # away from the origin and getting the same tensor). v2.5 applied the
     # parallel-axis shift a second time, which drove the polar MOI negative
-    # for any part not centred on the origin.
+    # for any part not centered on the origin.
     i_centroid = i_origin
 
     surf_props = GProp_GProps()

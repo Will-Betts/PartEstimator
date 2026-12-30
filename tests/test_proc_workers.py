@@ -1,6 +1,6 @@
 """The worker-process runner (machining/ui/proc_workers.py): its child entry
 points called in this process, the in-process fallback when a process cannot
-be started, cancelling, and a worker that dies without saying why.
+be started, canceling, and a worker that dies without saying why.
 
 Needs the CAD kernel and Qt; skipped in the light CI environment.
 """
@@ -147,8 +147,8 @@ class TestRunner(unittest.TestCase):
         self.assertEqual(self.got["failed"][0][0], "ValueError")
         self.assertIn("Traceback:\ntb", self.got["failed"][0][1])
 
-    def test_cancelled_results_and_failures_are_swallowed(self):
-        self.r._cancelled = True
+    def test_canceled_results_and_failures_are_swallowed(self):
+        self.r._canceled = True
         self.r._on_finished("late")
         self.r._on_failed("Late", "error")
         self.assertEqual((self.got["finished"], self.got["failed"]), ([], []))

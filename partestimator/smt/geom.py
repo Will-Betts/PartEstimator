@@ -13,11 +13,11 @@ EPS = 1e-12
 
 
 def unit(v) -> np.ndarray:
-    """Normalise a vector, raising on degenerate input."""
+    """Normalize a vector, raising on degenerate input."""
     v = np.asarray(v, dtype=float)
     n = float(np.linalg.norm(v))
     if n < EPS:
-        raise ValueError("cannot normalise a zero-length vector")
+        raise ValueError("cannot normalize a zero-length vector")
     return v / n
 
 
@@ -147,7 +147,7 @@ def cylinder_tangent_to_plane(
     the plane by exactly the radius.
 
     Used instead of sampling surface normals along the shared edge: it is exact,
-    cheap, and immune to parametrisation quirks in imported STEP.
+    cheap, and immune to parametrization quirks in imported STEP.
     """
     if not perpendicular(axis_dir, plane_normal, ang_tol):
         return False
@@ -159,7 +159,7 @@ def cylinder_uv(points, axis_point, axis_dir, x_dir, u_reference: float = 0.0):
     """3D points on a cylinder -> (u, v) surface parameters.
 
     u is the angle about the axis measured from `x_dir`, v the distance along
-    the axis. This matches OpenCASCADE's own cylindrical parametrisation, so the
+    the axis. This matches OpenCASCADE's own cylindrical parametrization, so the
     values are directly comparable with a face's UV bounds.
 
     u is unwrapped around `u_reference` -- pass the middle of the face's sweep
@@ -206,7 +206,7 @@ def develop_cylinder(
     edge of the part. All of them develop correctly because we are unrolling the
     actual face instead of assuming its shape.
 
-    It also generalises. A cone is developable too, so rolled and tapered
+    It also generalizes. A cone is developable too, so rolled and tapered
     sections are the same idea with a different mapping.
 
         origin       the parent tangent line's start, in flat coordinates
@@ -233,7 +233,7 @@ def chain_point_runs(runs, tol: float = 1e-6):
 
     Greedy nearest-endpoint chaining. On a well-formed boundary every step has
     an exact match at distance ~0, so the greediness never has to make a
-    judgement call; on a malformed one it still produces the most plausible
+    judgment call; on a malformed one it still produces the most plausible
     single path rather than giving up.
     """
     remaining = [np.asarray(r, dtype=float) for r in runs if len(r) >= 2]

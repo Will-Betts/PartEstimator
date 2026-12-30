@@ -21,7 +21,7 @@ def build_parser(prog: str = "smt-unfold") -> argparse.ArgumentParser:
         epilog=(
             "Outputs a flat DXF, an unfolded STEP solid, a bend table and a\n"
             "material summary. Pay attention to the WARNINGS section: the\n"
-            "natural air-bend radius check in particular catches a modelled\n"
+            "natural air-bend radius check in particular catches a modeled\n"
             "radius the tooling will not actually produce."
         ),
     )
@@ -46,11 +46,12 @@ def build_parser(prog: str = "smt-unfold") -> argparse.ArgumentParser:
     g.add_argument("--v-die", type=float, default=None,
                    help="V-die opening in mm (default: chosen from thickness)")
     g.add_argument("--orient", default="min_area",
-                   choices=["min_area", "as_modelled", "grain"],
+                   # as_modelled: the spelling before 2026-12; still accepted.
+                   choices=["min_area", "as_modeled", "grain", "as_modelled"],
                    help="how the finished blank is turned. min_area (default): "
                         "rotate until the tightest rectangle is square to the "
                         "axes, long side along X, which is what the material "
-                        "estimate is built on. as-modelled: leave it where the "
+                        "estimate is built on. as-modeled: leave it where the "
                         "unfold put it. A --grain setting always wins.")
     g.add_argument("--no-origin", action="store_true",
                    help="do not move the blank into the positive quadrant")
@@ -66,7 +67,7 @@ def build_parser(prog: str = "smt-unfold") -> argparse.ArgumentParser:
     g.add_argument("--cost-per-kg", type=float, default=None,
                    help="material unit cost, for the cost line")
     g.add_argument("--press-tons", type=float, default=None,
-                   help="press capacity in tonnes, for the tonnage check")
+                   help="press capacity in metric tons, for the tonnage check")
 
     g = p.add_argument_group("output")
     g.add_argument("--base-face", type=int, default=None,

@@ -13,12 +13,12 @@ a lathe does it:
                 Time per pass = length / (ipr x rpm). Power bounds rpm too:
                 MRR = 12 x sfm x ipr x DOC must stay under hp / unit power.
   Facing        One pass across each end: integral of dr / (ipr x rpm(r)),
-                with the same CSS-then-clamp behaviour toward the centre.
+                with the same CSS-then-clamp behavior toward the center.
   ID boring     Axial holes larger than turn_bore_above_in are drilled to that
                 size, then bored out pass by pass like OD roughing, inside out.
   Finishing     Turned area (OD, ID, faces) at the feed the Ra target allows:
                 Ra = f^2 / (32 r_nose), divided by a practical factor, capped
-                at the catalogue finishing feed. A turned surface is generated
+                at the catalog finishing feed. A turned surface is generated
                 at 12 x sfm x f in^2/min.
   Live tooling  What the envelope holds that the part does not -- flats,
                 slots, cross features -- milled by the driven tool at its own
@@ -77,7 +77,7 @@ def _pass_minutes(length_in, dia_in, sfm, ipr, doc, ceiling, hp_eff, unit_power)
 
 
 def _facing_minutes(radius_in, sfm, ipr, ceiling):
-    """Integral of dr / (ipr * rpm(r)) from the OD to the centre."""
+    """Integral of dr / (ipr * rpm(r)) from the OD to the center."""
     if radius_in <= 0 or sfm <= 0 or ipr <= 0:
         return 0.0
     # Below r_c the spindle is at its ceiling.
@@ -172,7 +172,7 @@ def estimate_turning(features: dict, results: dict, table, material: str,
     if t_face > 0:
         est.terms.append(ct.TimeTerm(
             name="Facing", minutes=t_face, quantity=2, quantity_units="faces",
-            detail=f"both ends, one pass each to the centre at {face_ipr:.4f} ipr; "
+            detail=f"both ends, one pass each to the center at {face_ipr:.4f} ipr; "
                    f"spindle reaches its {ceiling:,.0f} rpm ceiling inside "
                    f"r = {min(3.82 * sfm / (2 * ceiling), r_stock):.3f}\""))
 
@@ -224,7 +224,7 @@ def estimate_turning(features: dict, results: dict, table, material: str,
     fin_rate = 12.0 * sfm_eff * f_fin * (p("turn_finish_duty", 0.9) or 0.9)
     t_fin = (area_turned / fin_rate * cal_finish) if fin_rate > 0 else 0.0
     if t_fin > 0:
-        limit = "Ra target" if f_ra < ipr_f_max else "catalogue finishing feed"
+        limit = "Ra target" if f_ra < ipr_f_max else "catalog finishing feed"
         est.terms.append(ct.TimeTerm(
             name="Finish turning", minutes=t_fin, quantity=area_turned,
             quantity_units="in²", rate=fin_rate, rate_units="in²/min",

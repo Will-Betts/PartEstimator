@@ -37,7 +37,7 @@ class TestRule(unittest.TestCase):
         self.assertEqual(self.d(thickness_in=0.1901), MACHINED)
         self.assertEqual(self.d(thickness_in=0.250), MACHINED)
 
-    def test_cutoff_is_honoured(self):
+    def test_cutoff_is_honored(self):
         self.assertEqual(self.d(thickness_in=0.250, cutoff_in=0.250), SHEET)
         self.assertEqual(self.d(thickness_in=0.125, cutoff_in=0.100), MACHINED)
 

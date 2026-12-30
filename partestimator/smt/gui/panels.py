@@ -10,7 +10,7 @@ wants, and together they made the window unreadable and the job unclear.
 Four are visible now, because these are the four that change the answer often
 enough to earn permanent space:
 
-    units          you work in inches and the file might say millimetres
+    units          you work in inches and the file might say millimeters
     material       drives the K curve, the weight and the minimum bend radius
     K-factor       the single number that decides blank length
     thickness      the one that goes wrong, and the manual override for it
@@ -73,7 +73,7 @@ class SimpleControls(QWidget):
         self.units.setToolTip(
             "What you read on screen and in the report.\n\n"
             "The DXF is ALWAYS written in inches, whatever this says.\n\n"
-            "Geometry is always computed in millimetres internally; this "
+            "Geometry is always computed in millimeters internally; this "
             "changes nothing about the answer, only how it is written down.\n\n"
             "'auto' follows whatever the STEP file declares."
         )
@@ -242,7 +242,7 @@ class AdvancedPanel(QGroupBox):
         form.addRow("Method", self.method)
 
         self.orient = QComboBox()
-        self.orient.addItems(["minimum area", "as modelled"])
+        self.orient.addItems(["minimum area", "as modeled"])
         self.orient.setToolTip(
             "Minimum area turns the blank until its tightest rectangle is "
             "square to the axes, which is what a material estimate is built "
@@ -290,7 +290,7 @@ class AdvancedPanel(QGroupBox):
         opts.method = self.method.currentText()
         opts.orient = (
             "min_area" if self.orient.currentText().startswith("minimum")
-            else "as_modelled"
+            else "as_modeled"
         )
         v = self.v_die.currentText()
         opts.v_die = None if v == "auto" else float(v)

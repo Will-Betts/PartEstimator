@@ -245,7 +245,7 @@ def _axial_span(face, ref) -> tuple[float, float]:
 def _split_axial_runs(group: list[_ConcaveCylFace]) -> list[list[_ConcaveCylFace]]:
     """Splits a co-axial, equal-radius group into axially connected runs.
 
-    Without this, two holes of the same diameter drilled on one centreline
+    Without this, two holes of the same diameter drilled on one centerline
     through two flanges merge into a single bore spanning both -- hugely
     overstating depth. Faces that touch or overlap stay together (that's a
     seam-split bore); a real gap starts a new hole.
@@ -385,7 +385,7 @@ def _merge_coaxial_bores(cyl_faces: list[_ConcaveCylFace]) -> tuple[list[HoleFac
     holes: list[HoleFace] = []
     fillets: list[FilletFace] = []
     # Split each (axis, radius) group into axially connected runs, so two
-    # separate holes of the SAME diameter on one centreline stay separate.
+    # separate holes of the SAME diameter on one centerline stay separate.
     runs: list[list[_ConcaveCylFace]] = []
     for group in groups:
         runs.extend(_split_axial_runs(group))

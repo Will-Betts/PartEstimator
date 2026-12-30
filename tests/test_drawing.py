@@ -247,7 +247,7 @@ class TestSketchGeometry(unittest.TestCase):
         self.assertIn(-v / 2, top[:, 0])
         self.assertIn(v / 2, top[:, 0])
         # Sheet thickness is t all round: inner and outer arcs r and r + t
-        # about the same centre.
+        # about the same center.
         lo = sheet[:, 1].min()
         self.assertLess(lo, 0.0)                  # dips into the V
         # The punch tip is the lowest point of the punch and touches the

@@ -87,8 +87,8 @@ def place(profile, pts, tris, **kw):
 
 
 #: A tee cut from 3 x 1.5 tee (stem and flange 1/4), its flange trimmed off
-#: centre: 1.2 one side of the stem, 0.8 the other.
-OFF_CENTRE_TEE = [(-0.125, 0), (0.125, 0), (0.125, 1.25), (0.8, 1.25), (0.8, 1.5),
+#: center: 1.2 one side of the stem, 0.8 the other.
+OFF_CENTER_TEE = [(-0.125, 0), (0.125, 0), (0.125, 1.25), (0.8, 1.25), (0.8, 1.5),
                   (-1.2, 1.5), (-1.2, 1.25), (-0.125, 1.25)]
 L_BRACKET = [(0, 0), (2, 0), (2, 0.25), (0.25, 0.25), (0.25, 2), (0, 2)]
 
@@ -145,16 +145,16 @@ class TestFillets(unittest.TestCase):
 
 
 class TestFitting(unittest.TestCase):
-    def test_an_off_centre_tee_lines_its_stem_up(self):
-        pts, tris = prism([OFF_CENTRE_TEE], 6.0)
+    def test_an_off_center_tee_lines_its_stem_up(self):
+        pts, tris = prism([OFF_CENTER_TEE], 6.0)
         tee = ex.sized_profile("tee", a=3, b=1.5, t=0.25, t2=0.25)
         s = place(tee, pts, tris)
         self.assertTrue(s.fits and s.enough_material)
         self.assertGreaterEqual(s.section_inside, 0.999)
-        centre, d, u, v = (np.asarray(a) for a in s.placement)
+        center, d, u, v = (np.asarray(a) for a in s.placement)
         self.assertAlmostEqual(abs(d[0]), 1.0)
         # The profile's stem (its x = 0) on the part's stem (y = 0).
-        self.assertAlmostEqual(centre[1] / MM, 0.0, places=3)
+        self.assertAlmostEqual(center[1] / MM, 0.0, places=3)
         self.assertAlmostEqual(abs(u[1]), 1.0)
         # Every side face but the trimmed flange ends is the profile's own.
         self.assertAlmostEqual(s.face_planar_in2, 6.0 * (0.25 + 2 * 1.25 + 0.675 + 1.075 + 2.0),
@@ -263,8 +263,8 @@ class TestMinimumSize(unittest.TestCase):
         prof, hint = ex.minimum_profile(shape, box_of(pts), None, ex.surface_samples(pts, tris))
         return prof, hint, pts, tris
 
-    def test_an_off_centre_tee_snaps_to_a_full_tee(self):
-        prof, hint, pts, tris = self.snap("tee", OFF_CENTRE_TEE)
+    def test_an_off_center_tee_snaps_to_a_full_tee(self):
+        prof, hint, pts, tris = self.snap("tee", OFF_CENTER_TEE)
         self.assertEqual((prof.a, prof.b, prof.t, prof.t2), (2.4, 1.5, 0.25, 0.25))
         self.assertTrue(prof.sized)
         self.assertEqual(prof.fillet, 0.25)

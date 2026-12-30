@@ -4,11 +4,11 @@ A STEP export of an assembly, or of a multi-body part, holds several solids:
 the part you want to estimate and the bolts, fixtures or other components
 round it. `list_bodies` names them (from the STEP assembly tree where it
 has names) with their sizes; `extract_body` writes one to a file of its own,
-which is then opened like any other: classified, analysed, unfolded and
+which is then opened like any other: classified, analyzed, unfolded and
 exported, as that body alone.
 
 Exact files (STEP, IGES, BREP): the solids. A mesh: its connected pieces
-(written out as STL in millimetres).
+(written out as STL in millimeters).
 
 The extracted files are kept (in %LOCALAPPDATA%\\PartEstimator\\bodies, or
 $PE_BODIES_DIR), named after the file and the body, and made again only
@@ -234,7 +234,7 @@ MIN_BODY_TRIANGLES = 200
 
 def simplify(points, triangles, budget: int):
     """At most about `budget` triangles, by merging vertices that share a
-    grid cell (coarser grids until it fits). The shape stays recognisable;
+    grid cell (coarser grids until it fits). The shape stays recognizable;
     it is only for looking at."""
     p = np.asarray(points, dtype=float)
     t = np.asarray(triangles, dtype=np.int64)

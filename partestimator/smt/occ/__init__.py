@@ -5,9 +5,9 @@ the allowance maths and the whole feature classifier be tested without a 500 MB
 OpenCASCADE install.
 
 Kernel access is via OCP -- the OpenCASCADE bindings that CadQuery and build123d
-both sit on -- called DIRECTLY rather than through a modelling API. Feature
+both sit on -- called DIRECTLY rather than through a modeling API. Feature
 recognition needs surface parameters, axis data, face orientation flags and
-topology adjacency, none of which a fluent modelling API is designed to expose,
+topology adjacency, none of which a fluent modeling API is designed to expose,
 and depending on one for STEP reading alone would add a package to the supply
 chain for no benefit. `cadquery-ocp` is therefore the only CAD dependency.
 

@@ -202,7 +202,7 @@ starting values.
 faced"). To change the cutoff, use **Settings…**.
 
 **Units.** Both tabs open in the **Default units** set in *Settings… >
-General*: inches as shipped, or millimetres. This applies whatever unit the
+General*: inches as shipped, or millimeters. This applies whatever unit the
 file was drawn in, so a part drawn in mm still shows in inches. Each tab can
 still be switched for the part in hand: *Units* in the Sheet Metal tab's Part
 Inputs (where "auto (from file)" follows the file), or the unit box on the
@@ -237,9 +237,9 @@ A mesh's separate pieces are its bodies.
 The list sits beside a **3D view of every body where the file places it**, so
 the part can be told from the bolts and fixtures round it by eye, not only by
 size. The chosen body is solid blue and the rest are faint glass. *All bodies*
-shows each in its own colour, matching the swatch beside its name. Drag to turn,
+shows each in its own color, matching the swatch beside its name. Drag to turn,
 wheel to zoom, and click a body to choose it. The view uses a light mesh made
-while the file is read, so nothing is analysed until you press OK.
+while the file is read, so nothing is analyzed until you press OK.
 Classification runs in a background process and usually takes well under a
 second. The banner states the reason in plain words, for example *"Thickness is
 not uniform: 28% of the surface is thinner than the main 0.500" wall"*.
@@ -307,7 +307,7 @@ you are asked how to read it, with the part's size shown both ways. Tick
 *Always* or set *Settings > General > Mesh files* to stop being asked. 3MF and
 glTF declare their own units and are not asked about.
 
-**Size.** A mesh is analysed at full resolution. A 450,000-triangle STL
+**Size.** A mesh is analyzed at full resolution. A 450,000-triangle STL
 (23 MB) takes about 10 seconds, and the window stays usable while it runs.
 Compressed glTF (Draco, meshopt) is not read: export it uncompressed.
 
@@ -380,7 +380,7 @@ make it:
 | **OD roughing** | Stock bar minus the **turned profile**, station by station along the axis. Each station gets one pass per depth of cut, and each pass runs at its own diameter at constant surface speed. As the diameter shrinks the rpm rises until it hits `lathe_max_rpm` (default 4000); below that, surface speed falls. That is why small turned parts take longer per cubic inch. Horsepower also caps the rpm. |
 | **Facing** | One pass across each end, integrated from the outside in, with the same rpm limit near the center. |
 | **ID boring** | Axial holes over 0.75" are drilled to 0.75" and then bored out pass by pass. |
-| **Finish turning** | All turned area (OD, bores, faces) at the feed the Ra target allows: *Ra = f² / (32 × nose radius)*, with a practical factor of 1.5, capped at the catalogue finishing feed. Tighter finish means slower feed. |
+| **Finish turning** | All turned area (OD, bores, faces) at the feed the Ra target allows: *Ra = f² / (32 × nose radius)*, with a practical factor of 1.5, capped at the catalog finishing feed. Tighter finish means slower feed. |
 | **Live-tool milling** | Whatever sits inside the turned profile but isn't part of the part (flats, slots, cross features), milled by the 8 hp live tool at up to 6000 rpm, plus finishing of the non-turned faces. |
 | **Holes** | Holes on the turning axis are drilled from the turret with the part spinning. Off-axis holes use the live tool. |
 | Also charged | Internal grooves, part-off, C-axis indexing, turret indexing (1.5 s per tool, against 12 s for a mill tool change), lathe rapids and lathe load/unload. |
@@ -452,7 +452,7 @@ overlay, feature row and export all follow it at once.
   (a size you typed is kept), and every part opened afterwards. Parts
   already in the tuning library keep the stock they were saved with.
 - Typing any size makes it **custom**. Typing the recommended or minimum
-  numbers back in is recognised as such.
+  numbers back in is recognized as such.
 - A stock too small to enclose the part is flagged in red.
 - The export records which was used, in `stock_basis` (`recommended`,
   `minimum`, `custom` or `extrusion`) and `stock_profile`.
@@ -478,7 +478,7 @@ part reaches, and each wall as thin as the part allows (at least 1/32").
 Adjust any dimension from there to a size you can buy. The fit, the stock
 weight and the estimate follow as you type.
 
-- On an off-centre part, the snap centres the profile where it has to be.
+- On an off-center part, the snap centers the profile where it has to be.
   A tee whose flange runs 1.2" one side of the stem and 0.8" the other
   snaps to a 2.4" flange, because the die's flange is symmetric about its
   stem.
@@ -551,7 +551,7 @@ inch at the corners. Each row was checked
 against the AND drawings posted on everyspec.com. AND10141's table is not
 posted, so its seven dies come from the Aircraft Extrusion Co. catalog
 (aircraftextrusion.com), with areas computed from the section. The AND
-drawings are cancelled: check a die against the current AMS revision before
+drawings are canceled: check a die against the current AMS revision before
 ordering.
 
 **Your own profiles (custom library).** Dies your shop or supplier makes
@@ -588,7 +588,7 @@ them too.
     the part's section.
 - Each way round, the profile is slid to where it holds the most of the
   part. First the profile's flat faces are lined up with the part's flat
-  faces, so an off-centre tee lines its stem up with the part's stem. If
+  faces, so an off-center tee lines its stem up with the part's stem. If
   that doesn't hold the part, a grid over every place the section can sit
   is tried, then refined.
 - It counts as holding the part when 98% of the points lie inside its
@@ -649,7 +649,7 @@ channel width: straight edges stay straight, arcs stay true arcs (from the
 part's own curved edges, not the display mesh), and outside corners are
 rounded at the channel width. It is within 0.0005" of the exact offset.
 
-The part is centred in its stock. The recommended plate grows, to the next
+The part is centered in its stock. The recommended plate grows, to the next
 1/4", wherever it has to so a frame of at least the set width stands outside
 the channel; standing in the vise, the clamped edge also gets the vise's grip
 plus clearance for the holder. A size you type is kept, with a warning if
@@ -686,10 +686,10 @@ changed like any other part's.
 | `After side 2` / `After op 2` | the part held in its frame by the tabs | the same, floor faced off |
 | `Part` | the finished part | the finished part |
 
-They are in millimetres, in the stock's frame: origin at the stock corner on
+They are in millimeters, in the stock's frame: origin at the stock corner on
 the clamped edge (flat: the bottom front-left corner), X along the clamped
 edge, Y up out of the jaws, Z out of side 1. Each body is named and
-coloured. If a tab does not join the part, the export says which.
+colored. If a tab does not join the part, the export says which.
 
 **The estimate** follows the procedure:
 - roughing is only the facing, the channel and what lies inside it (the
@@ -723,7 +723,7 @@ of parts you have run and timed, and the tool fits a few shop settings until
 its estimates match them.
 
 **What is kept: the geometry the estimate uses, not the STEP files.** When a
-part is added, it is analysed once and everything the cycle-time estimate
+part is added, it is analyzed once and everything the cycle-time estimate
 reads from it is captured: the feature vector (volumes, areas by surface
 type, edge lengths, radii, thin-wall share and so on), every hole (diameter,
 depth, axis) and, for round parts, the turning profile. That is about 12 KB of
@@ -795,7 +795,7 @@ ways, and you can mix them:
    **Cycle Time > Shop tuning > Save this part to the tuning library…** and
    type the measured time.
 2. **A batch.** Open **File > Shop tuning…** (or the same menu) and use
-   **Add STEP files…**. The files are analysed in the background, a few at a
+   **Add STEP files…**. The files are analyzed in the background, a few at a
    time, and captured. Each one starts with the material, finish and
    operations now set in the Machining tab and the stock the Machining tab
    would choose. Fill in the measured time and anything that differs in the
@@ -965,7 +965,7 @@ seen:
    - per-hole positioning and per tapped hole;
    - load/unload by weight, rapids, spring pass, the finish tiers and more.
 2. It chooses how firmly to hold them to their shipped values (the width of
-   the prior) by leave-one-out cross-validation on a linearised estimate,
+   the prior) by leave-one-out cross-validation on a linearized estimate,
    from 1/8 of the Hold near shipped width up to that width, never looser
    (it once chose 4x looser, next to no hold, and lost to the standard Fit).
    The cross-validation is exact on that model and cheap, so every width can
@@ -1001,7 +1001,7 @@ seen:
      measured times span less or more than the estimates (the slope of
      ln measured on ln estimate, 1 when they agree). Below 1, small parts
      run long and large ones short: time that does not grow with the part
-     (handling, or something not modelled) is longer than the estimate
+     (handling, or something not modeled) is longer than the estimate
      has it, or large parts cut faster. No setting models that, so the
      fit stretches load/unload, tool changes, deburr and hole cycles to
      the tops of their ranges and speeds roughing up. Time the handling
@@ -1082,7 +1082,7 @@ write every face as a B-spline, the flat ones included. Read as they are,
 such a part has no planar faces and no holes: its whole surface is priced
 as ball-nose surfacing. Each spline face is now tested against the planes,
 cylinders, cones, spheres and tori; one that matches to within 0.001 mm is
-read as that surface, and neighbouring patches of the same surface are
+read as that surface, and neighboring patches of the same surface are
 merged. A file with no spline faces is untouched, and a real freeform face
 stays freeform. Library records captured before this (analysis version 7)
 whose surface is mostly spline are marked in the Parts tab and flagged by
@@ -1158,9 +1158,9 @@ sheet's own thickness. The **Stock Size** box under the flat pattern is a
 table: select the cells and press Ctrl+C, or use **Copy row** / **Copy with
 header**, to paste into Excel as three cells. The stock volume and weight
 are shown below it. In the 3D view the flat sits in its stock, a translucent
-blue sheet centred on the blank and labelled with its size. That is on by
+blue sheet centered on the blank and labeled with its size. That is on by
 default. As on the Machining tab, the ticks under the view switch **Stock
-size** and **Bounding box** (the blank's own box, grey) on and off.
+size** and **Bounding box** (the blank's own box, gray) on and off.
 
 **Machine flat…** (next to Export) makes the flat pattern a part to machine.
 Give it the **minimum cut radius** (the radius of the smallest cutter, 1/16"
@@ -1190,7 +1190,7 @@ and the drawing layers**, and it is **always in inches**.
 | `TOOL_SECTIONS` | A to-scale side view of each press brake setup (die, sheet at the formed angle, punch), under the flat, with its setup letter, punch, die and bends | Continuous |
 
 The note gives the direction, the angle, the inside radius the bend is formed
-at and the tool that forms it (`[CAD]` at the modelled radius, `[MANUAL]` for
+at and the tool that forms it (`[CAD]` at the modeled radius, `[MANUAL]` for
 a radius typed in by hand); see *Sheet metal: bend tooling* below. Every
 layer past `BEND` is its own layer, so a nesting package (or you, in CAD) can
 drop it without touching the profile or the bend lines. **Settings > Sheet
@@ -1202,7 +1202,7 @@ nesting software that imports every layer. Lines and arcs are written as true
 correct: on test parts the outline read back at exactly the blank size. What
 was wrong was the file *around* the geometry:
 
-- It was created by `ezdxf` as a **metres** drawing, with metric text styles,
+- It was created by `ezdxf` as a **meters** drawing, with metric text styles,
   dimension styles, line types and paper layout. Only afterwards was the unit
   header switched to inches.
 - Its header extents were left at the ±1e20 placeholders.
@@ -1246,7 +1246,7 @@ column for every bend.
   | `shop\dies.csv` | `name, v_opening, angle, max_tons_per_ft, units, notes, width, height` |
 
   `units` (`in` or `mm`) covers that row's lengths and its rating: tons per
-  foot on an inch row, tonnes per metre on a millimetre row. A blank `angle`
+  foot on an inch row, metric tons per meter on a millimeter row. A blank `angle`
   is 88°; a blank `max_tons_per_ft` is not checked. The last columns are the
   tools' shape, for the bend sequence's collision check, and may be left
   blank: punch `height` (tip to holder, 4 in standard), `style` (`straight`
@@ -1323,7 +1323,7 @@ column for every bend.
 
   Each passes the same rules as a library pair and forms the CAD radius
   within the tolerance; the closest radius wins, then a tool other bends
-  already use, then the V nearest 8t. Sizes come from common catalogue
+  already use, then the V nearest 8t. Sizes come from common catalog
   series (inch or metric, as the tool you have, or the part) -- a
   specification, not a vendor part number. Choosing one shows the flat with
   it, and the bend is flagged as formed with tooling not in the library
@@ -1375,24 +1375,42 @@ of each press brake setup under the blank. The same content is in the DXF
   when you click the button; the part number defaults to the file name),
   material, thickness, grain and blank size.
 
-Then the **bend sequence** pages, four steps a page, as a table with a row
-per step: step, setup letter, bend number, direction, angle, **back gauge**,
-the **estimated force** for that bend (air bending, in tons for inch parts
-or tonnes for metric, from the V it is formed in -- check it against your
-press's chart), handling (turn over / round), the punch / die and any
-shortened punch or die sections, and a **plan view**: the part as it is
-loaded, seen from above, with the bend line on the die (dashed), the punch
-over it as long as it is set up, the walls already formed as outlines, the
-back gauge finger line at the top with its distance, and the operator at the
-bottom. Every step's plan view is at the same scale. A step that collides is
-tinted red with what it hits.
+Then the **bend sequence** pages, three steps a page, a row per step:
+
+- **the step's data, stacked**: setup letter, bend number, angle, **back
+  gauge** (with its unit), the **estimated force** for that bend (air
+  bending, in tons for inch parts or metric tons (t) for metric, from the V
+  it is formed in -- check it against your press's chart), **LOAD** -- how
+  the part lies: *drawing face UP* or *DOWN*, the drawing face being the side
+  seen in the flat pattern on sheet 1 -- and **HANDLE**, what to do to it
+  first (flip over, turn round). In a press brake the flange always rises to
+  the punch, so a bend UP on the drawing is made drawing face up and a bend
+  DOWN drawing face down; the sheet gives that, not a direction to undo.
+  Then the punch / die, any shortened punch or die sections and, for a step
+  that collides, what it hits (the row tinted red);
+- **PLAN VIEW (as loaded)**: the part on the die seen from above, drawn like
+  a projection on a drawing. The flat sheet is one outline -- flanges joined
+  by bends not yet made merge with their bend zones -- and walls already
+  formed are thin outlines of their thickness, **solid when bent up, dashed
+  when bent down** (hidden under the part). The flange about to fold and its
+  bend zone are tinted yellow, the bend is an orange center line, the punch
+  is drawn as long as it is set up, and the back gauge finger line is at the
+  top with its distance;
+- **AFTER THE BEND**: the part just after the step, as it sits in the press,
+  seen from the operator's side and above -- a solid with the sheet's
+  thickness, every bend made swept as a real arc. The bend just made and the
+  flange it folded are highlighted.
+
+Every plan view of the sheet is at one scale, and every 3D view at another,
+so the steps compare.
 
 Last, when the warnings do not all fit on page 1, the **warnings** pages:
 the whole list, numbered, errors first.
 
-**Every page is marked FOR REFERENCE ONLY** -- a faint watermark across it
-and a line in the title block: the sheet is a recommended manufacturing
-plan, and the engineering drawing governs.
+**Every page carries FOR REFERENCE ONLY** in a band across the top and the
+bottom: the sheet is a recommended manufacturing plan, and the engineering
+drawing governs. Lengths on the sheet carry their unit (the bend table's
+columns give it in the heading).
 
 **Drawings show at most 3 decimal places** -- the flat on screen, the setup
 sheet and the DXF. The flat's dimension values read along their lines on the
@@ -1421,7 +1439,7 @@ tooling change that would clear the step where it stands: a taller straight
 punch, a gooseneck (smallest relief first), a narrower die or a taller die.
 
 **On the Bends tab**, **Step** (with "flip over" / "turn round") and **Back
-gauge** -- from the die's centre line to the part edge on the gauge fingers,
+gauge** -- from the die's center line to the part edge on the gauge fingers,
 as loaded -- sit next to the bend number. **Move up** / **Move down** move
 the selected bend one step; the order is then yours and is checked as it
 stands, each step put in the way round that hits least. **Re-sequence** goes
@@ -1458,11 +1476,11 @@ it). They are hard to miss:
 
 - a red (errors) or amber (cautions only) **banner** over the view with the
   counts; click it for the list;
-- the **Notes** tab lists them errors first, coloured, and its tab title
+- the **Notes** tab lists them errors first, colored, and its tab title
   carries the counts; click one to select its bend and ring it on the flat;
-- on the **flat**, a flagged bend's zone is outlined in the warning colour and
+- on the **flat**, a flagged bend's zone is outlined in the warning color and
   each problem at one place gets a ring; on the **formed part** the flagged
-  bends are coloured;
+  bends are colored;
 - on the **Bends** tab a flagged bend has a warning sign and a tinted row,
   with its warnings as the tooltip.
 
@@ -1636,7 +1654,7 @@ python -m venv .venv-test
 The arithmetic tests use a small synthetic rate table and shop profile
 (`tests/timing/support.py`), so retuning `machining_rates.csv` or
 `shop_profile.csv` does not break them. The shipped data files are checked
-separately for completeness and for sensible behaviour, such as harder
+separately for completeness and for sensible behavior, such as harder
 materials taking longer, but no exact minutes are pinned against them.
 
 **Test coverage.** `tools/linecov/report.py` runs the full suite (the same run

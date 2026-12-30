@@ -6,7 +6,7 @@ the spindle axis -- and about which faces it can actually generate by
 turning. Everything else (flats, cross holes, slots, off-axis holes) is
 live-tool work on a turn-mill.
 
-Measured here, all in millimetres:
+Measured here, all in millimeters:
 
   * the turning axis -- the axis of the minimum enclosing cylinder, which
     the stock model already fits;
@@ -221,7 +221,7 @@ def _sample_profile(points, triangles, origin, axis):
 
 
 def _fill_gaps(r):
-    """Empty bins take the larger of their nearest filled neighbours."""
+    """Empty bins take the larger of their nearest filled neighbors."""
     r = r.copy()
     filled = np.where(r >= 0)[0]
     if filled.size == 0:

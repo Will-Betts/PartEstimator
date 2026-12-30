@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import io
 import math
+import os
 import shutil
 import tempfile
 import unittest
@@ -191,7 +192,7 @@ class TestSequenceOnParts(unittest.TestCase):
             self.assertIn(self.zbox.bends[st.bend_id].direction, (-1,))
 
     def test_the_simpler_side_goes_to_the_gauge(self):
-        # Every wall is gauged on its own short flange, the base towards the
+        # Every wall is gauged on its own short flange, the base toward the
         # operator: never the base against the gauge.
         for part in (self.box, self.zbox):
             s = sequence.find(part, UnfoldOptions())
@@ -218,6 +219,44 @@ class TestSequenceOnParts(unittest.TestCase):
         pts = np.vstack([q for q, _l in first["faces"]])
         self.assertAlmostEqual(float(pts[:, 1].min()), -first["gauge"], delta=1.0)
 
+    def test_step_views_merge_the_flat_and_give_the_3d_thickness(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.instance() or QApplication([])
+        from partestimator.smt.gui import step_views as sv
+
+        s = sequence.find(self.zbox, UnfoldOptions())
+        # Step 1: nothing formed. Bar the flange about to fold (split at the
+        # bend), the flat is ONE outline: flanges and bend zones merged.
+        st0 = sv.step_state(s, 0)
+        geo = sv.plan_geometry(self.zbox, st0)
+        lying = [it for it in geo["items"] if it["kind"] == "lying"]
+        self.assertEqual(len(lying), 2)                  # what stays + what folds
+        self.assertEqual(sum(it["fold"] for it in lying), 1)
+        self.assertEqual(sum(it["kind"] == "strip" for it in geo["items"]), 1)
+        # The last step: walls formed both ways -- some hang down (dashed).
+        last = sv.plan_geometry(self.zbox, sv.step_state(s, len(s.steps) - 1))
+        walls = [it for it in last["items"] if it["kind"] == "wall"]
+        self.assertTrue(any(w["down"] for w in walls))
+        # After the bend: a solid. Faces on both sides of the sheet and its
+        # edges, and the bend just made swept as an arc.
+        after = sv.after_geometry(self.zbox, st0)
+        kinds = {k for _d, k, _v, _c in after["polys"]}
+        self.assertTrue({"cap", "side", "arc"} <= kinds, kinds)
+        depths = [d for d, *_ in after["polys"]]
+        self.assertEqual(depths, sorted(depths, reverse=True))   # back to front
+
+    def test_load_says_which_face_is_up(self):
+        from partestimator.smt.gui.step_views import load_text
+
+        s = sequence.find(self.zbox, UnfoldOptions())
+        for st in s.steps:
+            lie, handle = load_text(self.zbox, st)
+            up = self.zbox.bends[st.bend_id].direction >= 0
+            self.assertEqual(lie, "Drawing face UP" if up else "Drawing face DOWN")
+            self.assertEqual(handle == "--", not (st.flip or st.turn))
+
     def test_force_per_bend(self):
         from partestimator.smt.units import INCH, MM
 
@@ -225,7 +264,7 @@ class TestSequenceOnParts(unittest.TestCase):
         opts = UnfoldOptions()
         t_metric = sequence.step_force(self.box, opts, b, MM)
         self.assertGreater(t_metric, 0.0)
-        # Short tons are 0.907 of a tonne: more of them.
+        # Short tons are 0.907 of a metric ton: more of them.
         self.assertAlmostEqual(sequence.step_force(self.box, opts, b, INCH),
                                t_metric * 9806.65 / 8896.44, places=6)
         saved = b.v_die

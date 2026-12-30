@@ -244,8 +244,8 @@ class TestBendSequenceWindow(unittest.TestCase):
         seq = SimpleNamespace(steps=list(range(9)))
         few = [Finding(CAUTION, "x", "short", (), None)]
         plan = ss._pages(seq, few)
-        self.assertEqual(plan, [("main",), ("steps", 0, 4), ("steps", 4, 8),
-                                ("steps", 8, 9)])
+        self.assertEqual(plan, [("main",), ("steps", 0, 3), ("steps", 3, 6),
+                                ("steps", 6, 9)])
         many = [Finding(CAUTION, "x", f"warning {i} " + "word " * 40, (), None)
                 for i in range(80)]
         plan = ss._pages(seq, many)
@@ -255,16 +255,23 @@ class TestBendSequenceWindow(unittest.TestCase):
         self.assertEqual(covered, list(range(80)))      # every one, once, in order
 
     def test_every_page_is_marked_for_reference_only(self):
+        PAGE_BOTTOM_BAND_Y = 413          # 8.27 in down the page at 50 dpi
         from partestimator.smt.gui.setup_sheet import (REFERENCE, SheetInfo, page_count,
                                                        render_setup_sheet_image)
 
         w = self.w
-        self.assertIn("FOR REFERENCE ONLY", REFERENCE)
+        self.assertEqual(REFERENCE, "FOR REFERENCE ONLY")      # just that: no explanation
         for page in range(1, page_count(w.sequence, w.findings) + 1):
             img = render_setup_sheet_image(w.part, w.opts, w.flat2d, SheetInfo("X"),
                                            findings=w.findings, dpi=50,
                                            sequence=w.sequence, page=page)
-            # The faint red watermark across the middle of the page.
-            pink = sum(1 for x in range(100, 450, 3) for y in range(120, 300, 3)
-                       if (c := img.pixelColor(x, y)).red() - c.green() > 15)
-            self.assertGreater(pink, 40, page)
+            # A pink band across the top and another across the bottom.
+            def pink(y):
+                return sum(1 for x in range(30, 520, 5)
+                           if (c := img.pixelColor(x, y)).red() - c.green() > 15)
+            self.assertGreater(pink(8), 80, page)
+            self.assertGreater(pink(PAGE_BOTTOM_BAND_Y), 80, page)
+            # and no watermark over the middle of the page
+            self.assertLess(sum(1 for x in range(100, 450, 5) for y in range(150, 280, 5)
+                                if (c := img.pixelColor(x, y)).red() - c.green() > 40
+                                and c.lightness() > 150), 20, page)

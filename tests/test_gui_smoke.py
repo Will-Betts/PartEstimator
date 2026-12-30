@@ -6,7 +6,7 @@ This is the test that would have caught every GUI bug that has shipped:
     v10  `thickness_from_face` called with no import
     v7   a method renamed without updating the code that called it
 
-None of them is about Qt behaviour. They are Python mistakes -- a name that does
+None of them is about Qt behavior. They are Python mistakes -- a name that does
 not resolve, an attribute used before it exists, a signal connected to something
 that is no longer there -- and every one of them shows up the instant the object
 is actually constructed.
@@ -54,7 +54,7 @@ class TestModulesImport(_StubbedQt):
     def test_every_gui_module_imports(self):
         import importlib
 
-        for name in ("partestimator.smt.gui.colours", "partestimator.smt.gui.panels", "partestimator.smt.gui.worker",
+        for name in ("partestimator.smt.gui.colors", "partestimator.smt.gui.panels", "partestimator.smt.gui.worker",
                      "partestimator.smt.gui.app"):
             with self.subTest(module=name):
                 importlib.import_module(name)

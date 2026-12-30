@@ -11,8 +11,8 @@ From a FixturePlan (geometry/fixture.py) and the part's own solid:
   After op 2       faced: what comes off the machine
   Part             the finished part
 
-All four are overlaid in the plan frame (fixture.py), in millimetres, each
-named and coloured, so a CAM system can use them as the stock and the
+All four are overlaid in the plan frame (fixture.py), in millimeters, each
+named and colored, so a CAM system can use them as the stock and the
 in-process stock of each setup. Runs in a worker process: the part's solid
 cannot cross processes, so it is read again from its STEP file.
 """
@@ -27,7 +27,7 @@ from . import fixture as fx_mod
 MM = fx_mod.MM
 FUZZY_MM = 1e-4
 
-COLOURS = {
+COLORS = {
     "Stock": (0.80, 0.80, 0.82),
     "After side 1": (0.55, 0.70, 0.90),
     "After op 1": (0.55, 0.70, 0.90),
@@ -181,7 +181,7 @@ def build_bodies(part_shape, plan) -> tuple[list[tuple[str, object]], list[str]]
 
 
 def write_step(bodies, path: str | Path) -> None:
-    """One STEP file holding every (name, shape), named and coloured."""
+    """One STEP file holding every (name, shape), named and colored."""
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.Quantity import Quantity_Color, Quantity_TOC_RGB
     from OCP.STEPCAFControl import STEPCAFControl_Writer
@@ -196,12 +196,12 @@ def write_step(bodies, path: str | Path) -> None:
     doc = TDocStd_Document(TCollection_ExtendedString("MDTV-XCAF"))
     app.InitDocument(doc)
     shapes = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
-    colours = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
+    colors = XCAFDoc_DocumentTool.ColorTool_s(doc.Main())
     for name, shape in bodies:
         label = shapes.AddShape(shape, False)
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
-        r, g, b = COLOURS.get(name, (0.7, 0.7, 0.7))
-        colours.SetColor(label, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorGen)
+        r, g, b = COLORS.get(name, (0.7, 0.7, 0.7))
+        colors.SetColor(label, Quantity_Color(r, g, b, Quantity_TOC_RGB), XCAFDoc_ColorGen)
     writer = STEPCAFControl_Writer()
     writer.SetNameMode(True)
     writer.SetColorMode(True)

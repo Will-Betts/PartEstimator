@@ -378,10 +378,10 @@ def face_aligned_box(points: np.ndarray, planes, surface_area_mm2: float | None 
     proj = hull_data.all_points @ frame.T
     lo, hi = proj.min(axis=0), proj.max(axis=0)
     extents = hi - lo
-    centre = ((lo + hi) / 2.0) @ frame
-    return OrientedBox(kind="rectilinear", center_mm=centre, axes=frame, extents_mm=extents,
+    center = ((lo + hi) / 2.0) @ frame
+    return OrientedBox(kind="rectilinear", center_mm=center, axes=frame, extents_mm=extents,
                        volume_mm3=float(np.prod(extents)),
-                       corners_mm=_box_corners(centre, frame, extents))
+                       corners_mm=_box_corners(center, frame, extents))
 
 
 def axis_aligned_box(points: np.ndarray) -> OrientedBox:

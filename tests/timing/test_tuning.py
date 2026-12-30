@@ -1,7 +1,7 @@
 """machining/tuning.py: the shop tuning library, its files and the fit.
 
 Pure Python and numpy, so it runs in the light CI environment: the parts are
-hand-built captured records, not analysed STEP files (tests/test_tuning_gui.py
+hand-built captured records, not analyzed STEP files (tests/test_tuning_gui.py
 does the real thing).
 """
 from __future__ import annotations

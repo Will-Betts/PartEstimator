@@ -291,7 +291,7 @@ class OperationsAndCalibration(unittest.TestCase):
                                term(base, "Finishing, freeform").minutes)
 
 
-class Behaviour(unittest.TestCase):
+class Behavior(unittest.TestCase):
     def test_finer_finish_never_faster(self):
         feats = prismatic_features(area_freeform_in2=30.0)
         prof = make_profile(finish_ra_factor_250uin=0.85, finish_ra_factor_125uin=1.0,

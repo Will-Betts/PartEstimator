@@ -19,7 +19,7 @@ property of the surface plus the face's orientation flag:
 
   * A `gp_Cylinder`'s natural parametric normal points radially OUTWARD
     from its axis (verified: dP/du x dP/dv = R * radial_unit).
-  * A `gp_Torus`'s natural normal points away from the tube centreline.
+  * A `gp_Torus`'s natural normal points away from the tube centerline.
   * In OCCT a FORWARD face's normal points OUT of the material.
 
 Therefore:
@@ -33,7 +33,7 @@ for tori (external round-over vs. internal fillet).
 Everything else in the pass was made local too:
 
   * `BRepAdaptor_Surface(face, True)` computes the trimmed restriction by
-    analysing the face's wires. We only need the surface type and the UV
+    analyzing the face's wires. We only need the surface type and the UV
     box, so the adaptor is built with restriction OFF and the bounds come
     from `BRepTools.UVBounds_s`, which is cheap.
   * Face areas come from the existing triangulation. Cylindrical faces
@@ -78,7 +78,7 @@ from .normals import sampled_outward_normal
 ANALYTIC_AREA_AGREEMENT = 0.10
 
 
-class ScanCancelled(RuntimeError):
+class ScanCanceled(RuntimeError):
     """Raised when a caller's cancel callback asks the scan to stop."""
 
 
@@ -180,7 +180,7 @@ def analyze_faces(shape: TopoDS_Shape,
     optionally, the undercut check.
 
     progress(done, total) is called periodically so long scans are visible.
-    should_cancel() returning True aborts with ScanCancelled.
+    should_cancel() returning True aborts with ScanCanceled.
     """
     # Faces are collected up front so we know the total for progress
     # reporting (and so a stalled scan is obviously a scan, not a freeze).
@@ -211,12 +211,12 @@ def analyze_faces(shape: TopoDS_Shape,
 
     for i in range(1, total_faces + 1):
         if should_cancel is not None and (i % 256 == 0) and should_cancel():
-            raise ScanCancelled(f"cancelled after {i:,} of {total_faces:,} faces")
+            raise ScanCanceled(f"canceled after {i:,} of {total_faces:,} faces")
         if progress is not None and (i % report_every == 0 or i == total_faces):
             progress(i, total_faces)
 
         face = TopoDS.Face_s(face_map.FindKey(i))
-        # restriction=False: we don't need the adaptor to analyse the face's
+        # restriction=False: we don't need the adaptor to analyze the face's
         # wires, only to tell us the underlying surface type.
         adaptor = BRepAdaptor_Surface(face, False)
         surf_type = adaptor.GetType()
@@ -292,7 +292,7 @@ def analyze_faces(shape: TopoDS_Shape,
             dirv = axis.Direction()
             direction = np.array([dirv.X(), dirv.Y(), dirv.Z()], dtype=float)
             direction /= np.linalg.norm(direction)
-            # gp_Cone parametrisation (OCCT):
+            # gp_Cone parametrization (OCCT):
             #   P(u,v) = Loc + (R + v*sin(Ang))*(cos(u)*X + sin(u)*Y)
             #                + v*cos(Ang)*Z
             # so radius(v) = RefRadius + v*sin(Ang) and the axial coordinate

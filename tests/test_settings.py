@@ -69,7 +69,7 @@ class TestAllowances(Restore):
         self.assertEqual(st.allowances()["length_in"], 1.0)
         self.assertEqual(st.allowances()["width_in"], 2.0)
 
-    def test_the_recommended_size_follows_and_is_still_recognised(self):
+    def test_the_recommended_size_follows_and_is_still_recognized(self):
         st.set_allowances(length_in=2.0, width_in=2.0)
         rect = box(4.0, 2.5, 0.75)
         s = st.snap("rectilinear", st.RECOMMENDED, rect, None)
@@ -186,7 +186,7 @@ except Exception:  # noqa: BLE001
     HAVE_OCP = False
 
 
-def _analyse_in_child(path, options):
+def _analyze_in_child(path, options):
     from partestimator.machining.geometry import pipeline
 
     s = pipeline.compute_analysis(path, options=options)["stock"]
@@ -210,7 +210,7 @@ class TestWorkerProcess(Restore):
         opts = {"stock_allowances": {"length_in": 0.25, "width_in": 0.25,
                                      "thickness_in": 0.0, "diameter_in": 0.125}}
         with cf.ProcessPoolExecutor(1, mp_context=mp.get_context("spawn")) as pool:
-            got = pool.submit(_analyse_in_child, str(part), opts).result(timeout=300)
+            got = pool.submit(_analyze_in_child, str(part), opts).result(timeout=300)
         self.assertEqual(got, (1.5, 2.25, 3.25))
 
 

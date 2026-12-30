@@ -153,7 +153,7 @@ class StockSize:
 
     # Extrusions only. The OD/ST and W columns then hold the profile's
     # envelope (W blank for round tube). `placement` is where the viewer
-    # draws it: (centre_mm, length direction, profile x, profile y), each a
+    # draws it: (center_mm, length direction, profile x, profile y), each a
     # 3-tuple.
     profile: object = None     # extrusions.ExtrusionProfile
     placement: tuple | None = None

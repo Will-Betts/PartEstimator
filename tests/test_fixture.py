@@ -64,7 +64,7 @@ def prism_mesh(poly_in, h_in):
 
 
 def layers_mesh(layers, l_in=6.0, w_in=4.0):
-    """A part built as a stack of centred boxes, [(z0, z1, inset), ...]:
+    """A part built as a stack of centered boxes, [(z0, z1, inset), ...]:
     each layer is the l x w outline less `inset` all round."""
     pts, tris = [], []
     for z0, z1, inset in layers:
@@ -154,7 +154,7 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(p.stock_in[:2], [7.0, 5.0])
         self.assertTrue(any("frame" in w for w in p.warnings))
 
-    def test_the_part_is_centred(self):
+    def test_the_part_is_centered(self):
         p = plan_box(6.0, 4.0, 0.5, grow_stock=True)
         s = fx.FixtureSettings()
         lo, hi = np.array(p.part_lo_in), np.array(p.part_hi_in)
@@ -381,11 +381,11 @@ class TestTabs(unittest.TestCase):
         p = fx.plan(pts, tris, np.eye(3), ext, st.rectilinear_stock(ext), 3.5,
                     planes=flat_planes(3.0, 3.0))
         self.assertEqual(p.tab_count, 3)                       # max(3, round(9.4 / 4))
-        centre = np.mean(np.asarray(p.outline[0]), axis=0)
+        center = np.mean(np.asarray(p.outline[0]), axis=0)
         for t in p.tabs:
             self.assertFalse(t.on_straight)
-            # The normal points out from the centre.
-            c = np.array([t.x, t.y]) - centre
+            # The normal points out from the center.
+            c = np.array([t.x, t.y]) - center
             self.assertGreater(float(np.dot(c / np.linalg.norm(c), [t.nx, t.ny])), 0.98)
 
     def test_flip_swaps_the_sides(self):

@@ -3,7 +3,7 @@
 Every reader returns triangles in the file's own units and the unit the
 file declares, if it declares one (3MF and glTF do; STL, OBJ, PLY and OFF
 do not). `read_mesh` welds the vertices (STL repeats every corner per
-triangle), drops degenerate triangles and converts to millimetres.
+triangle), drops degenerate triangles and converts to millimeters.
 
 No CAD kernel is needed here.
 """
@@ -20,9 +20,9 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-#: Millimetres per unit.
+#: Millimeters per unit.
 UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8, "um": 0.001}
-UNIT_NAMES = {"mm": "millimetres", "cm": "centimetres", "m": "metres", "in": "inches",
+UNIT_NAMES = {"mm": "millimeters", "cm": "centimeters", "m": "meters", "in": "inches",
               "ft": "feet", "um": "microns"}
 DEFAULT_UNITS = "mm"
 
@@ -543,5 +543,5 @@ def _read_gltf(path: Path):
             emit_mesh(mi, np.eye(4))
     if not pts_all:
         raise MeshReadError(f"{path.name}: no triangle meshes")
-    # glTF is in metres by definition.
+    # glTF is in meters by definition.
     return np.vstack(pts_all), np.vstack(tris_all), "m"

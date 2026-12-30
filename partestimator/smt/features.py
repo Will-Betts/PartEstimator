@@ -4,7 +4,7 @@ WHY THIS MODULE EXISTS
 ----------------------
 Up to v5 the detector asked one question -- "is this a bend?" -- and treated
 everything else as noise, with a blanket warning for any surface it did not
-recognise. That is fine on a clean four-bend bracket and useless on a real
+recognize. That is fine on a clean four-bend bracket and useless on a real
 production part, where the same sheet carries countersunk holes, chamfered
 edges, slots, corner reliefs and hardware clearance cutouts. A countersink is a
 cone; the old code saw a cone, warned that the flat pattern would be wrong in
@@ -18,7 +18,7 @@ features that are merely CUT OR MACHINED INTO IT:
                                  a corner radius, the perimeter cut edge
 
 Everything in the second column flattens with the sheet and needs no special
-handling at all -- it simply has to be RECOGNISED, so that it is neither
+handling at all -- it simply has to be RECOGNIZED, so that it is neither
 mistaken for a bend nor reported as something that breaks the answer.
 
 THE LOCAL SHEET NORMAL
@@ -258,7 +258,7 @@ def local_normal(
     idx: int, descs: dict[int, FaceDesc], adj: dict[int, set[int]],
     sheet: set[int], depth: int = 2,
 ) -> np.ndarray | None:
-    """The sheet normal in the neighbourhood of face `idx`.
+    """The sheet normal in the neighborhood of face `idx`.
 
     Breadth-first out to `depth` rings, taking the largest sheet face found.
     Two rings is enough to cross a chamfer and its cut edge and still land on
@@ -442,7 +442,7 @@ def _classify_cylinder(d: FaceDesc, n, thickness: float, f: Feature) -> Feature:
         f.role = Role.UNKNOWN
         f.reason = (
             f"R{d.radius:.3f} cylinder lying in the sheet plane with no "
-            f"concentric mate -- possibly an unrecognised bend"
+            f"concentric mate -- possibly an unrecognized bend"
         )
         return f
 
@@ -516,8 +516,8 @@ def _promote_counterbores(
     for f in out.values():
         if f.role is not Role.COUNTERBORE:
             continue
-        neighbours = [out.get(i) for i in adj.get(f.index, set())]
-        holes = [g for g in neighbours if g is not None and g.role is Role.HOLE]
+        neighbors = [out.get(i) for i in adj.get(f.index, set())]
+        holes = [g for g in neighbors if g is not None and g.role is Role.HOLE]
         if holes:
             f.diameter = max((g.diameter or 0.0) for g in holes) or f.diameter
         else:
@@ -603,7 +603,7 @@ def thickness_plausible(value: float, tol) -> bool:
     A bound, not a guess, and it is what stops the wrong pair of faces being
     chosen as the sheet. Sheet metal is thin BY DEFINITION: half an inch is
     already well outside anything a press brake air bends, and anything under a
-    twentieth of a millimetre is noise rather than material.
+    twentieth of a millimeter is noise rather than material.
 
     Without this, a part whose real skins are partly hidden -- behind a machined
     boss, a thick weld prep, a mounting pad -- can have some other pair of

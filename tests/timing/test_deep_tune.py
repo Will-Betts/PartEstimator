@@ -443,8 +443,8 @@ class TestDeepTune(unittest.TestCase):
 
     def test_cancel(self):
         parts = shop_parts(self.truth, 10, np.random.default_rng(4))
-        with self.assertRaises(tuning.Cancelled):
-            tuning.deep_fit(parts, TABLE, self.base, cancelled=lambda: True)
+        with self.assertRaises(tuning.Canceled):
+            tuning.deep_fit(parts, TABLE, self.base, canceled=lambda: True)
 
 
 class TestDiagnose(unittest.TestCase):
@@ -565,7 +565,7 @@ class TestShippedFindings(unittest.TestCase):
         self.assertGreater(cut.high, 0.95)
 
     def test_split_holds_the_time_between_operations(self):
-        # The shop's records carry 5 min per extra operation. Not modelled,
+        # The shop's records carry 5 min per extra operation. Not modeled,
         # it shows up as slow tool changes (two-op parts have twice the
         # tool changes) and quick cutting; set by hand, both come back.
         truth = tuning._profile_with(self.base, {"between_operations_min": 5.0})

@@ -8,8 +8,8 @@ A plate came out at more than twice its measured time this way.
 
 Each B-spline or Bezier face is tested against the analytic surfaces
 (OCCT's GeomConvert_SurfToAnaSurf); one that matches to within
-RECOGNISE_TOL_MM is rebuilt on that surface, with the same boundary.
-Neighbouring faces that are now one surface (an exporter often splits a
+RECOGNIZE_TOL_MM is rebuilt on that surface, with the same boundary.
+Neighboring faces that are now one surface (an exporter often splits a
 flat face into patches) are merged. A shape with no spline face is
 returned as it is, so ordinary files are untouched.
 """
@@ -18,10 +18,10 @@ from __future__ import annotations
 #: How far a spline face may stray from the analytic surface (mm) and still
 #: be read as it. Well inside any machining tolerance, well outside the
 #: exporter's own approximation of a plane or cylinder.
-RECOGNISE_TOL_MM = 1e-3
+RECOGNIZE_TOL_MM = 1e-3
 
 
-def recognize(shape, tol_mm: float = RECOGNISE_TOL_MM):
+def recognize(shape, tol_mm: float = RECOGNIZE_TOL_MM):
     """(shape, n): `shape` with each spline face that is really an analytic
     surface rebuilt on it, and how many were. `shape` itself when none."""
     from OCP.BRep import BRep_Builder, BRep_Tool

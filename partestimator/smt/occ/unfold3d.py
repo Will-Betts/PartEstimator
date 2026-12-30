@@ -19,10 +19,10 @@ belonging to each flange, and apply that flange's rigid transform -- the same
 one the solver already computed. Every feature comes along because it is
 physically attached to the metal being moved. A countersink arrives as a
 countersink, at the right place, at the right angle, without anything having to
-recognise it first.
+recognize it first.
 
 That last point is the one that matters. The alternative -- extrude the blank
-and then re-cut the recognised features -- looks nearly identical for everything
+and then re-cut the recognized features -- looks nearly identical for everything
 the classifier understood, and silently loses anything it did not. Moving the
 material has no such failure mode: geometry the tool cannot name still arrives,
 because it was never asked to name it.
@@ -96,7 +96,7 @@ def _apply(shape, M: np.ndarray):
     return BRepBuilderAPI_Transform(shape, _to_trsf(M), True).Shape()
 
 
-def _volume_and_centre(shape):
+def _volume_and_center(shape):
     props = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, props)
     c = props.CentreOfMass()
@@ -189,7 +189,7 @@ def _assign(piece, part, result, thickness: float, tol) -> int | None:
     a planar face parallel to the flange's reference plane and lying either on
     it or one thickness behind it. Centroid proximity was the obvious
     alternative and is much weaker: on a tray, the base and a folded-over
-    flange have centroids a few millimetres apart and the wrong one wins.
+    flange have centroids a few millimeters apart and the wrong one wins.
 
     Returns None for a bend zone, whose faces are all either curved or standing
     through the thickness, so none of them matches anything.
@@ -265,12 +265,12 @@ def unfold_solid(part, result, opts, M_frame: np.ndarray,
         pieces = _split(part.solid_bent, tools)
         stage.done(f"{len(pieces)} piece(s)")
 
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Swinging each flange flat...")
         moved = []
         assigned = 0
         for piece in pieces:
-            volume, _centre = _volume_and_centre(piece)
+            volume, _center = _volume_and_center(piece)
             if volume <= 1e-9:
                 continue
             fid = _assign(piece, part, result, part.thickness, tol)
@@ -285,7 +285,7 @@ def unfold_solid(part, result, opts, M_frame: np.ndarray,
             )
         stage.done(f"{assigned} flange chunk(s) placed")
 
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Filling the bend zones...")
         from .flatten import _bend_faces
 
@@ -302,7 +302,7 @@ def unfold_solid(part, result, opts, M_frame: np.ndarray,
                 LOGGER.warning("bend %s: flat strip failed (%s)", fb.bend_id, exc)
         stage.done(f"{len(strips)} strip(s)")
 
-        stage.check_cancelled()
+        stage.check_canceled()
         stage("Fusing the flat solid...")
         from .flatten import _fuse_all
 
@@ -361,7 +361,7 @@ def _strict_gate(part, solid) -> None:
         )
 
     if part.volume > 0:
-        volume, _c = _volume_and_centre(solid)
+        volume, _c = _volume_and_center(solid)
         if abs(volume - part.volume) / part.volume > 0.01:
             raise SolidUnfoldError(
                 f"unfold volume {volume:.1f} vs part {part.volume:.1f} mm^3 (>1%)"
@@ -377,13 +377,13 @@ def _sanity_check(part, solid) -> None:
     """
     if part.volume <= 0:
         return
-    volume, _c = _volume_and_centre(solid)
+    volume, _c = _volume_and_center(solid)
     if volume <= 0:
         raise SolidUnfoldError("the fused flat solid has no volume")
 
     # Bend zones are replaced by strips one bend allowance wide, so the volume
     # is not identical -- the allowance is by construction the length that makes
-    # the flat and the arc contain the same material, but discretisation of the
+    # the flat and the arc contain the same material, but discretization of the
     # developed boundary moves it slightly.
     error = abs(volume - part.volume) / part.volume
     LOGGER.info(

@@ -3,7 +3,7 @@ model fitted to them.
 
 WHY
 
-The estimate is built bottom-up from published cutting data. No catalogue
+The estimate is built bottom-up from published cutting data. No catalog
 knows your machines, fixtures, tooling or programmers, so out of the box it
 is a physically sensible starting point, not your shop's number. The way to
 close that gap is to measure it: keep a library of parts you have actually
@@ -12,7 +12,7 @@ took, and fit a few of the shop-profile settings until the estimates match.
 
 WHAT IS KEPT
 
-Not the STEP files. When a part is added, its geometry is analysed once and
+Not the STEP files. When a part is added, its geometry is analyzed once and
 what the estimate reads is CAPTURED -- the derived feature vector (volumes,
 areas by surface type, edge lengths, radii, thin-wall share...), every hole
 (diameter, depth, axis) and, for round parts, the turning profile. That is a
@@ -50,7 +50,7 @@ THE FIT
 Each part's estimate is a function of the chosen settings. The fit finds the
 values that make estimate/measured closest to 1 across the library:
 
-    minimise  sum over parts   rho( ln(estimate / measured) / 0.25 )^2
+    minimize  sum over parts   rho( ln(estimate / measured) / 0.25 )^2
             + sum over settings     ( ln(value / shipped)     / ln 3 )^2
 
   * Errors are RATIOS (log), so a 2-minute part counts as much as a 2-hour
@@ -146,7 +146,7 @@ PartEstimator shop tuning
 This folder is your shop's own data. It is never committed to the
 repository.
 
-The STEP files are not kept. Each part's geometry was analysed when it was
+The STEP files are not kept. Each part's geometry was analyzed when it was
 added and what the cycle-time estimate needs is in captured\\<id>.json.
 
 parts.csv        One row per part. Edit it here in Excel (keep the header
@@ -560,7 +560,7 @@ def faces_for(snap: dict | None, profile) -> tuple[float, float] | None:
 
 
 def _placed(results: dict, profile):
-    """`profile` placed on the analysed part as the Machining window would."""
+    """`profile` placed on the analyzed part as the Machining window would."""
     from .geometry import extrusions as ex
 
     sp = results.get("shape_props")
@@ -745,7 +745,7 @@ def auto_stock(results: dict):
 
 
 # ---------------------------------------------------------------------------
-# adding STEP files: analysed in worker processes, captured, not kept
+# adding STEP files: analyzed in worker processes, captured, not kept
 # ---------------------------------------------------------------------------
 
 
@@ -755,7 +755,7 @@ def default_workers() -> int:
 
 def _capture_worker(step_path: str, material: str, allowances: dict | None = None,
                     fixture_standard: dict | None = None, extrusions=()) -> dict:
-    """Runs in a child process: analyse one file and capture it, with the
+    """Runs in a child process: analyze one file and capture it, with the
     parent's stock allowances and fixturing standard (a new process starts
     on the shipped ones). `extrusions`, profiles as parts.csv writes them,
     are placed on the part too, for the faces it keeps as extruded."""
@@ -793,7 +793,7 @@ def _kill(pool: cf.ProcessPoolExecutor) -> None:
 
 
 def capture_files(paths, material: str = "", workers: int | None = None,
-                  progress=None, cancelled=None, extrusions: dict | None = None) -> dict:
+                  progress=None, canceled=None, extrusions: dict | None = None) -> dict:
     """{path: captured or error string} for each STEP file.
 
     Runs `workers` files at a time, each in its own process, so a file that
@@ -828,7 +828,7 @@ def capture_files(paths, material: str = "", workers: int | None = None,
         pending = set(futs)
         try:
             while pending:
-                if cancelled is not None and cancelled():
+                if canceled is not None and canceled():
                     _kill(pool)
                     raise KeyboardInterrupt
                 finished, pending = cf.wait(pending, timeout=0.25,
@@ -863,8 +863,8 @@ def capture_files(paths, material: str = "", workers: int | None = None,
 
 def add_files(library: Library, paths, material: str = "", finish_uin: float = 63.0,
               operations: int = 1, profile=None, workers=None, progress=None,
-              cancelled=None) -> tuple[list[Entry], list[str], dict]:
-    """Analyse, capture and add CAD files (STEP, IGES, BREP).
+              canceled=None) -> tuple[list[Entry], list[str], dict]:
+    """Analyze, capture and add CAD files (STEP, IGES, BREP).
     Returns (added, already in the library, {path: error}). The files
     themselves are not kept. Meshes are refused: the estimate is fitted on
     holes and faces, which a mesh gives only approximately."""
@@ -889,7 +889,7 @@ def add_files(library: Library, paths, material: str = "", finish_uin: float = 6
     errors = {str(p): "file not found" for p in map(Path, paths) if not p.is_file()}
     errors.update(refused)
     added = []
-    for p, value in capture_files(fresh, material, workers, progress, cancelled).items():
+    for p, value in capture_files(fresh, material, workers, progress, canceled).items():
         if not isinstance(value, dict):
             errors[str(p)] = value
             continue
@@ -935,7 +935,7 @@ def is_outdated(snap: dict | None, entry=None) -> bool:
 
 def read_as_splines(snap: dict | None) -> bool:
     """Was most of this record's surface read as splines by an analysis
-    that did not recognise a spline plane or cylinder (before version 7)?
+    that did not recognize a spline plane or cylinder (before version 7)?
     Such a file prices its flat faces as ball-nose surfacing and finds no
     holes; captured again, they are read as what they are."""
     if not snap or int(snap.get("analysis") or 0) >= 7:
@@ -1030,7 +1030,7 @@ def import_library(src, dest: Library) -> ImportResult:
 
 
 def refresh_entries(library: Library, entries, workers=None, progress=None,
-                    cancelled=None) -> tuple[list, dict]:
+                    canceled=None) -> tuple[list, dict]:
     """Capture `entries` again with today's analysis, from their STEP files,
     keeping everything entered (inputs, stock, measured time). Returns
     (refreshed part names, {part: why not}). A part whose file is gone, or
@@ -1055,7 +1055,7 @@ def refresh_entries(library: Library, entries, workers=None, progress=None,
     profiles = {p: [e.stock_profile for e in group if e.stock_type == "extrusion"]
                 for p, group in todo.items()}
     captured = capture_files(list(todo), workers=workers, progress=progress,
-                             cancelled=cancelled, extrusions=profiles) if todo else {}
+                             canceled=canceled, extrusions=profiles) if todo else {}
     for path, value in captured.items():
         for e in todo.get(Path(path).resolve(), []):
             if isinstance(value, dict):
@@ -1889,7 +1889,7 @@ def _jacobian(parts, table, base, knobs, u, r0, y, bounds) -> np.ndarray:
     return J
 
 
-def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
+def _solve(parts, table, base, knobs, max_iter: int = 40, canceled=None,
            scale: float = 1.0, u0=None, ties=None):
     """Levenberg-Marquardt on u (ln of value / baseline, or the value's own
     units for an additive knob), with Huber weights (iteratively
@@ -1916,7 +1916,7 @@ def _solve(parts, table, base, knobs, max_iter: int = 40, cancelled=None,
     lam = 1e-2
     J = _jacobian(parts, table, base, knobs, u, r, y, bounds) if k else np.zeros((n, 0))
     for _ in range(max_iter):
-        if k == 0 or (cancelled is not None and cancelled()):
+        if k == 0 or (canceled is not None and canceled()):
             break
         w = _huber_weights(r)
         A = J.T @ (J * w[:, None]) + np.diag(1.0 / sig ** 2) + TT
@@ -1968,7 +1968,7 @@ def _knob_results(knobs, base, u, J, r, scale: float = 1.0, ties=None) -> list[K
 
 
 def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
-        progress=None, cancelled=None, held=(), hold: str = DEFAULT_HOLD) -> Fit:
+        progress=None, canceled=None, held=(), hold: str = DEFAULT_HOLD) -> Fit:
     """Fit `keys` (shop-profile settings) to the measured times of `parts`.
     `base` is the profile to start from (see fit_baseline); `held` are keys
     set by hand (see hand_set_keys), which stay as they are."""
@@ -1985,7 +1985,7 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
     # common family (and material, finish and tolerance tier) stays at 1.
     T = _ties(knobs, parts)
     scale = _hold_vector(knobs, hold_scale(hold))
-    u, J, r = _solve(parts, table, base, knobs, cancelled=cancelled, ties=T, scale=scale)
+    u, J, r = _solve(parts, table, base, knobs, canceled=canceled, ties=T, scale=scale)
     n, k = len(parts), len(knobs)
     results_k = _knob_results(knobs, base, u, J, r, scale=scale, ties=T)
 
@@ -1999,13 +1999,13 @@ def fit(parts: list[Prepared], table, base, keys, cross_check: bool = True,
         folds = n if n <= 12 else 5
         order = np.arange(n)
         for f in range(folds):
-            if cancelled is not None and cancelled():
+            if canceled is not None and canceled():
                 break
             if progress:
                 progress(f"Cross-checking… {f + 1} / {folds}")
             test = order[f::folds]
             train = [parts[i] for i in order if i not in set(test)]
-            u_f, _J, _r = _solve(train, table, base, knobs, max_iter=25, cancelled=cancelled,
+            u_f, _J, _r = _solve(train, table, base, knobs, max_iter=25, canceled=canceled,
                                  ties=_ties(knobs, train), scale=scale)
             est = _estimates([parts[i] for i in test], table, base, knobs, u_f)
             for i, e in zip(test, est):
@@ -2130,12 +2130,12 @@ def set_by_hand(key: str, value: float | None, folder: Path | None = None) -> Pa
 #      width of its prior, from 1/8 of the usual to 4x it, or held exactly
 #      (off). A tight prior lets a setting move only as far as many parts
 #      agree; a loose one lets a few parts move it. Around the current answer
-#      the estimate is linearised, and on that linear model leave-one-out
+#      the estimate is linearized, and on that linear model leave-one-out
 #      cross-validation is exact and costs one small matrix solve (the
 #      hat-matrix identity e_-i = e_i / (1 - h_ii)), so every width for every
 #      group can be scored, group by group, until none improves.
 #   3. The settings are fitted properly at those widths (the full nonlinear
-#      estimate), the estimate is linearised again at the new answer, and 2
+#      estimate), the estimate is linearized again at the new answer, and 2
 #      repeats until the widths settle.
 #   4. The whole search is then run again with each part left out in turn,
 #      and that part estimated by the result: the honest figure for a new
@@ -2166,7 +2166,7 @@ DEEP_ROUNDS = 4
 MIN_DEEP_PARTS = 8
 
 
-class Cancelled(RuntimeError):
+class Canceled(RuntimeError):
     pass
 
 
@@ -2206,7 +2206,7 @@ def _informed(J, knobs) -> np.ndarray:
 
 
 def _loo_linear(J, z, w, sig, S, T=None) -> float:
-    """Mean Huber loss of the leave-one-out residuals of the linearised fit
+    """Mean Huber loss of the leave-one-out residuals of the linearized fit
     on the knobs in S, each with prior sig[j] (exact for the linear model)."""
     if not S:
         return float(np.mean(_rho(-z)))
@@ -2325,14 +2325,14 @@ def _tolerance_tier(p) -> str:
     return ""
 
 
-def _choose_width(J, z, w, sig, allowed, free, cancelled=None, T=None):
+def _choose_width(J, z, w, sig, allowed, free, canceled=None, T=None):
     """(loss, width): the one prior width, x each knob's own, under which
-    the linearised fit of the `allowed` knobs best estimates each part left
+    the linearized fit of the `allowed` knobs best estimates each part left
     out. `free` knobs keep INTERCEPT_WIDTH whatever the width."""
     best = None
     for s in WIDTHS:
-        if cancelled is not None and cancelled():
-            raise Cancelled("Stopped.")
+        if canceled is not None and canceled():
+            raise Canceled("Stopped.")
         eff = sig * np.where(free, INTERCEPT_WIDTH, s)
         loss = _loo_linear(J, z, w, eff, allowed, T)
         if best is None or loss < best[0] - 1e-12:
@@ -2341,7 +2341,7 @@ def _choose_width(J, z, w, sig, allowed, free, cancelled=None, T=None):
 
 
 def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUNDS,
-                 cancelled=None, log=None, hold=1.0):
+                 canceled=None, log=None, hold=1.0):
     """The search (steps 1-3 above) on `parts`. Returns (indices of the
     knobs fitted, the prior width of every knob, u over all knobs, informed
     mask, the width chosen)."""
@@ -2357,8 +2357,8 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
     width = None
     idx, per_knob = [], np.zeros(K)
     for rnd in range(rounds):
-        if cancelled is not None and cancelled():
-            raise Cancelled("Stopped.")
+        if canceled is not None and canceled():
+            raise Canceled("Stopped.")
         r = _residuals(parts, table, base, knobs, u, y)
         J = _jacobian(parts, table, base, knobs, u, r, y, bounds)
         if allowed is None:
@@ -2367,17 +2367,17 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
         prev = width
         # On the linear model a residual is J u - z, so z = J u - r here.
         loss, width = _choose_width(J, J @ u - r, _huber_weights(r), sig, allowed, free,
-                                    cancelled, T)
+                                    canceled, T)
         idx = list(allowed)
         per_knob = np.zeros(K)
         per_knob[idx] = np.where(free[idx], INTERCEPT_WIDTH, width) * hold[idx]
         sub = [knobs[i] for i in idx]
-        u_sub, _J, _r = _solve(parts, table, base, sub, max_iter=30, cancelled=cancelled,
+        u_sub, _J, _r = _solve(parts, table, base, sub, max_iter=30, canceled=canceled,
                                scale=per_knob[idx], u0=u[idx], ties=T[:, idx])
         u = np.zeros(K)
         u[idx] = u_sub
         if log is not None:
-            log.append(f"Round {rnd + 1}: prior width x{width:g}, linearised unseen loss "
+            log.append(f"Round {rnd + 1}: prior width x{width:g}, linearized unseen loss "
                        f"{loss:.3f}")
         if prev == width:
             break
@@ -2387,7 +2387,7 @@ def _deep_select(parts, table, base, knobs, u_init=None, rounds: int = DEEP_ROUN
 
 
 def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = True,
-             progress=None, cancelled=None, held=(), hold: str = DEFAULT_HOLD) -> Fit:
+             progress=None, canceled=None, held=(), hold: str = DEFAULT_HOLD) -> Fit:
     """The deep tune (see above). Slow by design: minutes for 30-odd parts.
     `seed_keys` are the standard settings it is compared against (default:
     the ones ticked by default)."""
@@ -2404,13 +2404,13 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     say = progress or (lambda _m: None)
 
     def stop():
-        return cancelled is not None and cancelled()
+        return canceled is not None and canceled()
 
     log: list[str] = []
     say(f"Searching {K} settings…")
     scale = _hold_vector(knobs, hold_scale(hold))
     idx, per_knob, u, informed, width = _deep_select(parts, table, base, knobs,
-                                                     cancelled=cancelled, log=log, hold=scale)
+                                                     canceled=canceled, log=log, hold=scale)
     chosen = [knobs[i] for i in idx]
     y = np.log([p.measured for p in parts])
     r = _residuals(parts, table, base, knobs, u, y)
@@ -2431,13 +2431,13 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     if std:
         std_held = np.full(n, np.nan)
         std_scale = _hold_vector(std, hold_scale(hold))
-        u_std, _J, _r = _solve(parts, table, base, std, cancelled=cancelled, scale=std_scale)
+        u_std, _J, _r = _solve(parts, table, base, std, canceled=canceled, scale=std_scale)
         for i in range(n):
             if stop():
-                raise Cancelled("Stopped.")
+                raise Canceled("Stopped.")
             say(f"Standard settings on unseen parts… {i + 1} / {n}")
             train = parts[:i] + parts[i + 1:]
-            u_i, _J, _r = _solve(train, table, base, std, max_iter=20, cancelled=cancelled,
+            u_i, _J, _r = _solve(train, table, base, std, max_iter=20, canceled=canceled,
                                  scale=std_scale, u0=u_std)
             std_held[i] = _estimates([parts[i]], table, base, std, u_i)[0]
         standard = Stats.of(list(std_held / measured))
@@ -2446,11 +2446,11 @@ def deep_fit(parts: list[Prepared], table, base, seed_keys=None, nested: bool = 
     if nested:
         for i in range(n):
             if stop():
-                raise Cancelled("Stopped.")
+                raise Canceled("Stopped.")
             say(f"Repeating the search with each part unseen… {i + 1} / {n}")
             train = parts[:i] + parts[i + 1:]
             _idx, _w, u_i, _ok, _g = _deep_select(train, table, base, knobs, u_init=u,
-                                                  rounds=2, cancelled=cancelled, hold=scale)
+                                                  rounds=2, canceled=canceled, hold=scale)
             results[i].held_out = float(_estimates([parts[i]], table, base, knobs, u_i)[0])
         cv = Stats.of([p.ratio_held_out for p in results])
 

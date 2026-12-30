@@ -113,10 +113,10 @@ class TurningEstimate(unittest.TestCase):
                                           LATHE_RATES["turn_rough_ipr"], 4000.0) / 0.8
         self.assertAlmostEqual(term(est, "Facing").minutes, expected)
 
-    def test_finish_feed_capped_by_catalogue_or_ra(self):
+    def test_finish_feed_capped_by_catalog_or_ra(self):
         coarse = term(turn(shaft(), finish=125.0), "Finish turning")
         fine = term(turn(shaft(), finish=16.0), "Finish turning")
-        self.assertIn("catalogue finishing feed", coarse.detail)
+        self.assertIn("catalog finishing feed", coarse.detail)
         self.assertIn("Ra target", fine.detail)
         self.assertGreater(fine.minutes, coarse.minutes)
         # Ra-limited feed: f = sqrt(32 r Ra / practical)

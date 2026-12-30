@@ -11,7 +11,7 @@ WHAT IS DELIBERATELY NOT LOGGED
 This tool runs on confidential geometry, so the log records WHAT HAPPENED and
 HOW MUCH, never WHAT IT WAS. No file contents, no model text, and no full
 paths -- a path is not the part, but on a real network share it names the
-customer, the programme and the revision, and a log file that gets pasted into
+customer, the program and the revision, and a log file that gets pasted into
 an email should not carry that.
 
 Two mechanisms, because one is not enough:
@@ -100,7 +100,7 @@ def redact(text: str) -> str:
 
 
 class RedactPaths(logging.Filter):
-    """Last line of defence: no full path reaches a handler.
+    """Last line of defense: no full path reaches a handler.
 
     Applied to the formatted message rather than to the arguments, so it works
     regardless of how a call site built its string.
@@ -340,7 +340,7 @@ class Stage:
         return time.perf_counter() - self._stage_t0
 
     # -- cancellation ---------------------------------------------------
-    def check_cancelled(self) -> None:
+    def check_canceled(self) -> None:
         """Cooperative cancellation between stages.
 
         A kernel call already in flight cannot be interrupted, so this only
@@ -348,11 +348,11 @@ class Stage:
         pipeline promptly rather than making you kill the window.
         """
         if self._cancel is not None and self._cancel():
-            raise Cancelled(f"cancelled during: {self.current}")
+            raise Canceled(f"canceled during: {self.current}")
 
     @contextmanager
     def step(self, message: str, detail: str = ""):
-        self.check_cancelled()
+        self.check_canceled()
         self(message, detail)
         try:
             yield self
@@ -361,7 +361,7 @@ class Stage:
                          self.elapsed, message, self.stage_elapsed)
 
 
-class Cancelled(Exception):
+class Canceled(Exception):
     """Raised when the user asks a long operation to stop."""
 
 

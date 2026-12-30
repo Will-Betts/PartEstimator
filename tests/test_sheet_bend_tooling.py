@@ -193,7 +193,7 @@ class TestBendTooling(unittest.TestCase):
             warns = manufacturability_warnings(w.part, w.opts)
             self.assertTrue(any("does not suit" in s for s in warns))
 
-            # Cancelling the picker leaves the bend as it was.
+            # Canceling the picker leaves the bend as it was.
             with mock.patch.object(bends_mod.BendTable, "choose_other",
                                    return_value=None):
                 combo.setCurrentIndex(combo.findData(OTHER))

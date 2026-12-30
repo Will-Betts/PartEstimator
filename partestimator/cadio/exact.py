@@ -1,6 +1,6 @@
 """Exact (equation-driven) files through the CAD kernel, and STEP out.
 
-STEP, IGES and BREP become a TopoDS_Shape in millimetres. A STEP file can
+STEP, IGES and BREP become a TopoDS_Shape in millimeters. A STEP file can
 also hold only triangles (AP242 tessellated geometry, as this tool writes
 for a mesh): `mesh_only` spots a shape with no real surfaces, so it is
 handled as the mesh it is.

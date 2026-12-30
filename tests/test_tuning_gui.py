@@ -1,4 +1,4 @@
-"""Shop tuning in the real window: real STEP files analysed in worker
+"""Shop tuning in the real window: real STEP files analyzed in worker
 processes and captured, the Tuning window driven as a user would, and the
 Machining tab's "Save to tuning library" and "Open in Machining tab".
 

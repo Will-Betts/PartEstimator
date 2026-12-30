@@ -49,9 +49,9 @@ from .settings import MAX_PAD_IN, Settings, settings_path
 PAGE_SHEET, PAGE_MACHINED = 0, 1
 #: The system specification, shipped beside the launcher (tools/system_spec).
 SPEC_FILE = "PartEstimator_System_Spec.pdf"
-MESH_UNIT_LABELS = (("ask", "Ask each time"), ("mm", "Millimetres"), ("in", "Inches"),
-                    ("cm", "Centimetres"), ("m", "Metres"))
-DEFAULT_UNIT_LABELS = (("in", "Inches"), ("mm", "Millimetres"))
+MESH_UNIT_LABELS = (("ask", "Ask each time"), ("mm", "Millimeters"), ("in", "Inches"),
+                    ("cm", "Centimeters"), ("m", "Meters"))
+DEFAULT_UNIT_LABELS = (("in", "Inches"), ("mm", "Millimeters"))
 TAB_INDEX = {0: "sheet_metal", 1: "machined"}
 
 BANNER_STYLE = {
@@ -136,7 +136,7 @@ class SettingsDialog(QDialog):
         form.addRow("Bend radius match tolerance:", self.bend_tol)
         form.addRow(_note(
             "A bend is put on an in-house punch and die automatically only when "
-            "the radius they form is within this of the modelled radius. Any "
+            "the radius they form is within this of the modeled radius. Any "
             "pair can still be picked by hand on the Bends tab."))
 
         def times_t(value, tip):
@@ -300,7 +300,7 @@ class SettingsDialog(QDialog):
 
         form.addRow(QLabel("<b>Tabs</b>"))
         add("tab_height_in", "Tab height:", 1.0, 0.010,
-            tip="Through the thickness. Each tab is centred where the part's wall "
+            tip="Through the thickness. Each tab is centered where the part's wall "
                 "reaches the outline at its spot.")
         add("tab_width_in", "Tab width:", 2.0, 0.0625, tip="Along the part's edge.")
         add("tab_spacing_in", "One tab per:", 100.0, 0.5, decimals=2,
@@ -375,7 +375,7 @@ class SettingsDialog(QDialog):
 
 
 class BodyDialog(QDialog):
-    """Which body of a multi-body file to analyse: one part on its own, or
+    """Which body of a multi-body file to analyze: one part on its own, or
     the whole file."""
 
     def __init__(self, file_name: str, bodies: list[dict], parent=None):
@@ -388,7 +388,7 @@ class BodyDialog(QDialog):
         lay = QVBoxLayout(self)
         text = QLabel(f"<b>{file_name}</b> holds {len(bodies)} bodies. Which one should "
                       f"be estimated? A single part is classified (sheet metal or "
-                      f"machined) and analysed on its own.")
+                      f"machined) and analyzed on its own.")
         text.setWordWrap(True)
         lay.addWidget(text)
         self.list = QListWidget()
@@ -409,7 +409,7 @@ class BodyDialog(QDialog):
                 self.preview = None
         if self.preview is not None:
             for i in range(len(bodies)):
-                self.list.item(i + 1).setIcon(bp.swatch(bp.body_colour(i)))
+                self.list.item(i + 1).setIcon(bp.swatch(bp.body_color(i)))
             self.preview.bodyClicked.connect(lambda i: self.list.setCurrentRow(i + 1))
             self.list.currentRowChanged.connect(
                 lambda row: self.preview.set_selected(None if row <= 0 else row - 1))
@@ -445,8 +445,8 @@ class BodyDialog(QDialog):
 
     @classmethod
     def choose(cls, parent, file_name: str, bodies: list[dict]):
-        """Ask. None when cancelled, else (index,) -- index None for the
-        whole file (in a tuple, so it is not mistaken for cancelling)."""
+        """Ask. None when canceled, else (index,) -- index None for the
+        whole file (in a tuple, so it is not mistaken for canceling)."""
         dlg = cls(file_name, bodies, parent)
         try:
             if dlg.exec() != QDialog.Accepted:
@@ -475,7 +475,7 @@ class UnifiedWindow(QMainWindow):
         self._pool: cf.ProcessPoolExecutor | None = None
         self._last_dir = ""
         self._export_runner = None
-        # The file opened, its bodies, and the one analysed (None: all of them).
+        # The file opened, its bodies, and the one analyzed (None: all of them).
         self.source_path: Path | None = None
         self._bodies: list[dict] = []
         self._body: int | None = None
@@ -523,9 +523,9 @@ class UnifiedWindow(QMainWindow):
         self.lbl_file.setStyleSheet("font-weight:600; padding:0 8px;")
         top.addWidget(self.lbl_file)
 
-        # Shown for a file of several bodies: which one is analysed.
+        # Shown for a file of several bodies: which one is analyzed.
         self.body_combo = QComboBox()
-        self.body_combo.setToolTip("This file holds several bodies: the one analysed.\n"
+        self.body_combo.setToolTip("This file holds several bodies: the one analyzed.\n"
                                    "Pick a single part to estimate it on its own.")
         self.body_combo.setMinimumWidth(180)
         self.body_combo.activated.connect(self._body_picked)
@@ -671,7 +671,7 @@ class UnifiedWindow(QMainWindow):
         self.path = path
         self._show_file()
         self._busy(True)
-        # First: how many bodies? Several, and you pick the one to analyse.
+        # First: how many bodies? Several, and you pick the one to analyze.
         self._show_banner(None, f"Reading {path.name}...")
         self._submit("bodies", list_bodies_to_dicts, str(path), units)
 
@@ -733,13 +733,13 @@ class UnifiedWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
             choice = BodyDialog.choose(self, self.source_path.name, self._bodies)
             QApplication.setOverrideCursor(Qt.BusyCursor)
-            if choice is None:                          # cancelled: open nothing
+            if choice is None:                          # canceled: open nothing
                 self._busy(False)
                 self.path = self.source_path = None
                 self.body_combo.hide()
                 self.lbl_file.setText("No file open")
                 self.setWindowTitle(__appname__)
-                self._show_banner(None, "Opening cancelled.")
+                self._show_banner(None, "Opening canceled.")
                 return
             self._use_body(choice[0])
         elif stage == "extract":
@@ -759,7 +759,7 @@ class UnifiedWindow(QMainWindow):
             self._classified(path, c, exc)
 
     def _use_body(self, index: int | None) -> None:
-        """Analyse body `index` of the open file (None: the whole file)."""
+        """Analyze body `index` of the open file (None: the whole file)."""
         self._body = index
         self.body_combo.setCurrentIndex(0 if index is None else index + 1)
         if index is None:
@@ -775,7 +775,7 @@ class UnifiedWindow(QMainWindow):
         from . import cadio
 
         path = Path(path)
-        # A body taken out of a mesh is written in millimetres.
+        # A body taken out of a mesh is written in millimeters.
         same = self.source_path is None or path == self.source_path
         self.mach.set_mesh_units(self._units if same else
                                  ("mm" if cadio.kind_of(path) == cadio.MESH else None))

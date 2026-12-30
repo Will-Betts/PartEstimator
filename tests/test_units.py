@@ -56,7 +56,7 @@ class TestConversion(unittest.TestCase):
         self.assertAlmostEqual(645.16 * INCH.per_mm ** 2, 1.0, places=9)
 
     def test_formatting_precision(self):
-        """Inches need more decimals than millimetres to say the same thing."""
+        """Inches need more decimals than millimeters to say the same thing."""
         self.assertIn("0.0750", INCH.length(1.905))
         self.assertIn("1.91", MM.length(1.905))
 
@@ -65,7 +65,7 @@ class TestConversion(unittest.TestCase):
         self.assertEqual(MM.dxf_code, 4)
 
     def test_force_units_differ(self):
-        """US shops quote short tons, metric quote tonnes -- about 10% apart."""
+        """US shops quote short tons, metric quote metric tons -- about 10% apart."""
         self.assertAlmostEqual(
             MM.newtons_per_force_unit / INCH.newtons_per_force_unit, 1.1023, places=3
         )
@@ -89,7 +89,7 @@ class TestGaugeSnapRegression(unittest.TestCase):
         self.assertLess(shift, 1e-6, "0.075in must land on itself")
 
     def test_metric_stock_would_have_moved_it_5_percent(self):
-        """Documents the old behaviour, so the regression stays visible."""
+        """Documents the old behavior, so the regression stays visible."""
         t_mm = 0.075 * MM_PER_INCH
         stock = standard_gauges_mm_for(MM)
         snapped = min(stock, key=lambda g: abs(g - t_mm))
@@ -144,7 +144,7 @@ class TestDieRacks(unittest.TestCase):
                 any(abs(v - expect) < 1e-9 for v in in_dies), f'{expect}" missing'
             )
 
-    def test_metric_dies_are_round_millimetres(self):
+    def test_metric_dies_are_round_millimeters(self):
         dies = standard_dies_mm_for(MM)
         for expect in (8, 16, 25):
             self.assertTrue(any(abs(d - expect) < 1e-9 for d in dies))
@@ -163,7 +163,7 @@ class TestStepSniffing(unittest.TestCase):
         )
         self.assertEqual(sniff_step_units(p), "in")
 
-    def test_detects_millimetre(self):
+    def test_detects_millimeter(self):
         p = self._write("#11=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));")
         self.assertEqual(sniff_step_units(p), "mm")
 

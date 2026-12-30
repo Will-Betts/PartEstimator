@@ -132,7 +132,7 @@ class UnfoldOptions:
     press_open_height: float = 381.0
     # Longest the window spends looking for a bend order (seconds).
     sequence_budget_s: float = 4.0
-    # Press capacity for the tonnage warning (metric tonnes). None = no check.
+    # Press capacity for the tonnage warning (metric tons). None = no check.
     press_capacity_t: float | None = None
     # Material unit cost for the cost estimate (currency per kg).
     cost_per_kg: float | None = None
@@ -153,7 +153,7 @@ class UnfoldOptions:
     #                  bounding box is what a material cost estimate is built
     #                  on, and a blank left at whatever angle the model happened
     #                  to be drawn at can report three times the area it needs.
-    #   "as_modelled"  leave it where the unfold put it.
+    #   "as_modeled"  leave it where the unfold put it.
     #   "grain"        square to the rolling direction. Implied whenever
     #                  `grain_deg` is set, because that constraint comes from
     #                  the material and outranks any envelope saving.

@@ -374,7 +374,7 @@ class TestSheetWindowStock(unittest.TestCase):
         self.assertIn("1 hole(s) smaller than the cutter", summary)
         self.assertEqual(material, w.opts.material)
 
-    def test_machine_flat_cancelled(self):
+    def test_machine_flat_canceled(self):
         from PySide6.QtWidgets import QInputDialog
 
         with mock.patch.object(QInputDialog, "getDouble", return_value=(0.1, False)), \

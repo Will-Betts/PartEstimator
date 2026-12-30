@@ -91,7 +91,7 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
 
     `progress(message)` is called at each stage boundary and periodically
     within the face scan. `should_cancel()` is polled where it's possible
-    to honour it -- note that it CANNOT interrupt a single long-running
+    to honor it -- note that it CANNOT interrupt a single long-running
     OCCT call (see the module docstring in ui/proc_workers.py), which is
     why the process-based runner also supports hard termination.
     """
@@ -127,10 +127,10 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
         return mesh_analysis.compute_mesh_analysis(
             path, model.mesh, opt, progress=progress, notes=model.notes, timings=timings)
     shape = model.shape
-    with stage("Recognise", "Reading spline faces as planes and cylinders…"):
-        shape, recognised = canonical.recognize(shape)
-    if recognised:
-        model.notes.append(f"{recognised} spline face(s) read as the plane, cylinder or "
+    with stage("Recognize", "Reading spline faces as planes and cylinders…"):
+        shape, recognized = canonical.recognize(shape)
+    if recognized:
+        model.notes.append(f"{recognized} spline face(s) read as the plane, cylinder or "
                            f"other simple surface they are: the file was exported "
                            f"with every face as a spline.")
 
@@ -216,7 +216,7 @@ def compute_analysis(path: str, options: dict | None = None, progress=None,
             tool_access = access.analyze(
                 render_points, render_triangles, tri_face, scan.face_info,
                 rect_box.axes, rect_box.extents_mm, validated_holes,
-                cancelled=should_cancel)
+                canceled=should_cancel)
 
     with stage("Extrusion fit", "Fitting extrusion profiles…"):
         extrusion = None

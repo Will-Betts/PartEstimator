@@ -10,7 +10,7 @@ Three ways in::
     smt-unfold part.step --k 0.44      the command line
     from smt import unfold_step        the library
 
-Units: geometry is ALWAYS millimetres internally. Inches exist only at the two
+Units: geometry is ALWAYS millimeters internally. Inches exist only at the two
 edges -- what is displayed and what is written into a DXF. See `smt.units`.
 
 Layering, which matters if you extend this: `smt.occ` is the ONLY package that

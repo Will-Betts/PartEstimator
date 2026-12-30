@@ -94,13 +94,13 @@ def measure(points, triangles, rect=None, cyl=None, turning=None) -> dict:
             # part has its corners on the enclosing cylinder too. The middle
             # of the triangle must be on it (less the chord's sag), and its
             # normal must point out from the axis.
-            centre = radial[tris].mean(axis=1)
-            norm_c = np.linalg.norm(centre, axis=1)
+            center = radial[tris].mean(axis=1)
+            norm_c = np.linalg.norm(center, axis=1)
             on &= norm_c >= big * (1.0 - CHORD_SAG_REL) - tol
             norm_n = np.linalg.norm(cross, axis=1)
             ok = on & (norm_c > 0) & (norm_n > 0)
             cos = np.zeros(len(tris))
-            cos[ok] = (np.einsum("ij,ij->i", centre[ok], cross[ok])
+            cos[ok] = (np.einsum("ij,ij->i", center[ok], cross[ok])
                        / (norm_c[ok] * norm_n[ok]))
             on &= cos >= RADIAL_COS
         out["envelope_od_in"] = 2.0 * big / MM_PER_IN
