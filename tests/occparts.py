@@ -584,14 +584,16 @@ def splined(step_path: Path, out_dir: Path) -> Path:
 
 def open_box(out_dir: Path, length_in: float = 6.0, width_in: float = 4.0,
              height_in: float = 1.5, gap_in: float | None = None,
-             name: str = "open_box") -> Path:
+             name: str = "open_box", sides_down: bool = False) -> Path:
     """An open box: a base and four walls bent up, with square corner reliefs.
 
     Mid-surface: base `length_in` (X) x `width_in` (Y), walls `height_in` up.
     The X-end walls run between y = gap and width - gap; the Y-side walls
     between x = gap and length - gap, so the walls stand `gap` (default
     R + t + 0.04) apart at each corner and the base has a gap x gap notch
-    there."""
+    there. With `sides_down` the side walls are bent the other way (down),
+    so they are made with the part turned over, the end walls hanging down
+    beside the die."""
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
@@ -611,7 +613,8 @@ def open_box(out_dir: Path, length_in: float = 6.0, width_in: float = 4.0,
     # End walls: the section in XZ, extruded along +Y over the inner width.
     ends = moved(section([(0, H), (0, 0), (L, 0), (L, H)], R, T, W - 2 * g), dy=g)
     # Side walls: the same along Y, turned 90° (X -> Y), over the inner length.
-    sides = section([(0, H), (0, 0), (W, 0), (W, H)], R, T, L - 2 * g)
+    hs = -H if sides_down else H
+    sides = section([(0, hs), (0, 0), (W, 0), (W, hs)], R, T, L - 2 * g)
     sides = moved(sides, rot_deg=90.0, dx=L - g)
     shape = BRepAlgoAPI_Fuse(ends, sides).Shape()
     from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain

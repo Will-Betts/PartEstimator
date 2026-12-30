@@ -35,13 +35,22 @@ gauge fingers, and the floor. Tools are taken to be as long as the bend
 (sectioned tooling) with a little to spare at each end; a flange beyond that
 passes the tools.
 
-PUNCH LENGTH
-------------
+PUNCH AND DIE LENGTH
+--------------------
 When something stands near the ends of the bend -- the walls of a box,
-already bent up -- the punch is made shorter: the longest punch that clears
-them, centred on the bend, as long as it still covers the bend to within one
-thickness at each end. The step then gives that length (`Step.punch_len`),
-for the punch sections to set up. A wall closer in than that is a hit.
+already bent up over the punch or hanging down beside the die -- that tool is
+made shorter: the longest that clears them, centred on the bend, as long as
+it still covers the bend to within one thickness at each end. The step then
+gives the length (`Step.punch_len`, `Step.die_len`), for the sections to set
+up. A wall closer in than that is a hit. The die holder and bed under the die
+run the press's length whatever the die's.
+
+GAUGE SIDE
+----------
+Of the two ways round, the one with the simpler part behind the die -- less
+of it, by area -- is preferred: the smaller side goes to the back gauge and
+the operator holds the bigger one. It weighs a little more than turning the
+part round, less than turning it over (`GAUGE_COST`).
 
 THE ORDER
 ---------
@@ -81,6 +90,14 @@ TOL_MM = 0.3
 SETUP_COST = 1000.0
 FLIP_COST = 10.0
 TURN_COST = 4.0
+#: Cost of having all of the part behind the die, rather than half or less
+#: (scaled in between): more than a turn, so the part is turned round to put
+#: its simpler side to the gauge; less than turning it over.
+GAUGE_COST = 6.0
+
+
+def gauge_cost(check) -> float:
+    return GAUGE_COST * max(0.0, 2.0 * check.behind - 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +391,8 @@ class Check:
     hits: list = field(default_factory=list)       # ("start"|"end", what)
     gauge: float | None = None                     # back gauge, mm
     punch_len: float | None = None                 # longest punch, when cut short
+    die_len: float | None = None                   # longest die, when cut short
+    behind: float = 0.0                            # share of the part behind the die
 
     @property
     def ok(self) -> bool:
@@ -520,27 +539,43 @@ class Sequencer:
         pts_s = self._points(M, P, formed)
         prof_s = prof + np.array([0.0, gap - t])
 
-        # The punch: as long as the bend and a little, or shorter to clear
-        # what stands near its ends -- down to the bend less t at each end.
+        # The punch and the die: each as long as the bend and a little, or
+        # shorter to clear what stands near its ends -- down to the bend less
+        # t at each end.
         full = half_len + max(2.0 * t, 5.0)
-        block = min(_punch_block(pts_e, full, prof, tol),
-                    _punch_block(pts_s, full, prof_s, tol))
-        punch_half = full
-        if block < full:
-            punch_half = max(block - tol, half_len - t)
+        die_s = die_profile(die, v, -t)
+
+        def length(e_prof, s_prof):
+            block = min(_punch_block(pts_e, full, e_prof, tol),
+                        _punch_block(pts_s, full, s_prof, tol))
+            if block < full:
+                return max(block - tol, half_len - t), True
+            return full, False
+
+        punch_half, cut = length(prof, prof_s)
+        if cut:
             out.punch_len = 2.0 * punch_half
+        die_half, cut = length(die_e, die_s)
+        if cut:
+            out.die_len = 2.0 * die_half
 
         for f in self._hits(pts_e, half_len, t, tol, prof, die_e, top, die,
-                            punch_half=punch_half):
+                            punch_half=punch_half, die_half=die_half):
             out.hits.append(("end", f))
-        for f in self._hits(pts_s, half_s, t, tol, prof_s, die_profile(die, v, -t), -t,
-                            die, open_height=True, punch_half=punch_half):
+        for f in self._hits(pts_s, half_s, t, tol, prof_s, die_s, -t,
+                            die, open_height=True, punch_half=punch_half,
+                            die_half=die_half):
             out.hits.append(("start", f))
         out.gauge = self._gauge(pts_s, t)
+        if len(pts_s):
+            off = np.abs(pts_s[:, 1]) > v / 2.0
+            n_b = int((pts_s[off, 1] < 0).sum())
+            n_f = int((pts_s[off, 1] > 0).sum())
+            out.behind = n_b / max(n_b + n_f, 1)
         return out
 
     def _hits(self, pts, half_len, t, tol, punch_yz, die_yz, die_top, die,
-              open_height=False, punch_half=None) -> list[str]:
+              open_height=False, punch_half=None, die_half=None) -> list[str]:
         if not len(pts):
             return []
         press = self.press
@@ -552,7 +587,8 @@ class Sequencer:
         yz = YZ[np.abs(X) <= ph + 1e-9]
         if len(yz) and _inside_by(punch_yz, yz, tol).any():
             found.append("punch, ram up (open height)" if open_height else "punch")
-        yz = YZ[np.abs(X) <= full]
+        dh = full if die_half is None else die_half
+        yz = YZ[np.abs(X) <= dh + 1e-9]
         if len(yz) and _inside_by(die_yz, yz, tol).any():
             found.append("die")
         H_p = float(punch_yz[:, 1].max())
@@ -644,6 +680,7 @@ class Step:
     gauge: float | None = None  # back gauge, die centre to flange edge, mm
     hits: list = field(default_factory=list)
     punch_len: float | None = None   # longest punch that clears, when cut short
+    die_len: float | None = None     # longest die that clears, when cut short
 
     @property
     def ok(self) -> bool:
@@ -742,7 +779,7 @@ def find(part, opts, press: Press | None = None, budget_s: float = 8.0,
                     continue
                 flip, turn = seq.handling(prev, (b, s))
                 cost = (SETUP_COST if keys[b] != last_key else 0.0) \
-                    + FLIP_COST * flip + TURN_COST * turn
+                    + FLIP_COST * flip + TURN_COST * turn + gauge_cost(c)
                 g2 = g + cost
                 nf = formed | {b}
                 st = (nf, b, s)
@@ -775,7 +812,7 @@ def _build(seq: Sequencer, path, manual: bool) -> Sequence:
         c = _check(seq, formed, b, s)
         flip, turn = seq.handling(prev, (b, s))
         steps.append(Step(i, b, s, _key(seq.part.bends[b]), flip, turn, c.gauge,
-                          list(c.hits), c.punch_len))
+                          list(c.hits), c.punch_len, c.die_len))
         prev = (b, s)
         formed.add(b)
     return Sequence(steps, all(st.ok for st in steps), manual, seq.checks,
@@ -793,7 +830,7 @@ def evaluate(part, opts, order: list[int], press: Press | None = None,
         for s in (1, -1):
             c = _check(seq, formed, b, s)
             flip, turn = seq.handling(prev, (b, s))
-            score = (len(c.hits), FLIP_COST * flip + TURN_COST * turn)
+            score = (len(c.hits), FLIP_COST * flip + TURN_COST * turn + gauge_cost(c))
             if best is None or score < best[0]:
                 best = (score, s)
         path.append((b, best[1]))
@@ -904,6 +941,7 @@ def step_view(seq: Sequencer, sequence: Sequence, index: int) -> dict:
         "die_top": top,
         "gauge": st.gauge,
         "punch_len": st.punch_len,
+        "die_len": st.die_len,
     }
 
 

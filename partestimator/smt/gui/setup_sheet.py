@@ -576,9 +576,11 @@ class _Page:
             lines.append((how + "   " if how else "")
                          + (f"gauge {u.drawing_length(st.gauge)}"
                             if st.gauge is not None else "gauge --"))
-            if st.punch_len is not None:
-                lines.append(f"punch sections no longer than "
-                             f"{u.drawing_length(st.punch_len, True)} (clears the walls)")
+            cut = [f"{kind} sections no longer than {u.drawing_length(L, True)}"
+                   for kind, L in (("punch", st.punch_len), ("die", st.die_len))
+                   if L is not None]
+            if cut:
+                lines.append(", ".join(cut) + " (clears the walls)")
             if st.hits:
                 lines.append("HITS: " + ", ".join(sorted({w for _when, w in st.hits})))
             self.text(QRectF(cx + 0.08 * DPI, cy + ch - cap_h, cw - 0.16 * DPI, cap_h),
